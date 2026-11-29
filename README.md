@@ -16,7 +16,7 @@
 
 </div>
 
-**An LLM gateway that knows who is spending what.** One Go binary in front of OpenAI, Anthropic, Gemini, Ollama, Moonshot AI (Kimi) and a dozen more. It speaks the OpenAI and Anthropic APIs, falls back across providers, signs people in with your own OIDC provider, counts tokens and cost per user, team and key, and enforces budgets that hold across replicas. Every feature is free, under Apache-2.0.
+**An LLM gateway that knows who is spending what.** One Go binary in front of OpenAI, Anthropic, Gemini, Together AI, Moonshot AI (Kimi), Ollama and a dozen more. It speaks the OpenAI and Anthropic APIs, falls back across providers, signs people in with your own OIDC provider, counts tokens and cost per user, team and key, and enforces budgets that hold across replicas. Every feature is free, under Apache-2.0.
 
 <p align="center">
   <a href="demo/README.md"><img src="demo/dashboard.jpg" alt="The Grafana dashboard of the demo: requests per second by endpoint and status, added latency percentiles, tokens and cost by model, fallbacks between providers, and refused calls by reason." width="100%"></a>
@@ -215,6 +215,7 @@ flowchart TB
 | Groq `groq` | `openai` | `https://api.groq.com/openai/v1` | yes | URL, inline | yes | yes |
 | Cerebras `cerebras` | `openai` | `https://api.cerebras.ai/v1` | yes | URL, inline | yes | yes |
 | SiliconFlow `siliconflow` | `openai` | `https://api.siliconflow.com/v1` | yes | URL, inline | yes | yes |
+| Together AI `together` | `openai` | `https://api.together.xyz/v1` | yes | URL, inline | yes | yes |
 | built-in test provider `echo` | none | built in | no | ignored | yes | no |
 
 - Every type serves chat, plain and streamed. A test builds every registered provider type and checks this table against what its adapter does, so the table cannot fall behind the code.
@@ -745,6 +746,7 @@ ops_listen_addr: ":9464"
 | `transponder_request_duration_seconds` | `endpoint`, `route` | Histogram of the time from the request arriving to the last byte of the answer, streams included. |
 | `transponder_inflight_requests` | | Requests being served now. |
 | `transponder_limited_total` | `reason` | Requests refused by a limit or a budget: `rate_limited`, `concurrency_limited`, `quota_exceeded`, `budget_exceeded`, `input_too_large`. |
+| `transponder_auth_refused_total` | `reason` | Credentials refused: `missing`, `unknown_key`, `disabled_key`, `expired_key`, `bad_token`, `wrong_issuer`, `wrong_audience`, `expired_token`. Every reason is 0 from the start. No label holds a key, a user or a token. |
 | `transponder_events_dropped_total` | `sink` | Usage records that could not be written (`sql`) and spans that could not be exported (`otlp`). |
 | `transponder_tokens_total` | `direction`, `provider`, `model` | Tokens used. `direction` is `input`, `output`, `cache_read`, `cache_write` or `reasoning`. |
 | `transponder_cost_usd_total` | `provider`, `model` | Cost in US dollars. |
