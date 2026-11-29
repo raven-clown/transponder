@@ -41,9 +41,6 @@ var version = "dev"
 // readBuildInfo is swapped in tests, since test binaries carry no VCS stamp.
 var readBuildInfo = debug.ReadBuildInfo
 
-// shutdownTimeout is how long open requests get to finish after a stop signal.
-var shutdownTimeout = 10 * time.Second
-
 // versionString describes the build: the version, and the commit and time when
 // the toolchain recorded them.
 func versionString(version string, info *debug.BuildInfo, ok bool) string {
@@ -258,10 +255,10 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 		return err
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Settings.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Warn("open requests did not finish in time, ending them", "timeout", shutdownTimeout.String())
+		logger.Warn("open requests did not finish in time, ending them", "timeout", cfg.Settings.ShutdownTimeout.String())
 		endRequests()
 		inflight.Wait()
 		_ = srv.Close()

@@ -287,6 +287,14 @@ func TestBuildRouter(t *testing.T) {
 			model: "llama3.2", provider: "local", typ: "ollama", upstream: "llama3.2",
 		},
 		{
+			name: "github route",
+			cfg: config.Bootstrap{
+				Providers: []config.Provider{{Name: "gh", Type: "github", APIKey: "ghp_token"}},
+				Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "gh"}}}},
+			},
+			model: "openai/gpt-4.1", provider: "gh", typ: "github", upstream: "openai/gpt-4.1",
+		},
+		{
 			name: "cloudflare route",
 			cfg: config.Bootstrap{
 				Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: "https://gateway.ai.cloudflare.com/v1/account/gateway/compat", APIKey: "token"}},
@@ -818,10 +826,6 @@ func TestServeWithOpenAIProvider(t *testing.T) {
 }
 
 func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
-	old := shutdownTimeout
-	shutdownTimeout = 200 * time.Millisecond
-	defer func() { shutdownTimeout = old }()
-
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n")
@@ -837,6 +841,7 @@ func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Store:     config.Store{SQLite: dbPath},
 		LogLevel:  "info",
+		Settings:  config.Settings{ShutdownTimeout: 200 * time.Millisecond},
 		Providers: []config.Provider{{Name: "oa", Type: "openai", BaseURL: up.URL}},
 		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "oa"}}}},
 	}
@@ -869,6 +874,59 @@ func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
 	}
 	if len(recs) != 1 || !recs[0].Estimated || recs[0].OutputTokens != 2 {
 		t.Fatalf("records %+v", recs)
+	}
+}
+
+func TestServeWaitsForShutdownTimeoutSetting(t *testing.T) {
+	// The call outlives the configured drain, so shutdown must cut it off.
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"finished-after-stop\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer up.Close()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Bootstrap{
+		Store:     config.Store{SQLite: filepath.Join(t.TempDir(), "t.db")},
+		LogLevel:  "info",
+		Settings:  config.Settings{ShutdownTimeout: 50 * time.Millisecond},
+		Providers: []config.Provider{{Name: "oa", Type: "openai", BaseURL: up.URL}},
+		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "oa"}}}},
+	}
+	key, stop := startServe(t, cfg, ln)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+ln.Addr().String()+"/v1/chat/completions",
+		strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"ping"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	br := bufio.NewReader(resp.Body)
+	if _, err := br.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	// A cut stream ends the body early, which the client reads as an unexpected EOF.
+	rest, err := io.ReadAll(br)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("reading the cut stream: %v", err)
+	}
+	if strings.Contains(string(rest), "finished-after-stop") || strings.Contains(string(rest), "[DONE]") {
+		t.Fatalf("call outlived configured shutdown timeout, rest of stream %q", rest)
 	}
 }
 
