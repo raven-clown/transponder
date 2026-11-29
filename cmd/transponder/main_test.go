@@ -810,10 +810,6 @@ func TestServeWithOpenAIProvider(t *testing.T) {
 }
 
 func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
-	old := shutdownTimeout
-	shutdownTimeout = 200 * time.Millisecond
-	defer func() { shutdownTimeout = old }()
-
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n")
@@ -829,6 +825,7 @@ func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Store:     config.Store{SQLite: dbPath},
 		LogLevel:  "info",
+		Settings:  config.Settings{ShutdownTimeout: 200 * time.Millisecond},
 		Providers: []config.Provider{{Name: "oa", Type: "openai", BaseURL: up.URL}},
 		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "oa"}}}},
 	}
@@ -865,11 +862,7 @@ func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
 }
 
 func TestServeWaitsForShutdownTimeoutSetting(t *testing.T) {
-	old := shutdownTimeout
-	shutdownTimeout = 50 * time.Millisecond
-	defer func() { shutdownTimeout = old }()
-
-	// The call outlives the default drain, so it only finishes if the setting is used.
+	// The call outlives the configured drain, so shutdown must cut it off.
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n")
@@ -889,7 +882,7 @@ func TestServeWaitsForShutdownTimeoutSetting(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Store:     config.Store{SQLite: filepath.Join(t.TempDir(), "t.db")},
 		LogLevel:  "info",
-		Settings:  config.Settings{ShutdownTimeout: 5 * time.Second},
+		Settings:  config.Settings{ShutdownTimeout: 50 * time.Millisecond},
 		Providers: []config.Provider{{Name: "oa", Type: "openai", BaseURL: up.URL}},
 		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "oa"}}}},
 	}
@@ -915,8 +908,8 @@ func TestServeWaitsForShutdownTimeoutSetting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("call was cut during shutdown: %v", err)
 	}
-	if !strings.Contains(string(rest), "finished-after-stop") || !strings.Contains(string(rest), "[DONE]") {
-		t.Fatalf("call did not finish, rest of stream %q", rest)
+	if strings.Contains(string(rest), "finished-after-stop") || strings.Contains(string(rest), "[DONE]") {
+		t.Fatalf("call outlived configured shutdown timeout, rest of stream %q", rest)
 	}
 }
 

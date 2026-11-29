@@ -41,9 +41,6 @@ var version = "dev"
 // readBuildInfo is swapped in tests, since test binaries carry no VCS stamp.
 var readBuildInfo = debug.ReadBuildInfo
 
-// shutdownTimeout is how long open requests get to finish after a stop signal.
-var shutdownTimeout = 10 * time.Second
-
 // versionString describes the build: the version, and the commit and time when
 // the toolchain recorded them.
 func versionString(version string, info *debug.BuildInfo, ok bool) string {
