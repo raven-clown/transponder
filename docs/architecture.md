@@ -231,3 +231,5 @@ A dialect callers can speak, such as a new inbound API, touches the server as we
 3. **Route.** Register the path in `server.New` and give the handler its own `endpoint` name, which becomes the `endpoint` label in metrics. Document it in the README's metrics table.
 4. **Tests.** Native and translated, plain and streamed, against `httptest` upstreams of each dialect; the usage headers on success, on errors and as stream trailers; and fuzz targets for the new decoders.
 5. A line in `CHANGELOG.md` and a section in the README.
+
+Probe.
