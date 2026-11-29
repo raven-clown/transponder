@@ -904,9 +904,10 @@ func TestServeWaitsForShutdownTimeoutSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
+	// A cut stream ends the body early, which the client reads as an unexpected EOF.
 	rest, err := io.ReadAll(br)
-	if err != nil {
-		t.Fatalf("call was cut during shutdown: %v", err)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("reading the cut stream: %v", err)
 	}
 	if strings.Contains(string(rest), "finished-after-stop") || strings.Contains(string(rest), "[DONE]") {
 		t.Fatalf("call outlived configured shutdown timeout, rest of stream %q", rest)
