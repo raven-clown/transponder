@@ -12,11 +12,13 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/cloudflare"
 	"github.com/raven-clown/transponder/internal/provider/echo"
 	"github.com/raven-clown/transponder/internal/provider/gemini"
+	"github.com/raven-clown/transponder/internal/provider/github"
 	"github.com/raven-clown/transponder/internal/provider/groq"
 	"github.com/raven-clown/transponder/internal/provider/litellm"
 	"github.com/raven-clown/transponder/internal/provider/llamacpp"
 	"github.com/raven-clown/transponder/internal/provider/lmstudio"
 	"github.com/raven-clown/transponder/internal/provider/mistral"
+	"github.com/raven-clown/transponder/internal/provider/moonshot"
 	"github.com/raven-clown/transponder/internal/provider/nvidia"
 	"github.com/raven-clown/transponder/internal/provider/ollama"
 	"github.com/raven-clown/transponder/internal/provider/openai"
@@ -64,6 +66,9 @@ var specs = []Spec{
 	{Type: "gemini", New: func(s Settings) provider.Provider {
 		return gemini.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
+	{Type: "github", New: func(s Settings) provider.Provider {
+		return github.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
 	{Type: "openrouter", New: func(s Settings) provider.Provider {
 		return openrouter.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
@@ -78,6 +83,9 @@ var specs = []Spec{
 	}},
 	{Type: "nvidia", New: func(s Settings) provider.Provider {
 		return nvidia.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
+	{Type: "moonshot", New: func(s Settings) provider.Provider {
+		return moonshot.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
 	{Type: "groq", New: func(s Settings) provider.Provider {
 		return groq.New(s.Name, s.BaseURL, s.APIKey, s.Client)
