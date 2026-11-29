@@ -49,7 +49,7 @@ func TestNoSniff(t *testing.T) {
 }
 
 func TestNoSniffOps(t *testing.T) {
-	h := server.Ops(nil, telemetry.NewMetrics("test"))
+	h := server.Ops(nil, nil, telemetry.NewMetrics("test"))
 	for _, path := range []string{"/healthz", "/readyz", "/metrics", "/nope"} {
 		t.Run(path, func(t *testing.T) {
 			rec := httptest.NewRecorder()

@@ -46,6 +46,8 @@ type Deps struct {
 	Live func() (*router.Router, *limits.Limiter)
 	// Ready are the dependencies /readyz pings, by name.
 	Ready map[string]Pinger
+	// Drain, once started, makes /readyz answer 503 draining. Nil means it never does.
+	Drain *Drain
 	// Metrics counts requests, tokens, cost, fallbacks and refusals, and is served on
 	// /metrics. Nil means nothing is counted and there is no /metrics.
 	Metrics *telemetry.Metrics
@@ -72,7 +74,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /v1/messages", g.messages)
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.countTokens)
 	mux.Handle("/healthz", Healthz())
-	mux.Handle("/readyz", Readyz(d.Ready))
+	mux.Handle("/readyz", Readyz(d.Ready, d.Drain))
 	if d.Admin != nil {
 		mux.Handle("/admin/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if o := observedFrom(r.Context()); o != nil {

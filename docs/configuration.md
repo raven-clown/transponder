@@ -58,6 +58,7 @@ transponder --config-test --config transponder.yaml
 |---|---|---|---|
 | `listen_addr` | `:8080` | `TRANSPONDER_LISTEN_ADDR` | Address of the gateway and the admin API. |
 | `ops_listen_addr` | none | `TRANSPONDER_OPS_LISTEN_ADDR` | A second address that also serves `/healthz`, `/readyz` and `/metrics`, where `/metrics` needs no key. Keep it inside your network. |
+| `settings.shutdown_delay` | `0s` | `TRANSPONDER_SETTINGS__SHUTDOWN_DELAY` | After a stop signal, how long `/readyz` answers 503 `{"status":"draining"}` on both ports while calls are still served, before the listener closes and open calls get 10 seconds to finish. Set it a little above how long your load balancer takes to drop an unready replica, such as `5s`. A second Ctrl+C stops at once. |
 | `log_level` | `info` | `TRANSPONDER_LOG_LEVEL` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `update_check` | `false` | `TRANSPONDER_UPDATE_CHECK` | At start and once a day, logs one `update available` line when a newer release is out. Off by default. |
 | `log_requests` | `false` | `TRANSPONDER_LOG_REQUESTS` | Logs one `call` line per call, with its request id, endpoint, route, provider, model, status, duration, tokens, cost, user and key name. Never the prompt, the answer or a provider error. Off by default. |
@@ -235,6 +236,7 @@ settings:
   request_timeout: 10m
   cooldown_failures: 3
   cooldown: 30s
+  shutdown_delay: 5s
 
 budgets:
   - {subject: "user:*", period: monthly, limit_usd: 20}

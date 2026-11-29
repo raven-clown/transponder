@@ -347,10 +347,10 @@ func (g *gateway) metrics() http.Handler {
 
 // Ops serves /healthz, /readyz and /metrics for a listener of their own. That listener is
 // meant for a private network, so /metrics needs no key there.
-func Ops(ready map[string]Pinger, m *telemetry.Metrics) http.Handler {
+func Ops(ready map[string]Pinger, drain *Drain, m *telemetry.Metrics) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", Healthz())
-	mux.Handle("/readyz", Readyz(ready))
+	mux.Handle("/readyz", Readyz(ready, drain))
 	if m != nil {
 		mux.Handle("GET /metrics", m.Handler())
 	}

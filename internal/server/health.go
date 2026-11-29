@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,11 +29,26 @@ func Healthz() http.Handler {
 	})
 }
 
+// Drain tells /readyz that the process is stopping. The zero value is not draining, and so is
+// a nil Drain.
+type Drain struct{ on atomic.Bool }
+
+// Start makes /readyz answer 503 draining from now on.
+func (d *Drain) Start() { d.on.Store(true) }
+
+// Draining reports whether Start was called.
+func (d *Drain) Draining() bool { return d != nil && d.on.Load() }
+
 // Readyz pings every check at once and answers 503 with the names of the
-// ones that failed or ran out of time.
-func Readyz(checks map[string]Pinger) http.Handler {
+// ones that failed or ran out of time. Once drain has started it answers 503
+// draining without pinging anything.
+func Readyz(checks map[string]Pinger, drain *Drain) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !allowGet(w, r) {
+			return
+		}
+		if drain.Draining() {
+			writeStatus(w, http.StatusServiceUnavailable, map[string]any{"status": "draining"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)

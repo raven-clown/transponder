@@ -48,6 +48,34 @@ func TestLoadSettings(t *testing.T) {
 	}
 }
 
+func TestLoadShutdownDelay(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		env  []string
+		want time.Duration
+	}{
+		{name: "off by default", want: 0},
+		{name: "from the file", body: "settings:\n  shutdown_delay: 5s\n", want: 5 * time.Second},
+		{name: "env wins", body: "settings:\n  shutdown_delay: 5s\n", env: []string{"TRANSPONDER_SETTINGS__SHUTDOWN_DELAY=12s"}, want: 12 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := ""
+			if tt.body != "" {
+				path = writeFile(t, tt.body)
+			}
+			c, err := Load(path, tt.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Settings.ShutdownDelay != tt.want {
+				t.Fatalf("shutdown_delay = %s, want %s", c.Settings.ShutdownDelay, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadFile(t *testing.T) {
 	p := writeFile(t, `
 listen_addr: "127.0.0.1:9090"
@@ -265,6 +293,7 @@ func TestLoadRejects(t *testing.T) {
 		{name: "negative cooldown", body: "settings:\n  cooldown: -1s\n", want: "cooldown"},
 		{name: "negative cooldown failures", body: "settings:\n  cooldown_failures: -1\n", want: "cooldown_failures"},
 		{name: "negative attempt timeout", body: "settings:\n  attempt_timeout: -1s\n", want: "attempt_timeout"},
+		{name: "negative shutdown delay", body: "settings:\n  shutdown_delay: -1s\n", want: "settings.shutdown_delay -1s must be positive"},
 		{name: "request timeout not a duration", body: "settings:\n  request_timeout: soon\n", want: "`soon`"},
 		{name: "unknown type lists the known ones", body: "providers:\n  - {name: b, type: bedrock}\n", want: "known types are anthropic, cerebras, cloudflare, echo, gemini"},
 		{name: "cloudflare without base URL", body: "providers:\n  - {name: cf, type: cloudflare}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf" of type cloudflare needs base_url`},

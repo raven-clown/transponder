@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/raven-clown/transponder/internal/server"
 )
 
 // serveOps serves h, the probes and the metrics, on addr until the returned stop is called.
@@ -28,4 +30,23 @@ func serveOps(ctx context.Context, addr string, h http.Handler, logger *slog.Log
 	}()
 	logger.Info("ops listening", "addr", ln.Addr().String())
 	return func() { _ = srv.Close() }, nil
+}
+
+// waitForDrain reports not ready and keeps serving for delay, so load balancers stop sending
+// calls before the listener closes. It returns early with the error of a listener that stopped.
+// A second Ctrl+C still ends the process, since the signal handler is gone by now.
+func waitForDrain(delay time.Duration, drain *server.Drain, errc <-chan error, logger *slog.Logger) error {
+	if delay <= 0 {
+		return nil
+	}
+	drain.Start()
+	logger.Info("draining before closing the listener", "shutdown_delay", delay.String())
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case err := <-errc:
+		return err
+	}
 }

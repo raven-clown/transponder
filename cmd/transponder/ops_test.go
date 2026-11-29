@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/raven-clown/transponder/internal/config"
 	"github.com/raven-clown/transponder/internal/server"
@@ -20,7 +22,7 @@ import (
 func TestServeOps(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	stop, err := serveOps(context.Background(), "127.0.0.1:0", server.Ops(nil, telemetry.NewMetrics("v1")), logger)
+	stop, err := serveOps(context.Background(), "127.0.0.1:0", server.Ops(nil, nil, telemetry.NewMetrics("v1")), logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +99,136 @@ func TestServeMetricsOnBothPorts(t *testing.T) {
 	}
 	if code, _ := get(t, "http://"+ops+"/v1/models", key); code != http.StatusNotFound {
 		t.Fatalf("the gateway API answers on the ops port: status %d", code)
+	}
+}
+
+// probeOnce is get for polling: it reports a refused connection instead of failing the test.
+func probeOnce(url, token string) (int, string, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), err
+}
+
+func waitUntil(t *testing.T, what string, timeout time.Duration, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s", what)
+		}
+		<-tick.C
+	}
+}
+
+func TestServeDrainsBeforeClosing(t *testing.T) {
+	const delay = time.Second
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := freeAddr(t)
+	cfg := &config.Bootstrap{
+		ListenAddr: ln.Addr().String(), OpsListenAddr: ops,
+		Store: config.Store{SQLite: filepath.Join(t.TempDir(), "t.db")}, LogLevel: "info",
+		Settings: config.Settings{ShutdownDelay: delay},
+	}
+	key, stop := startServe(t, cfg, ln)
+	gateway := "http://" + ln.Addr().String()
+	if code, body := get(t, gateway+"/readyz", ""); code != http.StatusOK {
+		t.Fatalf("readyz before the stop: status %d, body %s", code, body)
+	}
+
+	signalled := time.Now()
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+
+	for _, base := range []string{gateway, "http://" + ops} {
+		waitUntil(t, base+"/readyz answers draining", delay, func() bool {
+			code, body, err := probeOnce(base+"/readyz", "")
+			return err == nil && code == http.StatusServiceUnavailable && strings.Contains(body, `"status":"draining"`)
+		})
+		if code, body, err := probeOnce(base+"/healthz", ""); err != nil || code != http.StatusOK {
+			t.Errorf("%s/healthz while draining: status %d, body %s, err %v", base, code, body, err)
+		}
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gateway+"/v1/chat/completions",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"ping"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("a call while draining failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("a call while draining answered %d", resp.StatusCode)
+	}
+
+	var closed time.Time
+	waitUntil(t, "the gateway port is closed", 5*time.Second, func() bool {
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "tcp", ln.Addr().String())
+		if err != nil {
+			closed = time.Now()
+			return true
+		}
+		_ = conn.Close()
+		return false
+	})
+	if got := closed.Sub(signalled); got < delay {
+		t.Errorf("the port closed %s after the stop, before the %s delay", got, delay)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not return after the drain")
+	}
+}
+
+func TestWaitForDrain(t *testing.T) {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	broken := errors.New("accept failed")
+	tests := []struct {
+		name         string
+		delay        time.Duration
+		listenerErr  error
+		wantErr      error
+		wantDraining bool
+	}{
+		{name: "no delay leaves readiness alone", delay: 0},
+		{name: "a listener that stops ends the wait", delay: time.Hour, listenerErr: broken, wantErr: broken, wantDraining: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errc := make(chan error, 1)
+			if tt.listenerErr != nil {
+				errc <- tt.listenerErr
+			}
+			drain := &server.Drain{}
+			if err := waitForDrain(tt.delay, drain, errc, logger); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if drain.Draining() != tt.wantDraining {
+				t.Fatalf("draining = %v, want %v", drain.Draining(), tt.wantDraining)
+			}
+		})
 	}
 }
 

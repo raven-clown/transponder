@@ -362,7 +362,7 @@ func TestNoMetricsEndpointWithoutMetrics(t *testing.T) {
 func TestOpsServesMetricsWithoutKey(t *testing.T) {
 	m := telemetry.NewMetrics("ops")
 	m.Limited("rate_limited")
-	h := server.Ops(map[string]server.Pinger{}, m)
+	h := server.Ops(map[string]server.Pinger{}, nil, m)
 	for path, want := range map[string]string{
 		"/metrics": `transponder_limited_total{reason="rate_limited"} 1`,
 		"/healthz": `"status":"ok"`,
@@ -375,7 +375,7 @@ func TestOpsServesMetricsWithoutKey(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	server.Ops(nil, nil).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
+	server.Ops(nil, nil, nil).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("without metrics: status %d, want 404", rec.Code)
 	}

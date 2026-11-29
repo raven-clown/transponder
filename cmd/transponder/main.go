@@ -186,7 +186,8 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 		stopReloads()
 		<-reloadsDone
 	}()
-	stopOps, err := serveOps(ctx, cfg.OpsListenAddr, server.Ops(ready, metrics), logger)
+	drain := &server.Drain{}
+	stopOps, err := serveOps(ctx, cfg.OpsListenAddr, server.Ops(ready, drain, metrics), logger)
 	if err != nil {
 		return err
 	}
@@ -212,6 +213,7 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 		AttemptTimeout: cfg.Settings.AttemptTimeout,
 		RequestTimeout: cfg.Settings.RequestTimeout,
 		Ready:          ready,
+		Drain:          drain,
 		Metrics:        metrics,
 		Tracer:         tracer,
 		Admin: admin.New(admin.Deps{
@@ -257,6 +259,9 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 	case err := <-errc:
 		return err
 	case <-ctx.Done():
+	}
+	if err := waitForDrain(cfg.Settings.ShutdownDelay, drain, errc, logger); err != nil {
+		return err
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()

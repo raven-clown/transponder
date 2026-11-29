@@ -229,6 +229,9 @@ type Settings struct {
 	CooldownFailures int `yaml:"cooldown_failures"`
 	// Cooldown is how long such a target stays last.
 	Cooldown time.Duration `yaml:"cooldown"`
+	// ShutdownDelay is how long /readyz answers 503 after a stop signal, with calls still
+	// served, before the listener closes, so a load balancer stops sending new calls first.
+	ShutdownDelay time.Duration `yaml:"shutdown_delay"`
 }
 
 // Provider is one backend declared in the file.
@@ -411,6 +414,9 @@ func (c *Bootstrap) validate() error {
 	}
 	if c.Settings.RequestTimeout < 0 {
 		return fmt.Errorf("config: settings.request_timeout %s must be positive", c.Settings.RequestTimeout)
+	}
+	if c.Settings.ShutdownDelay < 0 {
+		return fmt.Errorf("config: settings.shutdown_delay %s must be positive", c.Settings.ShutdownDelay)
 	}
 	if err := c.ValidateRuntime(); err != nil {
 		return err
