@@ -482,5 +482,6 @@ Done:
 | v0.3.1 | 429 with `Retry-After` when every target is rate limiting, listen addresses checked at load, expired keys refused at creation, OpenAI content given as a list of parts, a clearer trailing-slash issuer error |
 | v0.3.2 | Targets in cooldown in `/admin/v1/status`, provider `base_url` checked at load, config routes with a repeated `match` or after `*` refused |
 | v0.3.3 | Faster request handling: bodies read into a buffer sized from `Content-Length`, OpenAI requests rewritten without a map, the input token estimate in one pass, usage and rate limit headers written without `fmt` |
+| v0.3.4 | Audit filter by action, `log_requests`, OIDC key state in `/status`, refused credentials counted by reason, Together AI, GitHub Models and Moonshot providers, `shutdown_timeout` and `shutdown_delay` for a graceful stop, two budgets or bindings and routes that can never match refused at load |
 
 Next: the items after v1 listed above, in that order, versions to be set.

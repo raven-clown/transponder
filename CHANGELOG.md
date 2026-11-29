@@ -4,18 +4,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-11-29
+
 ### Added
 
 - `settings.shutdown_delay` (`TRANSPONDER_SETTINGS__SHUTDOWN_DELAY`, default `0s`): after a stop signal, `/readyz` on both ports answers 503 `{"status":"draining"}` and calls are still served for that long before the listener closes and open calls drain as before, so a load balancer stops sending new calls first and none hit a closed port. `/healthz` stays 200, and a second Ctrl+C still stops at once (#184).
 - `type: github` provider for [GitHub Models](https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models). It defaults to `https://models.github.ai/inference` and sends `api_key`, a GitHub token with the `models` scope, as a bearer token. Model names look like `openai/gpt-4.1` (#57).
->- `transponder_auth_refused_total{reason}` counts refused keys and tokens by reason: `missing`, `unknown_key`, `disabled_key`, `expired_key`, `bad_token`, `wrong_issuer`, `wrong_audience` and `expired_token`. A wrong audience and a wrong key now show as different series. Every reason is at 0 from the start, and no label holds a key, a user or a token (#183).
+- `transponder_auth_refused_total{reason}` counts refused keys and tokens by reason: `missing`, `unknown_key`, `disabled_key`, `expired_key`, `bad_token`, `wrong_issuer`, `wrong_audience` and `expired_token`. A wrong audience and a wrong key now show as different series. Every reason is at 0 from the start, and no label holds a key, a user or a token (#183).
 - `log_requests: true` (`TRANSPONDER_LOG_REQUESTS`) logs one info line, `call`, per call with its request id, endpoint, route, provider, model, status, duration, tokens, cost, user and key name, so a failed call can be found by request id in a log store. It never holds the prompt, the answer or a provider error. Off by default (#179).
 - `GET /admin/v1/status` has an `oidc` object while OIDC is on: the issuer, the number of signing keys this replica holds, when they were last fetched, and the error and time of the latest fetch when it failed. A failed key refresh with keys still cached shows here, so stale keys are visible without reading the log. The object is this replica's view and is left out when OIDC is off (#186).
 - `GET /admin/v1/audit` takes `action`, one of `create`, `update`, `delete` or `rotate`, so `?action=delete` lists only the deletes. Any other value is 400 `invalid` on `action`.
 - Together AI provider (`type: together`) defaulting to `https://api.together.xyz/v1` and sending `api_key` as a bearer token. A `base_url` still overrides that default. No prices are included, so calls are logged as unpriced.
 - Moonshot AI (Kimi) provider (`type: moonshot`) defaulting to `https://api.moonshot.ai/v1` and sending `api_key` as a bearer token. A `base_url` still overrides that default. The China host is `https://api.moonshot.cn/v1`. No prices are included, so calls are logged as unpriced.
 - `settings.shutdown_timeout` (environment `TRANSPONDER_SETTINGS__SHUTDOWN_TIMEOUT`, default `10s`) sets how long open calls get to finish after a stop signal. A stream that runs longer than the default is cut on every rolling deploy, so raise it to the longest call you want to finish, for example `5m`, and match the pod's termination grace period (#177).
->
 ### Changed
 
 - A config with two budgets for one subject and period, or two profile bindings for one subject, no longer loads, and an admin API write that would make one is refused. The limiter applied both budgets or took the first binding, so the second line did nothing and `--config-test` said `config ok`. The error names both entries, and a binding from `profiles_file` counts too (#171).
@@ -269,7 +270,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A built-in price table for OpenAI models, so `X-Usage-Cost-USD` and the usage records carry real cost. Unpriced models are served at zero cost and logged as `unpriced`.
 - Usage headers on error responses too, at zero.
 
-[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/raven-clown/transponder/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/raven-clown/transponder/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/raven-clown/transponder/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/raven-clown/transponder/compare/v0.3.0...v0.3.1
