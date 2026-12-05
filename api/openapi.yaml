@@ -961,7 +961,7 @@ components:
             required: [set]
             properties:
               set: { type: boolean }
-              last4: { type: string, description: The last four characters of the value, left out when it is four or fewer long. }
+              last4: { type: string, description: The last four characters of the value, left out when it is shorter than 12, where they would be most of it. }
         version: { type: integer }
         source: { type: string, enum: [api, file] }
         managed_by_file: { type: boolean }

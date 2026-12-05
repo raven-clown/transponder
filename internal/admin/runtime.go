@@ -44,9 +44,19 @@ func headerLast4(headers map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		out[k] = last4(v)
+		out[k] = headerValueLast4(v)
 	}
 	return out
+}
+
+// headerValueLast4 shows the last four characters only of a value long enough that they are a
+// small part of it: header values are often short tokens, and the body goes to viewers and
+// into every audit diff.
+func headerValueLast4(v string) string {
+	if len(v) < 12 {
+		return ""
+	}
+	return last4(v)
 }
 
 type targetBody struct {

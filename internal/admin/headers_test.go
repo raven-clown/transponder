@@ -201,6 +201,25 @@ func TestProviderHeadersAfterOlderVersionRotate(t *testing.T) {
 	}
 }
 
+// The last four characters of a short header value are most of it, and the body goes to
+// viewers and into every audit diff.
+func TestHeaderLast4(t *testing.T) {
+	got := headerLast4(map[string]string{"short": "abcd1234", "eleven": "abcdefg1234", "twelve": "abcdefgh1234", "token": gatewayToken})
+	want := map[string]string{"short": "", "eleven": "", "twelve": "1234", "token": "9876"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("headerLast4 = %v; want %v", got, want)
+	}
+	e := newEnv(t)
+	body := e.create(t, "/providers", map[string]any{"name": "proxy", "type": "vllm", "base_url": "https://proxy.example/v1",
+		"headers": map[string]string{"X-Proxy-Key": "k8chars1"}})
+	if h := body["headers"].(map[string]any)["X-Proxy-Key"].(map[string]any); h["set"] != true || h["last4"] != nil {
+		t.Fatalf("short header shown as %v", h)
+	}
+	if _, headers := runtimeHeaders(t, e, e.box, "proxy"); headers["X-Proxy-Key"] != "k8chars1" {
+		t.Fatalf("short header not sent: %v", headers)
+	}
+}
+
 func TestProviderHeadersRefused(t *testing.T) {
 	e := newEnv(t)
 	for _, tt := range []struct {

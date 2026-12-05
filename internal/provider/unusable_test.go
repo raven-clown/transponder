@@ -70,3 +70,14 @@ func TestUnusable(t *testing.T) {
 		t.Fatalf("the backend was called %d times", inner.n)
 	}
 }
+
+func TestUnusableKeepsTheMethodSet(t *testing.T) {
+	// Embedding the interface hides Native, as for a provider without it such as echo.
+	var p Provider = struct{ Provider }{&called{}}
+	if _, ok := Unusable(p, errors.New("x")).(Native); ok {
+		t.Fatal("a wrapped provider without Native claims Native, so a passthrough call would pick it")
+	}
+	if _, ok := Unusable(&called{}, errors.New("x")).(Native); !ok {
+		t.Fatal("a wrapped provider with Native lost it")
+	}
+}
