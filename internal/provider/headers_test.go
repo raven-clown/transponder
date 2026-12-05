@@ -51,7 +51,7 @@ func TestCheckHeaders(t *testing.T) {
 
 func TestWithHeadersSendsThem(t *testing.T) {
 	got := make(chan http.Header, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		got <- r.Header.Clone()
 	}))
 	defer srv.Close()
@@ -133,7 +133,7 @@ func TestCheckRedirect(t *testing.T) {
 // and the other server never sees the call.
 func TestRedirectRefused(t *testing.T) {
 	reached := make(chan string, 2)
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		reached <- r.Header.Get("Cf-Aig-Authorization")
 	}))
 	defer other.Close()

@@ -623,7 +623,7 @@ curl localhost:8080/admin/v1/audit -H "Authorization: Bearer $ADMIN_KEY"
 
 ### Provider keys at rest
 
-A provider key sent to the admin API is sealed with AES-256-GCM before it is stored, and never returned. The 32-byte key for that is `secrets_key` (or `TRANSPONDER_SECRETS_KEY`), written as base64 or 64 hex digits:
+A provider key or header value sent to the admin API is sealed with AES-256-GCM before it is stored, and never returned. The 32-byte key for that is `secrets_key` (or `TRANSPONDER_SECRETS_KEY`), written as base64 or 64 hex digits:
 
 ```shell
 openssl rand -base64 32
@@ -634,13 +634,13 @@ openssl rand -base64 32
 
 - With SQLite and no `secrets_key`, transponder makes one at first start in `transponder.key` next to the database, readable by its owner only. Back it up with the database: without it the stored provider keys cannot be read.
 - With Postgres, set the same `secrets_key` on every replica. Without one, a provider can be added without a key, and one with a key is refused with 400 `secrets_key_missing`.
-- Changing a provider's `type` or `base_url` needs its `api_key` sent again (or `null` to drop it), so a stored key is never sent to a new host by someone who has not seen it.
-- Keys of providers declared in the YAML file stay in the file and are not stored.
+- Changing a provider's `type` or `base_url` needs its `api_key` and `headers` sent again (or `null` to drop them), so a stored key or header is never sent to a new host by someone who has not seen it.
+- Keys and headers of providers declared in the YAML file stay in the file and are not stored.
 
 To change `secrets_key`, keep the old one readable while the stored keys are sealed again:
 
 1. Set `secrets_key` to the new key and `previous_secrets_key` (`TRANSPONDER_PREVIOUS_SECRETS_KEY`) to the old one on every replica, and restart them. They read keys sealed under either and seal new ones under the new key. With SQLite and a generated key, the old key is the content of `transponder.key`.
-2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads.
+2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key and header value again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads.
 3. Remove `previous_secrets_key`.
 
 A replica whose key opens none of the stored provider keys keeps serving the config it has and reports the failed reload in `/admin/v1/status`; at start it exits with an error that names the provider.

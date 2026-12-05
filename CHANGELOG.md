@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `providers[].headers`, in the config file and in `/admin/v1/providers`: headers sent on every call to that provider, such as `cf-aig-authorization: Bearer ${CF_AIG_TOKEN}`, so `type: cloudflare` reaches an AI Gateway with authentication on, or `X-Title` for OpenRouter. Through the admin API each value is sealed with `secrets_key` like `api_key`, reads show only the names and last four characters, and `transponder secrets rotate` seals them again. A header transponder sets itself, such as `Authorization` or `x-api-key`, a name that is not an HTTP token, or a value with a line break is refused (#188).
+
+### Changed
+
+- Calls to a provider no longer follow a redirect to another host or port, or from `https` to `http`, so a redirect can't carry `api_key` or `headers` to another server. Such a redirect fails the attempt and the route moves on to its next target (#188).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added
