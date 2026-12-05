@@ -332,8 +332,8 @@ func (g *gateway) authFailed(w http.ResponseWriter, r *http.Request, err error, 
 		w.Header().Set("Retry-After", "10")
 		writeError(w, http.StatusServiceUnavailable, "api_error", "auth_unavailable", "", "the identity provider could not be reached to check the token")
 	case errors.Is(err, auth.ErrStoreUnavailable):
-		// A caller who hung up is recorded as 499, like any other, so metrics and traces
-		// do not count it as a store outage.
+		// A caller who hung up is recorded as 499, like any other, so request metrics do
+		// not count it as a store outage.
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			g.d.Logger.DebugContext(r.Context(), "caller left while checking the credentials", "err", err)
 			w.WriteHeader(statusCallerGone)

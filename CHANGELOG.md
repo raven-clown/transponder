@@ -10,7 +10,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- While the store cannot be read, such as when Postgres is unreachable, a caller with an API key gets 503 `store_unavailable` with `Retry-After: 5` in its own dialect, on every gateway endpoint and the admin API, instead of 500 "could not check the credentials". SDKs retry a 503 and treat a 500 as a bug. The outage is logged as a warning instead of an error, and a caller who left during the key lookup is logged at debug level only and recorded as 499 in metrics and traces, like any caller who left, not as a 503. Only an outage answers 503: a dropped or refused connection, a busy or locked SQLite file, a closed store or a timeout. Any other lookup error, such as a key row that does not decode, is still a 500 logged as an error. Callers with an OIDC token are not affected (#181).
+- While the store cannot be read, such as when Postgres is unreachable, a caller with an API key gets 503 `store_unavailable` with `Retry-After: 5` in its own dialect, on every gateway endpoint and the admin API, instead of 500 "could not check the credentials". SDKs retry a 503 and treat a 500 as a bug. The outage is logged as a warning instead of an error, and a caller who left during the key lookup is logged at debug level only and counted as 499 in `transponder_requests_total`, like any caller who left, not as a 503. Only an outage answers 503: a dropped or refused connection, a busy or locked SQLite file, a closed store or a timeout. Any other lookup error, such as a key row that does not decode, is still a 500 logged as an error. Callers with an OIDC token are not affected (#181).
 
 ## [0.3.4] - 2026-11-29
 
