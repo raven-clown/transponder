@@ -56,6 +56,7 @@ wait_for 30 "Prometheus has provider latency" above_zero 'sum(transponder_upstre
 wait_for 120 "Prometheus has fallbacks" above_zero 'sum(transponder_fallbacks_total)'
 wait_for 120 "Prometheus has calls over a rate" above_zero 'sum(transponder_limited_total{reason="rate_limited"})'
 wait_for 180 "Prometheus has calls over a budget" above_zero 'sum(transponder_limited_total{reason="budget_exceeded"})'
+wait_for 120 "Prometheus has calls refused by a route" above_zero 'sum(transponder_requests_total{code="403"})'
 
 [ "$(status "$gateway/metrics")" = 401 ] || { echo "FAILED: /metrics on the gateway's port answers without a key" >&2; exit 1; }
 echo "ok: /metrics on the gateway's port needs a key"

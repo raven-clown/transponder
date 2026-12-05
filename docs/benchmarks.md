@@ -52,7 +52,7 @@ This CPU mixes performance and efficiency cores, and the same benchmark can diff
 
 `go run ./bench run -bin <binary>` starts the binary with a generated config, two fake providers and a fresh SQLite file, reads the admin key it prints, and runs each scenario for a warmup and then a measured window:
 
-- The fake provider (`bench/upstream.go`) speaks the OpenAI API. Every chat answer is 1 KB of text with fixed usage, streamed as 32 content chunks plus the role, finish and usage chunks; every embedding has 256 dimensions. The `slow` provider waits 20 ms before the first byte, like a fast real provider; the `quick` one answers at once, so a max throughput scenario measures the gateway and nothing else.
+- The fake provider (`bench/upstream.go`) speaks the OpenAI API. Every chat answer is 1 KB of text with fixed usage, streamed as 32 content chunks plus the role, finish and usage chunks; every embedding has 256 dimensions. A Responses API answer carries the same text and usage, streamed as 32 `response.output_text.delta` events between the eight events OpenAI sends around them, with the usage in `response.completed`. The `slow` provider waits 20 ms before the first byte, like a fast real provider; the `quick` one answers at once, so a max throughput scenario measures the gateway and nothing else.
 - Every caller has a limits profile (request rate, token rate, daily cost) high enough never to refuse, so each call is admitted and settled, and usage is written to SQLite as in production. Logs go to a pipe the tool throws away.
 - Fixed-rate scenarios send 500 calls a second for 10 s, each call measured from when it was sent to its last byte. The latency a gateway adds is that time minus the 20 ms the provider waits. The `direct chat (floor)` row sends the same calls straight to the provider, so it shows what the client, loopback and the machine add with no gateway at all.
 - Max throughput scenarios run 64 callers back to back for 10 s against the `quick` provider. Calls a second counts answered calls only.
@@ -62,7 +62,7 @@ Memory is the gateway process's working set after each scenario (resident set on
 
 ### Go benchmarks
 
-The hot paths each have a Go benchmark next to their code: decoding and encoding chat requests and responses, translating requests and streams between dialects, router resolve and plan, the SSE reader and frames, token counting, limits admit and settle, usage writes and key lookups in SQLite, key authentication, OIDC token verification, and `BenchmarkGateway`, one whole call through the handler for each request path with the provider answering in process. These files only use APIs that v0.2.4 has as well, so the same files are copied into a v0.2.4 checkout and run there; the few that measure something v0.2.4 lacks, such as token verification, are left out of the copy. Each package's test binary is built for both versions and the two run in turns, six times each (ten where a result was close); `benchstat` reports the median and whether a change is significant (`~` means it is not).
+The hot paths each have a Go benchmark next to their code: decoding and encoding chat requests and responses, translating requests and streams between dialects, router resolve and plan, the SSE reader and frames, token counting, limits admit and settle, usage writes and key lookups in SQLite, key authentication, OIDC token verification, the Responses API usage readers, and `BenchmarkGateway`, one whole call through the handler for each request path with the provider answering in process. These files only use APIs that v0.2.4 has as well, so the same files are copied into a v0.2.4 checkout and run there; the few that measure something v0.2.4 lacks, such as token verification and the Responses API, are left out of the copy. Each package's test binary is built for both versions and the two run in turns, six times each (ten where a result was close); `benchstat` reports the median and whether a change is significant (`~` means it is not).
 
 ## How to run it
 
@@ -80,7 +80,7 @@ The load suite, taking turns:
 
 ```shell
 for i in 1 2 3; do
-  ./bench-tool run -bin ./transponder-v0.2.4 -label v0.2.4 -out v0.2.4-$i.json
+  ./bench-tool run -bin ./transponder-v0.2.4 -label v0.2.4 -skip responses -out v0.2.4-$i.json
   ./bench-tool run -bin ./transponder-next -label next -out next-$i.json
 done
 ./bench-tool merge v0.2.4.json v0.2.4-1.json v0.2.4-2.json v0.2.4-3.json
@@ -88,12 +88,14 @@ done
 ./bench-tool compare v0.2.4.json next.json
 ```
 
+v0.2.4 has no `/v1/responses`, so `-skip responses` leaves out the two Responses API scenarios for it; `compare` shows only the scenarios both reports have. `-skip` takes parts of scenario names separated by commas, and `-only` keeps the scenarios whose name contains its value.
+
 Runs that follow each other share the machine's local ports: a version that runs out of them leaves sockets waiting to close for a few minutes, which can cost the next run errors. `-log file` keeps a run's gateway log, stderr included, to check.
 
 The Go benchmarks, with the benchmark files copied into the old tree and the two test binaries of a package taking turns:
 
 ```shell
-cp --parents $(git ls-files '*_bench_test.go' | grep -v -e telemetry -e observe -e stream_bench -e oidc_bench) ../transponder-v0.2.4/
+cp --parents $(git ls-files '*_bench_test.go' | grep -v -e telemetry -e observe -e stream_bench -e oidc_bench -e responses_bench) ../transponder-v0.2.4/
 go test -c -o server-next.test ./internal/server
 (cd ../transponder-v0.2.4 && go test -c -o ../transponder/server-v0.2.4.test ./internal/server)
 for i in 1 2 3 4 5 6; do
@@ -220,6 +222,47 @@ Under max load the final build's block profile shows `sync.Mutex` at about 2% of
 - **Metrics and tracing.** With the echo provider and nothing else (`BenchmarkChat`), metrics, on by default, add 0.5 µs, 0.4 KiB and 5 allocations a call (20.8 µs off, 21.3 µs on, within noise). Tracing with an exporter adds 12 µs, 3.3 KiB and 14 allocations (33.0 µs); it is off unless `otel.endpoint` is set.
 
 Nothing else is more than 5% slower.
+
+## The Responses API
+
+`POST /v1/responses` is new in v0.3.0, so it has no v0.2.4 numbers to compare with. It is measured next to the chat paths of the same run instead. These numbers come from v0.3.4 with the `responses` and `responses stream` scenarios added, built with Go 1.27.4, one binary, three rounds, the median of each, on the machine above with nothing else running. Chat at max throughput served 13,566 calls a second here, against 12,235 above with Go 1.26.11.
+
+```shell
+go run ./bench run -bin ./transponder -count 3                  # every scenario
+go run ./bench run -bin ./transponder -only responses -count 3  # the two Responses API scenarios
+```
+
+### Load
+
+| Scenario | Rate | req/s | Errors | p50 added | p95 added | p99 added |
+|---|---:|---:|---:|---:|---:|---:|
+| direct chat (floor) | 500/s | 499 | 0 | 0.31 ms | 0.55 ms | 1.01 ms |
+| chat | 500/s | 499 | 0 | 0.38 ms | 1.39 ms | 3.37 ms |
+| chat stream | 500/s | 499 | 0 | 0.92 ms | 2.24 ms | 16.29 ms |
+| messages stream, translated | 500/s | 499 | 0 | 0.85 ms | 3.17 ms | 6.03 ms |
+| responses | 500/s | 499 | 0 | 0.35 ms | 1.20 ms | 2.07 ms |
+| responses stream | 500/s | 499 | 0 | 1.17 ms | 3.28 ms | 7.49 ms |
+| embeddings | 500/s | 499 | 0 | 0.45 ms | 1.97 ms | 10.62 ms |
+| chat, max throughput | max | 13,566 | 0 | 4.41 ms | 8.37 ms | 11.02 ms |
+| chat stream, max throughput | max | 2,032 | 0 | 30.28 ms | 51.86 ms | 64.46 ms |
+
+- A plain Responses API call adds what a chat call adds: 0.35 ms and 0.38 ms at p50.
+- A streamed one adds what a chat stream adds, within noise: 1.17 ms and 0.92 ms at p50, 3.28 ms and 2.24 ms at p95, and a lower p99. At 20 calls a second, in a separate run of three rounds, the two were 2.16 ms and 2.34 ms at p50.
+- A Responses API stream is 40 events and about twice the bytes of a chat stream: the finished text is sent again in `response.output_text.done`, `response.content_part.done`, `response.output_item.done` and `response.completed`. The gateway writes and flushes each event as it arrives, as it does for chat, and at 500 streams a second that extra work does not show in the latency.
+- A first run of one round, while other work kept the machine busy, had the Responses stream 11 ms slower than the chat stream at p50. It did not come back in three rounds at 20 or 500 calls a second on the quiet machine, so it was the machine's load and not the gateway.
+
+### Go benchmarks
+
+Median of six runs, Go 1.27.4, on the same quiet machine as the load rows. The other Go benchmark tables on this page use Go 1.26.11, so compare these rows with each other:
+
+| Benchmark | Time | B/op | allocs |
+|---|---:|---:|---:|
+| `ParseResponseUsage` (the usage of a plain answer) | 2.8 µs | 1,217 | 7 |
+| `ParseUsage` (chat, for comparison) | 1.6 µs | 56 | 2 |
+| `ResponseStream` (every event of one stream, 32 deltas) | 35.8 µs | 9.2 KiB | 131 |
+| `ChunkUsage` (every chunk of one chat stream, for comparison) | 26.2 µs | 5.2 KiB | 107 |
+
+`ResponseStream` decodes every event to read its type and keeps the text deltas for the estimate used when a provider sends no usage, where the chat relay looks for usage in each chunk. At 500 streams a second that is under 2% of one core.
 
 ## Baseline: v0.2.4 and v0.3.0 before tuning
 
