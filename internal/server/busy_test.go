@@ -121,6 +121,31 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	)
 }
 
+// A queued call gets one attempt: when the target it waited for fails, it is answered with
+// that failure, and no fallback is counted, since there is none.
+func TestQueuedAttemptFails(t *testing.T) {
+	a := countedUpstream(t, status(503, "down"))
+	b := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	releaseA := hold(t, r, "m", 1)
+	p, _ := r.Plan("m")
+	releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
+	defer releaseB()
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	releaseA()
+	if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 || b.calls.Load() != 0 {
+		t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+	}
+	if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
+		t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
+	}
+}
+
 // A target that failed upstream outranks one that was full: the caller learns of the outage.
 func TestUpstreamErrorBeatsBusy(t *testing.T) {
 	a := countedUpstream(t, status(503, "down"))

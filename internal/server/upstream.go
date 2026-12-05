@@ -181,6 +181,8 @@ type runState struct {
 	retryBy     time.Time
 	// busy says the call waited for a slot and none came.
 	busy bool
+	// last says the attempt running is the call's last, so a failure moves on to nothing.
+	last bool
 }
 
 // tryOn runs one attempt on t, target i of the plan, holding a slot on it that release
@@ -231,6 +233,9 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 		return false, true
 	}
 	c.router.Report(t, false)
+	if s.last {
+		return false, true
+	}
 	if i < len(c.plan.Targets)-1 {
 		g.d.Logger.WarnContext(ctx, "falling back", "route", c.plan.Route, "provider", c.rec.Provider, "model", t.Model, "err", ae.err)
 	}
@@ -251,6 +256,7 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 	}
 	m.QueueWait(route, g.d.Now().Sub(began))
 	i := fullAt[slices.IndexFunc(full, func(f router.Resolved) bool { return f.Provider == t.Provider && f.Model == t.Model })]
+	s.last = true
 	answered, _ = g.tryOn(c, s, i, t, attempt, release)
 	return answered, false
 }
