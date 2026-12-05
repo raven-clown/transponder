@@ -853,6 +853,69 @@ func TestServeWithOpenAIProvider(t *testing.T) {
 	}
 }
 
+// TestServeSendsProviderHeaders goes through serve, where providers are built from the store
+// after SyncFile, so a header the file declares must survive that trip without being stored.
+func TestServeSendsProviderHeaders(t *testing.T) {
+	const token = "Bearer gateway-secret-9876"
+	got := make(chan string, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Cf-Aig-Authorization")
+		_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer up.Close()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "t.db")
+	cfg := &config.Bootstrap{
+		Store:    config.Store{SQLite: dbPath},
+		LogLevel: "info",
+		Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: up.URL, APIKey: "sk-test",
+			Headers: map[string]string{"cf-aig-authorization": token}}},
+		Routes: []config.Route{{Match: "*", Targets: []config.Target{{Provider: "cf"}}}},
+	}
+	key, stop := startServe(t, cfg, ln)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+ln.Addr().String()+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if h := <-got; h != token {
+		t.Fatalf("cf-aig-authorization = %q", h)
+	}
+	stop()
+
+	db, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	it, err := db.ConfigItem(context.Background(), store.DefaultOrg, "providers", "cf")
+	if err != nil || it.Secret != "" || !strings.Contains(string(it.Body), "cf-aig-authorization") || strings.Contains(string(it.Body), "gateway-secret") {
+		t.Fatalf("stored %+v, %v", it, err)
+	}
+	recs, err := db.ListAudit(context.Background(), store.AuditQuery{OrgID: store.DefaultOrg, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if strings.Contains(string(r.Diff), "gateway-secret") {
+			t.Fatalf("an audit diff holds the header value: %s", r.Diff)
+		}
+	}
+}
+
 func TestServeRecordsOpenStreamOnShutdown(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
