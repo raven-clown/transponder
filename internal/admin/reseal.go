@@ -30,7 +30,7 @@ func Reseal(ctx context.Context, st SyncStore, box *secrets.Box, now func() time
 			return err
 		}
 		for _, it := range items {
-			if it.Secret == "" {
+			if it.Secret == "" && it.SecretHeaders == "" {
 				continue
 			}
 			sealed, changed, err := resealProvider(box, it)
@@ -41,7 +41,7 @@ func Reseal(ctx context.Context, st SyncStore, box *secrets.Box, now func() time
 				continue
 			}
 			at := now()
-			it.Secret, it.UpdatedAt = sealed, at
+			it.Secret, it.SecretHeaders, it.UpdatedAt = sealed.Secret, sealed.SecretHeaders, at
 			if _, err := st.UpdateConfigItem(ctx, it, it.Version); err != nil {
 				return fmt.Errorf("provider %q: %w", it.ID, err)
 			}
@@ -73,7 +73,7 @@ func resealable(ctx context.Context, st SyncStore, box *secrets.Box) (int, error
 	}
 	var n int
 	for _, it := range items {
-		if it.Secret == "" {
+		if it.Secret == "" && it.SecretHeaders == "" {
 			continue
 		}
 		_, changed, err := resealProvider(box, it)

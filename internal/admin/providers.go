@@ -95,7 +95,7 @@ func (h *handler) providerSpec() *itemSpec {
 			if err := h.setProviderHeaders(it.ID, &sp, &b, headers); err != nil {
 				return it, err
 			}
-			if it.Secret, err = sp.encode(); err != nil {
+			if it.Secret, it.SecretHeaders, err = sp.encode(); err != nil {
 				return it, err
 			}
 			return it, putProvider(&it, b)
@@ -109,7 +109,7 @@ func (h *handler) providerSpec() *itemSpec {
 			if err := json.Unmarshal(it.Body, &b); err != nil {
 				return err
 			}
-			sp, err := parseSealed(it.Secret)
+			sp, err := parseSealed(*it)
 			if err != nil {
 				return err
 			}
@@ -149,7 +149,7 @@ func (h *handler) providerSpec() *itemSpec {
 					return err
 				}
 			}
-			if it.Secret, err = sp.encode(); err != nil {
+			if it.Secret, it.SecretHeaders, err = sp.encode(); err != nil {
 				return err
 			}
 			return putProvider(it, b)

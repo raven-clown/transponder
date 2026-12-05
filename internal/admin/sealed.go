@@ -5,40 +5,55 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/raven-clown/transponder/internal/secrets"
 	"github.com/raven-clown/transponder/internal/store"
 )
 
-// sealedProvider is what the secret of a provider made through the API holds. Without headers
-// it is the sealed api_key alone, as before headers existed, so a row without them reads the
-// same on an older version. With headers it is this struct as JSON, which an older version
-// cannot open, so the docs say to remove such headers before going back to one. A sealed value starts with
-// "v1.", so a secret that starts with "{" is always the JSON form.
+// sealedProvider holds the sealed values of a provider made through the API. APIKey goes to the
+// secret column as it always has, and Headers to secret_headers, so a version without headers
+// still opens the key and only leaves the headers out.
 type sealedProvider struct {
-	APIKey string `json:"api_key,omitempty"`
+	APIKey string
 	// Headers maps a header name, as given, to its sealed value.
-	Headers map[string]string `json:"headers,omitempty"`
+	Headers map[string]string
 }
 
-func parseSealed(s string) (sealedProvider, error) {
-	if !strings.HasPrefix(s, "{") {
-		return sealedProvider{APIKey: s}, nil
+// parseSealed keeps only the header values whose names the body still lists. An older version
+// writes the body back without them and leaves secret_headers alone, so a value it dropped,
+// perhaps while moving the provider to another host, is not sent.
+func parseSealed(it store.ConfigItem) (sealedProvider, error) {
+	sp := sealedProvider{APIKey: it.Secret}
+	if it.SecretHeaders == "" {
+		return sp, nil
 	}
-	var sp sealedProvider
-	if err := json.Unmarshal([]byte(s), &sp); err != nil {
-		return sp, fmt.Errorf("reading the sealed secrets: %w", err)
+	var all map[string]string
+	if err := json.Unmarshal([]byte(it.SecretHeaders), &all); err != nil {
+		return sp, fmt.Errorf("reading the sealed headers: %w", err)
+	}
+	var b providerBody
+	if err := json.Unmarshal(it.Body, &b); err != nil {
+		return sp, err
+	}
+	for name, v := range all {
+		if _, ok := b.Headers[name]; !ok {
+			continue
+		}
+		if sp.Headers == nil {
+			sp.Headers = make(map[string]string, len(b.Headers))
+		}
+		sp.Headers[name] = v
 	}
 	return sp, nil
 }
 
-func (sp sealedProvider) encode() (string, error) {
+// encode returns the values of the secret and secret_headers columns.
+func (sp sealedProvider) encode() (secret, headers string, err error) {
 	if len(sp.Headers) == 0 {
-		return sp.APIKey, nil
+		return sp.APIKey, "", nil
 	}
-	raw, err := json.Marshal(sp) //nolint:gosec // every value is sealed; this goes to the secret column only
-	return string(raw), err
+	raw, err := json.Marshal(sp.Headers)
+	return sp.APIKey, string(raw), err
 }
 
 // headerContext binds a sealed header value to its provider and header, so a value cannot be
@@ -52,7 +67,7 @@ const wrongKeyHint = "; if secrets_key changed, set previous_secrets_key to the 
 
 // openProvider opens the key and header values of a provider made through the API.
 func openProvider(box *secrets.Box, it store.ConfigItem) (string, map[string]string, error) {
-	sp, err := parseSealed(it.Secret)
+	sp, err := parseSealed(it)
 	if err != nil {
 		return "", nil, fmt.Errorf("provider %q: %w", it.ID, err)
 	}
@@ -84,26 +99,26 @@ func openProvider(box *secrets.Box, it store.ConfigItem) (string, map[string]str
 
 // resealProvider seals the key and header values of it again under box's current key, and
 // reports whether any of them was under another key.
-func resealProvider(box *secrets.Box, it store.ConfigItem) (string, bool, error) {
-	sp, err := parseSealed(it.Secret)
+func resealProvider(box *secrets.Box, it store.ConfigItem) (store.ConfigItem, bool, error) {
+	sp, err := parseSealed(it)
 	if err != nil {
-		return "", false, fmt.Errorf("provider %q: %w", it.ID, err)
+		return it, false, fmt.Errorf("provider %q: %w", it.ID, err)
 	}
 	var changed bool
 	if sp.APIKey != "" {
 		sealed, c, err := box.Reseal(sp.APIKey, secretContext(it.ID))
 		if err != nil {
-			return "", false, fmt.Errorf("provider %q api_key: %w", it.ID, err)
+			return it, false, fmt.Errorf("provider %q api_key: %w", it.ID, err)
 		}
 		sp.APIKey, changed = sealed, changed || c
 	}
 	for name, v := range sp.Headers {
 		sealed, c, err := box.Reseal(v, headerContext(it.ID, name))
 		if err != nil {
-			return "", false, fmt.Errorf("provider %q header %q: %w", it.ID, name, err)
+			return it, false, fmt.Errorf("provider %q header %q: %w", it.ID, name, err)
 		}
 		sp.Headers[name], changed = sealed, changed || c
 	}
-	out, err := sp.encode()
-	return out, changed, err
+	it.Secret, it.SecretHeaders, err = sp.encode()
+	return it, changed, err
 }

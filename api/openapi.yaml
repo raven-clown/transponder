@@ -976,8 +976,7 @@ components:
             with secrets_key before it is stored. A name must be an HTTP token, given once whatever its
             case, and not one transponder or Go's HTTP client sets itself, such as Authorization,
             x-api-key, anthropic-version, Content-Type, Accept-Encoding or a trace header; a value may not
-            hold a line break. A version before 0.3.6 cannot read a provider stored with headers, so
-            remove them before going back to one.
+            hold a line break. A version before 0.3.6 sends none of them but still reads api_key.
           additionalProperties: { type: string }
 
     ProviderPatch:

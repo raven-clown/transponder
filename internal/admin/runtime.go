@@ -32,7 +32,7 @@ type providerBody struct {
 	BaseURL  string `json:"base_url,omitempty"`
 	KeyLast4 string `json:"api_key_last4,omitempty"`
 	// Headers maps each extra header's name to the last four characters of its value; the
-	// values are in the secret, or in the file.
+	// values are in secret_headers, or in the file. Only the headers named here are sent.
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
@@ -165,7 +165,7 @@ func fileChanges(ctx context.Context, st RuntimeStore, want map[string][]store.C
 			switch {
 			case !ok:
 				out = append(out, fileChange{action: actionCreate, item: it})
-			case old.Source != store.SourceFile || old.Position != it.Position || !bytes.Equal(old.Body, it.Body) || old.Secret != "":
+			case old.Source != store.SourceFile || old.Position != it.Position || !bytes.Equal(old.Body, it.Body) || old.Secret != "" || old.SecretHeaders != "":
 				out = append(out, fileChange{action: actionUpdate, item: it, old: old})
 			}
 		}
@@ -289,7 +289,7 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 		switch {
 		case it.Source == store.SourceFile:
 			p.APIKey, p.Headers = fileProviders[it.ID].APIKey, fileProviders[it.ID].Headers
-		case it.Secret != "":
+		case it.Secret != "" || it.SecretHeaders != "":
 			key, headers, err := openProvider(box, it)
 			if err != nil {
 				return nil, err

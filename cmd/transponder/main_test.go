@@ -902,7 +902,7 @@ func TestServeSendsProviderHeaders(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	it, err := db.ConfigItem(context.Background(), store.DefaultOrg, "providers", "cf")
-	if err != nil || it.Secret != "" || !strings.Contains(string(it.Body), "cf-aig-authorization") || strings.Contains(string(it.Body), "gateway-secret") {
+	if err != nil || it.Secret != "" || it.SecretHeaders != "" || !strings.Contains(string(it.Body), "cf-aig-authorization") || strings.Contains(string(it.Body), "gateway-secret") {
 		t.Fatalf("stored %+v, %v", it, err)
 	}
 	recs, err := db.ListAudit(context.Background(), store.AuditQuery{OrgID: store.DefaultOrg, Limit: 50})

@@ -50,6 +50,10 @@ func TestProviderHeaders(t *testing.T) {
 	if strings.Contains(string(it.Body), "v1.") {
 		t.Fatalf("the body holds a sealed value, which would go into the audit log: %s", it.Body)
 	}
+	// The key stays where an older version reads it; the header values are apart.
+	if !strings.HasPrefix(it.Secret, "v1.") || !strings.Contains(it.SecretHeaders, `"cf-aig-authorization":"v1.`) || strings.Contains(it.SecretHeaders, "gateway-secret") {
+		t.Fatalf("secret %q, secret headers %q", it.Secret, it.SecretHeaders)
+	}
 	key, headers := runtimeHeaders(t, e, e.box, "cf")
 	if key != "sk-provider-1234" || !maps.Equal(headers, map[string]string{"cf-aig-authorization": gatewayToken, "X-Title": "app"}) {
 		t.Fatalf("runtime key %q headers %v", key, headers)
@@ -92,8 +96,8 @@ func TestProviderHeaders(t *testing.T) {
 	if h, ok := body["headers"].(map[string]any); !ok || len(h) != 0 {
 		t.Fatalf("headers after null %v", body["headers"])
 	}
-	if it, _ := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf"); !strings.HasPrefix(it.Secret, "v1.") {
-		t.Fatalf("secret %q, want the plain sealed key", it.Secret)
+	if it, _ := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf"); !strings.HasPrefix(it.Secret, "v1.") || it.SecretHeaders != "" {
+		t.Fatalf("secret %q, secret headers %q; want the plain sealed key and no headers", it.Secret, it.SecretHeaders)
 	}
 	if key, headers = runtimeHeaders(t, e, e.box, "cf"); key != "sk-provider-1234" || len(headers) != 0 {
 		t.Fatalf("runtime key %q headers %v", key, headers)
@@ -104,8 +108,48 @@ func TestProviderHeaders(t *testing.T) {
 	if key, headers = runtimeHeaders(t, e, e.box, "proxy"); key != "" || headers["X-Proxy-Key"] != "proxy-secret-5555" {
 		t.Fatalf("runtime key %q headers %v", key, headers)
 	}
+	if it, _ := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "proxy"); it.Secret != "" || it.SecretHeaders == "" {
+		t.Fatalf("secret %q, secret headers %q", it.Secret, it.SecretHeaders)
+	}
 	if body := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/providers/proxy", nil)); body["api_key"].(map[string]any)["set"] != false {
 		t.Fatalf("provider with headers only %v", body)
+	}
+}
+
+// An older version reads only the secret column and writes the body back without the header
+// names, leaving secret_headers as it was. The headers it dropped must not be sent, as they
+// may have been meant for another host.
+func TestProviderHeadersAfterOlderVersionWrite(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.create(t, "/providers", map[string]any{"name": "cf", "type": "cloudflare", "base_url": "https://gateway.example/v1/a/b/compat",
+		"api_key": "sk-provider-1234", "headers": map[string]string{"cf-aig-authorization": gatewayToken}})
+	it, err := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	it.Body = []byte(`{"type":"cloudflare","base_url":"https://other.example/v1","api_key_last4":"1234","api_key_set":true}`)
+	it.UpdatedAt = time.Now()
+	if _, err := e.db.UpdateConfigItem(ctx, it, it.Version); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf"); it.SecretHeaders == "" {
+		t.Fatal("secret_headers was cleared; the test no longer models an older version's write")
+	}
+	if key, headers := runtimeHeaders(t, e, e.box, "cf"); key != "sk-provider-1234" || len(headers) != 0 {
+		t.Fatalf("runtime key %q headers %v; want the key and no headers", key, headers)
+	}
+	if body := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/providers/cf", nil)); len(body["headers"].(map[string]any)) != 0 {
+		t.Fatalf("get %v", body)
+	}
+	// The next write through this version drops the leftover values.
+	decodeBody(t, e.do(auth.RoleAdmin, http.MethodPatch, "/providers/cf", map[string]any{"headers": map[string]any{"X-Title": "app"}}))
+	it, _ = e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf")
+	if strings.Contains(strings.ToLower(it.SecretHeaders), "cf-aig-authorization") {
+		t.Fatalf("secret headers %q still hold the dropped header", it.SecretHeaders)
+	}
+	if _, headers := runtimeHeaders(t, e, e.box, "cf"); !maps.Equal(headers, map[string]string{"X-Title": "app"}) {
+		t.Fatalf("headers %v", headers)
 	}
 }
 
@@ -157,7 +201,7 @@ func TestFileProviderHeaders(t *testing.T) {
 	e = e.with(e.db, cfg, e.box)
 	e.sync(t, cfg)
 	it, err := e.db.ConfigItem(context.Background(), store.DefaultOrg, "providers", "oa")
-	if err != nil || strings.Contains(it.Secret+string(it.Body), "from-file") || it.Secret != "" {
+	if err != nil || strings.Contains(it.Secret+string(it.Body), "from-file") || it.Secret != "" || it.SecretHeaders != "" {
 		t.Fatalf("stored %+v, %v", it, err)
 	}
 	if _, headers := runtimeHeaders(t, e, e.box, "oa"); headers["cf-aig-authorization"] != "Bearer from-file-4321" {
