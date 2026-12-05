@@ -254,14 +254,43 @@ func (h *handler) changeKey(r *http.Request, name string, version int64, action 
 				return nil, nil, err
 			}
 			before := toKeyJSON(k)
+			wasAdmin := h.usableAdmin(k)
 			edit(&k)
 			k.UpdatedAt = h.d.Now()
 			if updated, err = h.d.Store.UpdateKey(ctx, k, k.Version); err != nil {
 				return nil, nil, err
 			}
+			if err := h.keepAnAdmin(ctx, k.OrgID, wasAdmin && !h.usableAdmin(updated)); err != nil {
+				return nil, nil, err
+			}
 			return before, toKeyJSON(updated), nil
 		}})
 	return updated, err
+}
+
+// usableAdmin reports whether k can call every admin API operation now.
+func (h *handler) usableAdmin(k store.APIKey) bool {
+	return k.Role == string(auth.RoleAdmin) && !k.Disabled && (k.ExpiresAt.IsZero() || k.ExpiresAt.After(h.d.Now()))
+}
+
+// keepAnAdmin runs inside a key write's transaction, after the write, and refuses a write that
+// took away a usable admin key when none is left. The count is read in the transaction, which
+// config writes take one at a time, so two admins removing each other's keys cannot both pass.
+// With a role mapping that names admin, someone is expected to sign in as admin, so a key is
+// not needed.
+func (h *handler) keepAnAdmin(ctx context.Context, org string, lostOne bool) error {
+	if !lostOne || h.d.OIDC != nil && h.d.OIDC.MapsAdmin() {
+		return nil
+	}
+	has, err := h.d.Store.HasAdminKey(ctx, org, h.d.Now())
+	if err != nil {
+		return err
+	}
+	if !has {
+		return &apiError{status: http.StatusConflict, code: "last_admin",
+			message: "this would leave no usable admin key; create another admin key first"}
+	}
+	return nil
 }
 
 func (h *handler) deleteKey(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +307,10 @@ func (h *handler) deleteKey(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, nil, err
 			}
-			return toKeyJSON(k), nil, h.d.Store.DeleteKey(ctx, k.OrgID, k.Name, k.Version)
+			if err := h.d.Store.DeleteKey(ctx, k.OrgID, k.Name, k.Version); err != nil {
+				return nil, nil, err
+			}
+			return toKeyJSON(k), nil, h.keepAnAdmin(ctx, k.OrgID, h.usableAdmin(k))
 		}})
 	if err != nil {
 		h.fail(w, r, "key "+name, err)

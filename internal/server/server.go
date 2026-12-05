@@ -3,10 +3,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -195,8 +197,26 @@ func (g *gateway) resolve(c *call, model string) bool {
 	}
 	c.plan = plan
 	c.rec.Route = plan.Route
+	if plan.Params != nil {
+		g.applyParams(c)
+	}
 	g.use(c, plan.Targets[0], 0)
 	return true
+}
+
+// applyParams sets the route's defaults and bounds on the body before limits estimate it, so a
+// default max_tokens is what they reserve and a profile cap below it still wins.
+func (g *gateway) applyParams(c *call) {
+	var changed []string
+	c.body, changed = c.plan.Params.Apply(c.body, c.rec.Endpoint)
+	if len(changed) == 0 {
+		return
+	}
+	if c.rec.Endpoint == "messages" && slices.Contains(changed, "max_tokens") {
+		// Anthropic refuses a thinking budget that is not under max_tokens.
+		c.body = editJSON(c.body, func(m map[string]json.RawMessage) { fitThinking(m, 0) })
+	}
+	g.d.Logger.DebugContext(c.r.Context(), "route params", "route", c.plan.Route, "changed", changed)
 }
 
 // use makes t the target being tried, after fallbacks earlier targets failed.

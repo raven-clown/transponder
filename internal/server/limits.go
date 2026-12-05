@@ -181,41 +181,47 @@ func capAnthropic(body []byte, outLimit, reasoningLimit int64) []byte {
 		if outLimit > 0 {
 			capField(m, "max_tokens", outLimit, true)
 		}
-		raw, ok := m["thinking"]
-		if !ok {
+		fitThinking(m, reasoningLimit)
+	})
+}
+
+// fitThinking lowers the extended thinking budget of a Messages request to reasoningLimit, when
+// above zero, and under its max_tokens, and drops thinking when what is left is too small.
+func fitThinking(m map[string]json.RawMessage, reasoningLimit int64) {
+	raw, ok := m["thinking"]
+	if !ok {
+		return
+	}
+	var maxTokens int64
+	_ = json.Unmarshal(m["max_tokens"], &maxTokens)
+	drop := false
+	m["thinking"] = editJSON(raw, func(t map[string]json.RawMessage) {
+		raw, has := t["budget_tokens"]
+		if !has {
 			return
 		}
-		var maxTokens int64
-		_ = json.Unmarshal(m["max_tokens"], &maxTokens)
-		drop := false
-		m["thinking"] = editJSON(raw, func(t map[string]json.RawMessage) {
-			raw, has := t["budget_tokens"]
-			if !has {
-				return
-			}
-			var budget int64
-			if json.Unmarshal(raw, &budget) != nil {
-				drop = reasoningLimit > 0
-				return
-			}
-			// Anthropic wants the thinking budget under max_tokens and at least 1024.
-			limit := budget
-			if reasoningLimit > 0 {
-				limit = min(limit, reasoningLimit)
-			}
-			if maxTokens > 0 {
-				limit = min(limit, maxTokens-1)
-			}
-			if limit < minThinkingBudget {
-				drop = true
-				return
-			}
-			capField(t, "budget_tokens", limit, false)
-		})
-		if drop {
-			delete(m, "thinking")
+		var budget int64
+		if json.Unmarshal(raw, &budget) != nil {
+			drop = reasoningLimit > 0
+			return
 		}
+		// Anthropic wants the thinking budget under max_tokens and at least 1024.
+		limit := budget
+		if reasoningLimit > 0 {
+			limit = min(limit, reasoningLimit)
+		}
+		if maxTokens > 0 {
+			limit = min(limit, maxTokens-1)
+		}
+		if limit < minThinkingBudget {
+			drop = true
+			return
+		}
+		capField(t, "budget_tokens", limit, false)
 	})
+	if drop {
+		delete(m, "thinking")
+	}
 }
 
 // minThinkingBudget is the smallest extended thinking budget Anthropic accepts.

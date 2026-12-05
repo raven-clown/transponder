@@ -121,6 +121,9 @@ paths:
     patch:
       operationId: updateKey
       summary: Change a key's role, teams, expiry or disabled flag. Fields left out keep their value.
+      description: |
+        Disabling, expiring or demoting the last usable admin key is 409 `last_admin`, unless
+        `auth.oidc.role_mapping` names an `admin`.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -144,6 +147,9 @@ paths:
     delete:
       operationId: deleteKey
       summary: Delete a key. Calls made with it fail from then on.
+      description: |
+        Deleting the last usable admin key is 409 `last_admin`, unless
+        `auth.oidc.role_mapping` names an `admin`.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       responses:
@@ -777,7 +783,10 @@ components:
       description: |
         `version_conflict` when If-Match names another version, `managed_by_file` when the
         item comes from the YAML file, `already_exists` when the name is taken, `in_use` when
-        a provider is still used by a route.
+        a provider is still used by a route, `last_admin` when a key write would leave no
+        usable admin key (enabled and not expired). `last_admin` is only answered when
+        `auth.oidc.role_mapping` names no `admin`; with one, the identity provider is the way
+        in and the write is allowed. Nothing is written and no audit record is added.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -975,10 +984,34 @@ components:
         provider: { type: string }
         model: { type: string, description: The model sent upstream. Empty keeps the requested one. }
 
+    ParamBound:
+      type: object
+      additionalProperties: false
+      description: A default, set when the caller sends none, and bounds a caller's value is moved inside.
+      properties:
+        default: { oneOf: [{ type: number }, { type: string }] }
+        min: { oneOf: [{ type: number }, { type: string }] }
+        max: { oneOf: [{ type: number }, { type: string }] }
+
+    RouteParams:
+      type: object
+      additionalProperties: false
+      description: >-
+        Defaults and bounds for the sampling and length fields of the route's calls. `max_tokens`
+        takes whole numbers of 1 or more and no `min`; `top_k` takes whole numbers;
+        `reasoning_effort` takes `minimal`, `low`, `medium` or `high` and no `min`. A `min` above
+        its `max`, or a `default` outside them, is refused with `invalid_config`.
+      properties:
+        max_tokens: { $ref: "#/components/schemas/ParamBound" }
+        temperature: { $ref: "#/components/schemas/ParamBound" }
+        top_p: { $ref: "#/components/schemas/ParamBound" }
+        top_k: { $ref: "#/components/schemas/ParamBound" }
+        reasoning_effort: { $ref: "#/components/schemas/ParamBound" }
+
     Route:
       type: object
       additionalProperties: false
-      required: [id, position, match, allow, targets, version, source, managed_by_file, created_at, updated_at]
+      required: [id, position, match, allow, params, targets, version, source, managed_by_file, created_at, updated_at]
       properties:
         id: { type: string }
         position: { type: integer, description: Routes are tried by position, lowest first, and the first match wins. }
@@ -987,6 +1020,7 @@ components:
           type: array
           description: "Who may call it: `user:<id>`, `team:<name>`, `key:<name>` or `role:<role>`. Empty lets everyone in."
           items: { type: string }
+        params: { $ref: "#/components/schemas/RouteParams" }
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
@@ -1005,6 +1039,7 @@ components:
         allow:
           type: array
           items: { type: string }
+        params: { $ref: "#/components/schemas/RouteParams" }
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
@@ -1018,6 +1053,7 @@ components:
         allow:
           type: array
           items: { type: string }
+        params: { $ref: "#/components/schemas/RouteParams" }
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }

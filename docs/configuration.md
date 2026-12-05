@@ -106,8 +106,44 @@ Routes are tried in order and the first whose `match` fits the requested model w
 |---|---|---|---|
 | `routes[].match` | none, needed | file only | A model name, or a pattern with `*`, such as `claude-*` or `*`. |
 | `routes[].allow` | everyone with a key or token | file only | Who may call the route: `user:<id>`, `team:<name>`, `key:<name>` or `role:<role>` (that role and the ones above it). |
+| `routes[].params` | none | file only | Defaults and bounds for the sampling and length fields of the route's calls, by field name. See [Route params](#route-params). |
 | `routes[].targets[].provider` | none, needed | file only | A provider's `name`. |
 | `routes[].targets[].model` | the requested model | file only | The model to ask the provider for. |
+
+### Route params
+
+`params` gives the route's callers sensible settings without asking them. Each field takes a `default`, set when the caller sends none, and bounds: a value above `max` or below `min` is set to that bound. Nothing is refused, so a caller who asks for more is served with less. The change is made on the caller's body in its own API, so every other field passes through as sent, and a body with nothing to change is passed on byte for byte.
+
+```yaml
+providers:
+  - {name: gpu, type: vllm, base_url: "http://10.0.0.11:8000/v1"}
+routes:
+  - match: qwen3-32b
+    params:
+      max_tokens: {default: 1024, max: 4096}
+      temperature: {default: 0.7, min: 0, max: 1.2}
+      reasoning_effort: {default: low, max: medium}
+    targets:
+      - provider: gpu
+```
+
+| Field | Takes | Acts on |
+|---|---|---|
+| `max_tokens` | `default`, `max`, whole numbers of 1 or more | Chat Completions `max_tokens` and `max_completion_tokens` (the default goes in `max_tokens`), Responses `max_output_tokens`, Messages `max_tokens` |
+| `temperature` | `default`, `min`, `max` | `temperature` in all three |
+| `top_p` | `default`, `min`, `max` | `top_p` in all three |
+| `top_k` | `default`, `min`, `max`, whole numbers | `top_k` in Chat Completions and Messages |
+| `reasoning_effort` | `default`, `max`, one of `minimal`, `low`, `medium`, `high` | Chat Completions `reasoning_effort`, Responses `reasoning.effort`. A caller's effort above `max`, or one the gateway does not know, is set to `max` |
+
+- Params apply once per call, before limits estimate it, so a default `max_tokens` is what limits reserve. A profile's `llm.max_output_tokens` and `llm.max_reasoning_tokens` apply after, so the lower of the two wins.
+- A field is found in any case (`Max_Tokens` too), as servers written in Go read JSON, and other spellings are dropped when it is changed. A `null` counts as not sent, unless another spelling holds a value.
+- A number sent as text, such as `"1.8"`, is bounded like the number, since some servers read it as one. Any other value that is not a number, or not text for `reasoning_effort`, is set to `max`, else `default`, else `min`.
+- On Messages, a `max_tokens` lowered under the extended thinking budget lowers the budget to fit, as Anthropic asks. When that leaves less than Anthropic's minimum budget of 1024 tokens, the `thinking` block is removed and the call runs without extended thinking.
+- `reasoning_effort` does not bound Anthropic's extended thinking, which Messages sets as a token budget. Bound that per caller with a profile's `llm.max_reasoning_tokens`.
+- Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API.
+- Defaults go to every target of the route, fallbacks included, so set only fields every target takes. OpenAI's reasoning models, for example, refuse `temperature` and `max_tokens`.
+- Embeddings and token counts are left alone.
+- An unknown field, an unknown key in a field, a `min` above its `max`, or a `default` outside them is refused at load and by the admin API, naming the route and the field.
 
 ## Calls to providers
 
@@ -229,6 +265,9 @@ routes:
       - provider: openai
         model: gpt-5
   - match: "*"
+    params:
+      max_tokens: {default: 1024, max: 4096}
+      temperature: {default: 0.7, min: 0, max: 1.2}
     targets:
       - provider: local
 
