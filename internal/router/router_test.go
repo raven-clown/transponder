@@ -587,6 +587,37 @@ func TestInflightTableBounded(t *testing.T) {
 	}
 }
 
+// A table full of targets with calls running cannot be swept, so it is not scanned again on
+// every new name: each sweep waits for the table to double. Without that, a caller sending
+// fresh model names to a wildcard route would scan the whole table under the lock every call.
+func TestSweepWithCallsRunning(t *testing.T) {
+	r := New([]Route{{Match: "*", Targets: []Target{{Provider: echo.New("a")}}}})
+	var ends []func()
+	for i := range 3 * maxHealth {
+		_, end, err := r.Claim("made-up-" + strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ends = append(ends, end)
+	}
+	if r.health.sweeps > 2 {
+		t.Fatalf("%d sweeps for %d new names", r.health.sweeps, 3*maxHealth)
+	}
+	for _, end := range ends {
+		end()
+	}
+	if n := len(r.health.m); n != 0 {
+		t.Fatalf("%d entries left once every call ended", n)
+	}
+	// Once the calls are gone, the table is swept down to its bound again.
+	for i := range 2 * maxHealth {
+		r.Report(Resolved{Provider: echo.New("a"), Model: "failed-" + strconv.Itoa(i)}, false)
+	}
+	if n := len(r.health.m); n > 2*maxHealth {
+		t.Fatalf("%d entries kept", n)
+	}
+}
+
 func TestHealthIsBounded(t *testing.T) {
 	a := echo.New("a")
 	now := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)

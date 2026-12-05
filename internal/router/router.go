@@ -88,6 +88,9 @@ func (h *health) idle() bool { return h.inflight <= 0 && h.fails == 0 }
 type healthTable struct {
 	mu sync.Mutex
 	m  map[targetKey]*health
+	// sweepAt is the size that starts the next sweep, 0 for maxHealth, and sweeps counts them
+	// for tests.
+	sweepAt, sweeps int
 }
 
 // Router holds the routes in priority order and remembers which targets keep failing.
@@ -335,13 +338,16 @@ func (tab *healthTable) entry(key targetKey, now time.Time) *health {
 	}
 	// A target that keeps the caller's model has one entry per model name, so the table is
 	// swept before it can grow without end. Targets in cooldown or with attempts running are
-	// kept.
-	if len(tab.m) >= maxHealth {
+	// kept. The next sweep waits until the table has doubled from what this one kept, so a
+	// table that is mostly in use is not scanned on every new name.
+	if len(tab.m) >= max(maxHealth, tab.sweepAt) {
+		tab.sweeps++
 		for k, e := range tab.m {
 			if !now.Before(e.until) && e.inflight <= 0 {
 				delete(tab.m, k)
 			}
 		}
+		tab.sweepAt = 2 * len(tab.m)
 	}
 	h = &health{}
 	tab.m[key] = h
