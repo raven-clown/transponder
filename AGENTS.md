@@ -32,6 +32,13 @@ cd demo && docker compose up --build -d --wait && ./check.sh
 docker compose down -v
 ```
 
+The same demo with two replicas on Postgres:
+
+```shell
+cd demo && docker compose -f docker-compose.yml -f docker-compose.replicas.yml up --build -d --wait && ./check.sh && ./check-replicas.sh
+docker compose -f docker-compose.yml -f docker-compose.replicas.yml down -v
+```
+
 Measure speed (see `docs/benchmarks.md`): the Go benchmarks of the hot paths, and the load suite against a built binary:
 
 ```shell
