@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
+
 ### Changed
 
 - The admin API refuses to delete, disable, expire or demote the last usable admin key with 409 `last_admin`: "this would leave no usable admin key; create another admin key first". Nothing is written and no audit record is added. The count is read in the write's own transaction, so two admins removing each other's keys at once cannot both pass. A store that has no usable admin key, and any setup where `auth.oidc.role_mapping` names an `admin`, is not affected; with such a mapping, deleting the last admin key leaves the identity provider as the only way in. Rotating a key is not affected (#182).
