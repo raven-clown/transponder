@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- The load suite in `bench/` measures `POST /v1/responses`, plain and streamed, with Go benchmarks of its usage readers, and `docs/benchmarks.md` has the numbers. A plain call adds what a chat call adds; a streamed one adds about 11 ms more than a chat stream at p50 at 500 calls a second, spent writing its 40 events (#191).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added

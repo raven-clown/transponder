@@ -57,6 +57,13 @@ func messagesBody(model string) string {
 	return string(b)
 }
 
+func responsesBody(model string, stream bool) string {
+	b, _ := json.Marshal(map[string]any{
+		"model": model, "stream": stream, "max_output_tokens": 256, "store": false, "instructions": system, "input": prompt,
+	})
+	return string(b)
+}
+
 func embeddingsBody(model string) string {
 	b, _ := json.Marshal(map[string]any{"model": model, "input": []string{prompt[:200], prompt[100:300], prompt[200:400], system[:200]}})
 	return string(b)
@@ -66,11 +73,15 @@ func embeddingsBody(model string) string {
 // rate against an upstream with latency, and the most calls a second against one without.
 func scenarios(rate float64, concurrency int, up upstreamConfig) []scenario {
 	stream := up.Latency + time.Duration(up.Chunks+2)*up.Interval
+	// A Responses API stream sends eight events besides its text deltas.
+	responsesStream := up.Latency + time.Duration(up.Chunks+7)*up.Interval
 	return []scenario{
 		{Name: "direct chat (floor)", Path: "/v1/chat/completions", Body: chatBody("slow-chat", false), Expect: "chat.completion", Rate: rate, Concurrency: concurrency, Upstream: up.Latency, Direct: true},
 		{Name: "chat", Path: "/v1/chat/completions", Body: chatBody("slow-chat", false), Expect: "chat.completion", Rate: rate, Concurrency: concurrency, Upstream: up.Latency},
 		{Name: "chat stream", Path: "/v1/chat/completions", Body: chatBody("slow-chat", true), Expect: "[DONE]", Rate: rate, Concurrency: concurrency, Upstream: stream},
 		{Name: "messages stream, translated", Path: "/v1/messages", Body: messagesBody("slow-chat"), Expect: "message_stop", Rate: rate, Concurrency: concurrency, Upstream: stream},
+		{Name: "responses", Path: "/v1/responses", Body: responsesBody("slow-chat", false), Expect: `"object":"response"`, Rate: rate, Concurrency: concurrency, Upstream: up.Latency},
+		{Name: "responses stream", Path: "/v1/responses", Body: responsesBody("slow-chat", true), Expect: "response.completed", Rate: rate, Concurrency: concurrency, Upstream: responsesStream},
 		{Name: "embeddings", Path: "/v1/embeddings", Body: embeddingsBody("slow-embed"), Expect: `"embedding"`, Rate: rate, Concurrency: concurrency, Upstream: up.Latency},
 		{Name: "chat, max throughput", Path: "/v1/chat/completions", Body: chatBody("quick-chat", false), Expect: "chat.completion", Concurrency: concurrency},
 		{Name: "chat stream, max throughput", Path: "/v1/chat/completions", Body: chatBody("quick-chat", true), Expect: "[DONE]", Concurrency: concurrency},

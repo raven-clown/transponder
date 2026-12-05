@@ -56,7 +56,7 @@ func fakeGateway(args []string) int {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `chat.completion [DONE] message_stop "embedding"`)
+		_, _ = io.WriteString(w, `chat.completion [DONE] message_stop "embedding" "object":"response" response.completed`)
 	})
 	srv := &http.Server{Addr: string(addr[1]), Handler: mux, ReadHeaderTimeout: time.Second}
 	if err := srv.ListenAndServe(); err != nil {
@@ -152,8 +152,72 @@ func TestUpstream(t *testing.T) {
 				t.Fatalf("body %s", body)
 			}
 		}},
+		{"responses", "/v1/responses", `{"model":"m","input":"hi"}`, 200, func(t *testing.T, body string) {
+			var resp struct {
+				Object string
+				Output []struct {
+					Type    string
+					Content []struct{ Type, Text string }
+				}
+				Usage struct {
+					InputTokens  int `json:"input_tokens"`
+					OutputTokens int `json:"output_tokens"`
+				}
+			}
+			if err := json.Unmarshal([]byte(body), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Object != "response" || len(resp.Output) != 1 || resp.Output[0].Content[0].Type != "output_text" ||
+				len(resp.Output[0].Content[0].Text) != cfg.Size ||
+				resp.Usage.InputTokens != promptTokens || resp.Usage.OutputTokens != completionTokens {
+				t.Fatalf("answer %s", body)
+			}
+		}},
+		{"responses stream", "/v1/responses", `{"model":"m","input":"hi","stream":true}`, 200, func(t *testing.T, body string) {
+			events := strings.Split(strings.TrimSuffix(body, "\n\n"), "\n\n")
+			// created, in_progress, item added, part added, four deltas, text done, part done,
+			// item done, completed
+			if len(events) != cfg.Chunks+8 {
+				t.Fatalf("%d events: %q", len(events), body)
+			}
+			var text strings.Builder
+			for i, e := range events {
+				name, data, ok := strings.Cut(e, "\n")
+				if !ok || !strings.HasPrefix(name, "event: ") || !strings.HasPrefix(data, "data: ") {
+					t.Fatalf("event %q", e)
+				}
+				var ev struct {
+					Type     string
+					Seq      int `json:"sequence_number"`
+					Delta    string
+					Response struct {
+						Usage struct {
+							InputTokens  int `json:"input_tokens"`
+							OutputTokens int `json:"output_tokens"`
+						}
+					}
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &ev); err != nil {
+					t.Fatal(err)
+				}
+				if "event: "+ev.Type != name || ev.Seq != i {
+					t.Fatalf("event %d is %q", i, e)
+				}
+				if ev.Type == "response.output_text.delta" {
+					text.WriteString(ev.Delta)
+				}
+				if i == len(events)-1 && (ev.Type != "response.completed" ||
+					ev.Response.Usage.InputTokens != promptTokens || ev.Response.Usage.OutputTokens != completionTokens) {
+					t.Fatalf("last event %q", e)
+				}
+			}
+			if text.Len() != cfg.Size {
+				t.Fatalf("text is %d bytes", text.Len())
+			}
+		}},
 		{"not json", "/v1/chat/completions", `{`, 400, nil},
 		{"embeddings not json", "/v1/embeddings", `nope`, 400, nil},
+		{"responses not json", "/v1/responses", `nope`, 400, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -173,7 +237,7 @@ func TestUpstreamCallerGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/v1/chat/completions", "/v1/embeddings"} {
+	for _, path := range []string{"/v1/chat/completions", "/v1/embeddings", "/v1/responses"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"model":"m"}`))
@@ -421,7 +485,7 @@ func TestRunSuite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rep.Rows) != 7 || rep.Count != 2 {
+		if len(rep.Rows) != 9 || rep.Count != 2 {
 			t.Fatalf("report %+v", rep)
 		}
 		for _, r := range rep.Rows {
@@ -440,7 +504,7 @@ func TestRunSuite(t *testing.T) {
 	if code := run(t.Context(), append([]string{"compare"}, outs...), &table, io.Discard); code != 0 {
 		t.Fatal("compare failed")
 	}
-	if n := strings.Count(table.String(), "\n"); n != 9 {
+	if n := strings.Count(table.String(), "\n"); n != 11 {
 		t.Fatalf("compare printed %d lines:\n%s", n, table.String())
 	}
 	merged := filepath.Join(dir, "merged.json")
@@ -451,7 +515,7 @@ func TestRunSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Count != 4 || len(rep.Rows) != 7 || rep.Rows[0].Scenario != "direct chat (floor)" {
+	if rep.Count != 4 || len(rep.Rows) != 9 || rep.Rows[0].Scenario != "direct chat (floor)" {
 		t.Fatalf("merged %+v", rep)
 	}
 }
