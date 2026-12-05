@@ -28,7 +28,7 @@ type scenario struct {
 
 // scenarios are chosen so every panel of the dashboard has something to show: two routes,
 // streams, embeddings, Responses API calls, a route whose first provider fails, a caller over
-// its rate, a caller over its budget, and a few plain mistakes.
+// its rate, a caller over its budget, a route only one key may use, and a few plain mistakes.
 var scenarios = []scenario{
 	{name: "chat", weight: 35, key: "tp_demo_alice", path: "/v1/chat/completions", model: "fast"},
 	{name: "chat stream", weight: 15, key: "tp_demo_bob", path: "/v1/chat/completions", model: "fast", stream: true},
@@ -38,6 +38,8 @@ var scenarios = []scenario{
 	{name: "stream with fallback", weight: 5, key: "tp_demo_bob", path: "/v1/chat/completions", model: "smart", stream: true},
 	{name: "embeddings over the rate", weight: 15, key: "tp_demo_batch", path: "/v1/embeddings", model: "embed"},
 	{name: "chat over the budget", weight: 5, key: "tp_demo_trial", path: "/v1/chat/completions", model: "smart"},
+	{name: "private route, allowed", weight: 3, key: "tp_demo_alice", path: "/v1/chat/completions", model: "private"},
+	{name: "private route, refused", weight: 3, key: "tp_demo_bob", path: "/v1/chat/completions", model: "private"},
 	{name: "unknown model", weight: 3, key: "tp_demo_alice", path: "/v1/chat/completions", model: "no-such-model"},
 	{name: "wrong key", weight: 2, key: "tp_demo_nobody", path: "/v1/chat/completions", model: "fast"},
 }
