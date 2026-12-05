@@ -514,6 +514,29 @@ func TestDemoBatchCallsAMinute(t *testing.T) {
 	}
 }
 
+// check-replicas.sh checks the spend of trial against its budget, so the two must agree.
+func TestCheckReplicasUsesTheTrialBudget(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "transponder.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cfg.Budgets, func(b config.BudgetConfig) bool { return b.Subject == "key:trial" })
+	if i < 0 {
+		t.Fatal("transponder.yaml has no budget for key:trial")
+	}
+	script, err := os.ReadFile(filepath.Join("..", "check-replicas.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`used <= ([0-9.]+)`).FindSubmatch(script)
+	if m == nil {
+		t.Fatal("check-replicas.sh does not compare the spend of trial with a limit")
+	}
+	if limit, err := strconv.ParseFloat(string(m[1]), 64); err != nil || limit != cfg.Budgets[i].LimitUSD {
+		t.Errorf("check-replicas.sh checks trial against %s, its budget is %v", m[1], cfg.Budgets[i].LimitUSD)
+	}
+}
+
 // The demo shows access per route: a route only some keys may use, a call that gets in and a
 // call that gets 403.
 func TestDemoPrivateRoute(t *testing.T) {
