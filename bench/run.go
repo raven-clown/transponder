@@ -88,6 +88,28 @@ func scenarios(rate float64, concurrency int, up upstreamConfig) []scenario {
 	}
 }
 
+// selectScenarios keeps the scenarios whose name contains only and none of the
+// comma-separated parts of skip.
+func selectScenarios(all []scenario, only, skip string) []scenario {
+	var out []scenario
+	for _, s := range all {
+		if !strings.Contains(s.Name, only) {
+			continue
+		}
+		left := false
+		for part := range strings.SplitSeq(skip, ",") {
+			if part = strings.TrimSpace(part); part != "" && strings.Contains(s.Name, part) {
+				left = true
+				break
+			}
+		}
+		if !left {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // row is one scenario's numbers. Latencies are what the gateway added, in milliseconds.
 // MemoryMiB is the gateway's working set after the scenario, PeakMiB the highest since it started.
 type row struct {
@@ -170,6 +192,7 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	warmup := fs.Duration("warmup", 2*time.Second, "how long each scenario runs before it is measured")
 	count := fs.Int("count", 1, "how many times to run the suite; each number is the median")
 	only := fs.String("only", "", "run only scenarios whose name contains this")
+	skip := fs.String("skip", "", "leave out scenarios whose name contains any of these, separated by commas, such as responses for a version before v0.3.0")
 	pprofAddr := fs.String("pprof", "", "address the gateway serves pprof on, for a binary built with -tags pprof")
 	profile := fs.String("profile", "", "scenario to profile through -pprof")
 	profileDir := fs.String("profile-dir", ".", "directory for the profiles")
@@ -226,12 +249,9 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	client := newClient(*concurrency)
 	runs := map[string][]row{}
-	all := scenarios(*rate, *concurrency, up)
+	all := selectScenarios(scenarios(*rate, *concurrency, up), *only, *skip)
 	for range *count {
 		for _, s := range all {
-			if !strings.Contains(s.Name, *only) {
-				continue
-			}
 			base := gw.url
 			if s.Direct {
 				base = slow

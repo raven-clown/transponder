@@ -80,13 +80,15 @@ The load suite, taking turns:
 
 ```shell
 for i in 1 2 3; do
-  ./bench-tool run -bin ./transponder-v0.2.4 -label v0.2.4 -out v0.2.4-$i.json
+  ./bench-tool run -bin ./transponder-v0.2.4 -label v0.2.4 -skip responses -out v0.2.4-$i.json
   ./bench-tool run -bin ./transponder-next -label next -out next-$i.json
 done
 ./bench-tool merge v0.2.4.json v0.2.4-1.json v0.2.4-2.json v0.2.4-3.json
 ./bench-tool merge next.json next-1.json next-2.json next-3.json
 ./bench-tool compare v0.2.4.json next.json
 ```
+
+v0.2.4 has no `/v1/responses`, so `-skip responses` leaves out the two Responses API scenarios for it; `compare` shows only the scenarios both reports have. `-skip` takes parts of scenario names separated by commas, and `-only` keeps the scenarios whose name contains its value.
 
 Runs that follow each other share the machine's local ports: a version that runs out of them leaves sockets waiting to close for a few minutes, which can cost the next run errors. `-log file` keeps a run's gateway log, stderr included, to check.
 

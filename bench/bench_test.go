@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -471,8 +472,11 @@ func TestRunSuite(t *testing.T) {
 		out := filepath.Join(dir, label+".json")
 		args := []string{"run", "-bin", os.Args[0], "-label", label, "-out", out, "-rate", "100", "-concurrency", "4",
 			"-duration", "50ms", "-warmup", "10ms", "-count", "2", "-latency", "1ms"}
+		rows := 9
 		if i == 0 {
-			args = append(args, "-pprof", pprofAddr, "-profile", "chat", "-profile-dir", dir)
+			// As for a version without the Responses API.
+			args = append(args, "-pprof", pprofAddr, "-profile", "chat", "-profile-dir", dir, "-skip", "responses")
+			rows = 7
 		}
 		var stdout, stderr bytes.Buffer
 		if code := run(t.Context(), args, &stdout, &stderr); code != 0 {
@@ -485,7 +489,7 @@ func TestRunSuite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rep.Rows) != 9 || rep.Count != 2 {
+		if len(rep.Rows) != rows || rep.Count != 2 {
 			t.Fatalf("report %+v", rep)
 		}
 		for _, r := range rep.Rows {
@@ -504,7 +508,8 @@ func TestRunSuite(t *testing.T) {
 	if code := run(t.Context(), append([]string{"compare"}, outs...), &table, io.Discard); code != 0 {
 		t.Fatal("compare failed")
 	}
-	if n := strings.Count(table.String(), "\n"); n != 11 {
+	// Only the scenarios both runs have.
+	if n := strings.Count(table.String(), "\n"); n != 9 {
 		t.Fatalf("compare printed %d lines:\n%s", n, table.String())
 	}
 	merged := filepath.Join(dir, "merged.json")
@@ -517,6 +522,28 @@ func TestRunSuite(t *testing.T) {
 	}
 	if rep.Count != 4 || len(rep.Rows) != 9 || rep.Rows[0].Scenario != "direct chat (floor)" {
 		t.Fatalf("merged %+v", rep)
+	}
+}
+
+func TestSelectScenarios(t *testing.T) {
+	all := scenarios(500, 64, defaultUpstream())
+	for _, tt := range []struct {
+		only, skip string
+		want       []string
+	}{
+		{"", "", []string{"direct chat (floor)", "chat", "chat stream", "messages stream, translated", "responses", "responses stream", "embeddings", "chat, max throughput", "chat stream, max throughput"}},
+		{"stream", "", []string{"chat stream", "messages stream, translated", "responses stream", "chat stream, max throughput"}},
+		{"", "responses", []string{"direct chat (floor)", "chat", "chat stream", "messages stream, translated", "embeddings", "chat, max throughput", "chat stream, max throughput"}},
+		{"stream", "responses,max", []string{"chat stream", "messages stream, translated"}},
+		{"", "responses, max ,", []string{"direct chat (floor)", "chat", "chat stream", "messages stream, translated", "embeddings"}},
+	} {
+		var got []string
+		for _, s := range selectScenarios(all, tt.only, tt.skip) {
+			got = append(got, s.Name)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("-only %q -skip %q: got %q, want %q", tt.only, tt.skip, got, tt.want)
+		}
 	}
 }
 
