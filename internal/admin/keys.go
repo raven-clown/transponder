@@ -145,16 +145,7 @@ func (h *handler) createKey(w http.ResponseWriter, r *http.Request) {
 		Source:    store.SourceAPI,
 	}
 	var created store.APIKey
-	err = h.commit(r, change{kind: kindKeys, resource: k.Name, action: actionCreate,
-		apply: func(ctx context.Context) (any, any, error) {
-			if err := h.d.Store.CreateKey(ctx, k); err != nil {
-				return nil, nil, err
-			}
-			var err error
-			created, err = h.d.Store.KeyByName(ctx, k.OrgID, k.Name)
-			return nil, toKeyJSON(created), err
-		}})
-	if err != nil {
+	if err := h.commit(r, keyCreation(h.d.Store, k, &created)); err != nil {
 		h.fail(w, r, "key "+k.Name, err)
 		return
 	}
@@ -169,22 +160,24 @@ func ValidKeyName(name string) bool { return namePattern.MatchString(name) }
 // a caller outside it such as transponder keys create. A name in use is store.ErrConflict.
 func CreateKey(ctx context.Context, st Store, k store.APIKey, actor string) (store.APIKey, error) {
 	var created store.APIKey
-	_, err := st.UpdateConfig(ctx, func(ctx context.Context) error {
+	// Through the same path as commit, without the request's identity and reload.
+	err := writeAudited(ctx, st, store.AuditRecord{OrgID: k.OrgID, Time: k.CreatedAt, Actor: actor}, keyCreation(st, k, &created))
+	return created, err
+}
+
+// keyCreation is the write that stores k and reads it back into created, for the API and
+// CreateKey alike, so a key made either way has the same audit record.
+func keyCreation(st Store, k store.APIKey, created *store.APIKey) change {
+	return change{kind: kindKeys, resource: k.Name, action: actionCreate, apply: func(ctx context.Context) (any, any, error) {
 		if err := st.CreateKey(ctx, k); err != nil {
-			return err
+			return nil, nil, err
 		}
 		var err error
-		if created, err = st.KeyByName(ctx, k.OrgID, k.Name); err != nil {
-			return err
+		if *created, err = st.KeyByName(ctx, k.OrgID, k.Name); err != nil {
+			return nil, nil, err
 		}
-		diff, err := json.Marshal(map[string]any{"before": nil, "after": toKeyJSON(created)})
-		if err != nil {
-			return err
-		}
-		return st.AddAudit(ctx, store.AuditRecord{OrgID: k.OrgID, Time: k.CreatedAt, Actor: actor,
-			Action: actionCreate, Kind: kindKeys, Resource: k.Name, Diff: diff})
-	})
-	return created, err
+		return nil, toKeyJSON(*created), nil
+	}}
 }
 
 type keyPatch struct {

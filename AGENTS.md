@@ -51,7 +51,7 @@ Planned in `docs/design.md` section 4. Update this list as packages land, and li
 - `internal/config`: bootstrap YAML, env overrides, and the providers and routes declared in the file
 - `internal/auth`: OIDC JWT verification with a cached JWKS, API keys, identity and roles; `internal/auth/authtest` is a local OIDC provider for tests
 - `internal/server`: HTTP mux, middleware, gateway handlers
-- `internal/admin`: `/admin/v1` handlers, pagination, `If-Match` versions and audit writes. Every write goes through `commit`, which runs it with its audit record in one `UpdateConfig` and then reloads. `spec_test.go` checks that the served routes and `api/openapi.yaml` match both ways and validates every response the tests get against the file, so a new endpoint goes in the file first
+- `internal/admin`: `/admin/v1` handlers, pagination, `If-Match` versions and audit writes. Every write goes through `commit`, which runs it with its audit record in one `UpdateConfig` (`writeAudited`) and then reloads. `CreateKey`, for `transponder keys create`, uses `writeAudited` too, with the `cli` actor and no reload. `spec_test.go` checks that the served routes and `api/openapi.yaml` match both ways and validates every response the tests get against the file, so a new endpoint goes in the file first
 - `internal/schema`: canonical request, response, stream and usage types
 - `internal/dialect/openai`, `internal/dialect/anthropic`, `internal/dialect/gemini`: each wire format to and from the canonical types, in both directions, with usage parsing
 - `internal/sse`: server-sent event reading and writing shared by the dialects
