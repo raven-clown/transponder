@@ -22,6 +22,7 @@ type Store interface {
 	store.AuditStore
 	store.ConfigItemStore
 	Ping(ctx context.Context) error
+	Close() error
 }
 
 // Opener returns an empty store that lives until the test ends.
@@ -37,6 +38,7 @@ func Run(t *testing.T, open Opener) {
 		{"CreateAndFindKey", testCreateAndFindKey},
 		{"CreateKeyConflict", testCreateKeyConflict},
 		{"KeyByHashNotFound", testKeyByHashNotFound},
+		{"KeyByHashUnavailable", testKeyByHashUnavailable},
 		{"HasAdminKey", testHasAdminKey},
 		{"HasAdminKeyInsideUpdateConfig", testHasAdminKeyInsideUpdateConfig},
 		{"LastAdminKeyKeptUnderConcurrentDeletes", testLastAdminKeyKeptUnderConcurrentDeletes},
@@ -135,6 +137,44 @@ func testKeyByHashNotFound(t *testing.T, open Opener) {
 	db := open(t)
 	if _, err := db.KeyByHash(context.Background(), sha256.Sum256([]byte("x"))); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// testKeyByHashUnavailable checks that an outage is ErrUnavailable, which callers answer
+// with a retryable 503, and keeps the cause.
+func testKeyByHashUnavailable(t *testing.T, open Opener) {
+	k := Key("k", "member")
+	tests := []struct {
+		name  string
+		setup func(Store) context.Context
+		cause error
+	}{
+		{"caller left", func(Store) context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}, context.Canceled},
+		{"closed", func(db Store) context.Context {
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return context.Background()
+		}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := open(t)
+			if err := db.CreateKey(context.Background(), k); err != nil {
+				t.Fatal(err)
+			}
+			_, err := db.KeyByHash(tt.setup(db), k.Hash)
+			if !errors.Is(err, store.ErrUnavailable) || errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("err = %v, want ErrUnavailable", err)
+			}
+			if tt.cause != nil && !errors.Is(err, tt.cause) {
+				t.Fatalf("err = %v, want it to wrap %v", err, tt.cause)
+			}
+		})
 	}
 }
 

@@ -717,6 +717,7 @@ limits:
 - A change to the runtime config reaches every replica within 2 seconds, without a restart: each replica checks a version number in the database every 2 seconds and, when it moved, loads the whole config again and swaps it in. If the new config does not load, the old one keeps serving and the error is logged. Calls already running finish on the config they started with.
 - A concurrency slot belongs to the replica that took it. If that replica dies, its slots free themselves within 30 seconds.
 - If Postgres cannot be reached, `limits.on_store_error: local` (the default) counts in each replica with its share of every limit, the limit divided by the number of replicas seen in the last 30 seconds. `deny` answers 503 `overloaded` with `Retry-After: 1` instead.
+- A call with an API key needs the key looked up in the store, so while the store cannot be read, key callers get 503 `store_unavailable` with `Retry-After: 5` on every endpoint and the admin API. Callers with an OIDC token are checked without the store and keep being served.
 
 </details>
 
