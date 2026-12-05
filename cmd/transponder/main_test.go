@@ -25,6 +25,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/runtime"
+	"github.com/raven-clown/transponder/internal/schema"
 	"github.com/raven-clown/transponder/internal/store"
 	"github.com/raven-clown/transponder/internal/store/postgres"
 	"github.com/raven-clown/transponder/internal/store/postgres/pgtest"
@@ -564,6 +565,34 @@ func TestBuildRouterSendsProviderHeaders(t *testing.T) {
 	_ = resp.Body.Close()
 	if h := <-got; h != "Bearer gw" {
 		t.Fatalf("cf-aig-authorization = %q", h)
+	}
+}
+
+func TestBuildRouterUnusableProvider(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("an unusable provider reached its backend: %s", r.URL)
+	}))
+	defer upstream.Close()
+	lost := errors.New(`provider "cf" header "cf-aig-authorization": does not open`)
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: upstream.URL, APIKey: "k", Unusable: lost}},
+		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "cf"}}}},
+	}
+	r, err := buildRouter(cfg, providerClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := r.Resolve("gpt-5")
+	_, err = target.Provider.Chat(t.Context(), &schema.ChatRequest{Model: "gpt-5"})
+	var pe *provider.Error
+	if !errors.As(err, &pe) || !pe.Retryable || !errors.Is(err, lost) {
+		t.Fatalf("Chat = %v; want a retryable provider error wrapping the cause", err)
+	}
+
+	var logs bytes.Buffer
+	warnUnusable(slog.New(slog.NewJSONHandler(&logs, nil)), cfg)
+	if !strings.Contains(logs.String(), `"provider":"cf"`) || !strings.Contains(logs.String(), "does not open") {
+		t.Fatalf("logs %s", logs.String())
 	}
 }
 

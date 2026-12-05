@@ -154,13 +154,15 @@ func TestProviderHeadersAfterOlderVersionWrite(t *testing.T) {
 }
 
 // An older version's secrets rotate seals the key again and leaves the body and secret_headers
-// alone. Once the old key is gone the header values open with no key: the error must name the
-// way out, and that way out must work.
+// alone. Once the old key is gone the header values open with no key. That provider must be
+// marked unusable with an error that names the way out, the rest of the config must load, and
+// the way out must work.
 func TestProviderHeadersAfterOlderVersionRotate(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	e.create(t, "/providers", map[string]any{"name": "cf", "type": "cloudflare", "base_url": "https://gw.example/compat",
 		"api_key": "sk-1234567", "headers": map[string]string{"cf-aig-authorization": gatewayToken}})
+	e.create(t, "/providers", map[string]any{"name": "other", "type": "openai", "base_url": "https://api.example/v1"})
 	newBox, _ := secrets.New(bytes.Repeat([]byte{2}, 32))
 	it, err := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf")
 	if err != nil {
@@ -173,14 +175,29 @@ func TestProviderHeadersAfterOlderVersionRotate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Runtime(ctx, e.db, newBox, e.file)
-	if !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "cf" header "cf-aig-authorization"`) ||
-		!strings.Contains(err.Error(), `"headers": null`) {
-		t.Fatalf("Runtime = %v; want a wrong key error that names the header and how to drop it", err)
+	rc, err := Runtime(ctx, e.db, newBox, e.file)
+	if err != nil {
+		t.Fatalf("Runtime = %v; want the config to load without the provider whose headers do not open", err)
+	}
+	for _, p := range rc.Providers {
+		switch p.Name {
+		case "cf":
+			if err := p.Unusable; !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "cf" header "cf-aig-authorization"`) ||
+				!strings.Contains(err.Error(), `"headers": null`) || len(p.Headers) != 0 || p.APIKey != "" {
+				t.Fatalf("cf: unusable %v, key %q, headers %v; want a wrong key error naming the header and how to drop it, and nothing opened", err, p.APIKey, p.Headers)
+			}
+		case "other":
+			if p.Unusable != nil {
+				t.Fatalf("other: %v", p.Unusable)
+			}
+		}
 	}
 	decodeBody(t, e.with(e.db, nil, newBox).do(auth.RoleAdmin, http.MethodPatch, "/providers/cf", map[string]any{"headers": nil}))
 	if key, headers := runtimeHeaders(t, e, newBox, "cf"); key != "sk-1234567" || len(headers) != 0 {
 		t.Fatalf("after headers: null, key %q headers %v", key, headers)
+	}
+	if rc, _ := Runtime(ctx, e.db, newBox, e.file); rc.Providers[0].Unusable != nil {
+		t.Fatalf("still unusable after headers: null: %v", rc.Providers[0].Unusable)
 	}
 }
 

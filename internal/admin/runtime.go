@@ -291,7 +291,11 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 			p.APIKey, p.Headers = fileProviders[it.ID].APIKey, fileProviders[it.ID].Headers
 		case it.Secret != "" || it.SecretHeaders != "":
 			key, headers, err := openProvider(box, it)
-			if err != nil {
+			var lost lostHeaderError
+			switch {
+			case errors.As(err, &lost):
+				p.Unusable = err
+			case err != nil:
 				return nil, err
 			}
 			p.APIKey, p.Headers = key, headers

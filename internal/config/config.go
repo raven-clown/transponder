@@ -245,6 +245,9 @@ type Provider struct {
 	APIKey  string `yaml:"api_key"`
 	// Headers are sent on every call to the provider, such as a gateway's own token.
 	Headers map[string]string `yaml:"headers"`
+	// Unusable is set by the runtime config when a stored header value opens with no key, so
+	// every call to this provider fails with it while the rest of the config keeps serving.
+	Unusable error `yaml:"-"`
 }
 
 // Route sends the models matching Match to its targets.
