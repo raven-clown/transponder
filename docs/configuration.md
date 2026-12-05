@@ -138,6 +138,7 @@ routes:
 - Params apply once per call, before limits estimate it, so a default `max_tokens` is what limits reserve. A profile's `llm.max_output_tokens` and `llm.max_reasoning_tokens` apply after, so the lower of the two wins.
 - A field is found in any case (`Max_Tokens` too), as servers written in Go read JSON, and other spellings are dropped when it is changed.
 - On Messages, a `max_tokens` lowered under the extended thinking budget lowers the budget to fit, as Anthropic asks.
+- `reasoning_effort` does not bound Anthropic's extended thinking, which Messages sets as a token budget. Bound that per caller with a profile's `llm.max_reasoning_tokens`.
 - Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API.
 - Defaults go to every target of the route, fallbacks included, so set only fields every target takes. OpenAI's reasoning models, for example, refuse `temperature` and `max_tokens`.
 - Embeddings and token counts are left alone.

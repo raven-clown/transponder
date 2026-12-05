@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/raven-clown/transponder/internal/config"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/secrets"
 	"github.com/raven-clown/transponder/internal/store"
 )
@@ -39,9 +40,10 @@ type targetBody struct {
 }
 
 type routeBody struct {
-	Match   string       `json:"match"`
-	Allow   []string     `json:"allow,omitempty"`
-	Targets []targetBody `json:"targets"`
+	Match   string        `json:"match"`
+	Allow   []string      `json:"allow,omitempty"`
+	Params  params.Config `json:"params,omitempty"`
+	Targets []targetBody  `json:"targets"`
 }
 
 type budgetBody struct {
@@ -97,7 +99,7 @@ func fileItems(cfg *config.Bootstrap) (map[string][]store.ConfigItem, error) {
 		}
 	}
 	for i, r := range cfg.Routes {
-		b := routeBody{Match: r.Match, Allow: r.Allow}
+		b := routeBody{Match: r.Match, Allow: r.Allow, Params: r.Params}
 		for _, t := range r.Targets {
 			b.Targets = append(b.Targets, targetBody{Provider: t.Provider, Model: t.Model})
 		}
@@ -291,7 +293,7 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 		if err := json.Unmarshal(it.Body, &b); err != nil {
 			return nil, fmt.Errorf("route %q: %w", it.ID, err)
 		}
-		r := config.Route{Match: b.Match, Allow: b.Allow}
+		r := config.Route{Match: b.Match, Allow: b.Allow, Params: b.Params}
 		for _, t := range b.Targets {
 			r.Targets = append(r.Targets, config.Target{Provider: t.Provider, Model: t.Model})
 		}
