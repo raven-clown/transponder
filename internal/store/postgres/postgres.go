@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -16,6 +17,8 @@ var migrations embed.FS
 // DB is a transponder store backed by a Postgres database.
 type DB struct {
 	pool *pgxpool.Pool
+	// closed tells a lookup on a closed store, an outage, from a broken row.
+	closed atomic.Bool
 }
 
 // Open connects to the database named by dsn, a postgres:// URL or a keyword=value string, and
@@ -48,6 +51,7 @@ func (db *DB) Ping(ctx context.Context) error {
 
 // Close closes every connection to the database.
 func (db *DB) Close() error {
+	db.closed.Store(true)
 	db.pool.Close()
 	return nil
 }

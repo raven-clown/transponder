@@ -30,6 +30,9 @@ const Prefix = "/admin/v1"
 
 const maxBodyBytes = 1 << 20
 
+// statusCallerGone records a request whose caller hung up before the answer, as nginx does.
+const statusCallerGone = 499
+
 // Store is what the admin API reads and writes.
 type Store interface {
 	store.KeyAdminStore
@@ -150,6 +153,16 @@ func (h *handler) deny(w http.ResponseWriter, r *http.Request, err error) {
 		h.d.Logger.WarnContext(r.Context(), "checking a token", "err", err)
 		w.Header().Set("Retry-After", "10")
 		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "", "the identity provider could not be reached to check the token")
+	case errors.Is(err, auth.ErrStoreUnavailable):
+		// 499, as the gateway records a caller who hung up, so it is not counted as an outage.
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			h.d.Logger.DebugContext(r.Context(), "caller left while checking the credentials", "err", err)
+			w.WriteHeader(statusCallerGone)
+			return
+		}
+		h.d.Logger.WarnContext(r.Context(), "checking an API key", "err", err)
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "", "the key store could not be read to check the API key")
 	default:
 		h.internal(w, r, "authenticating", err)
 	}

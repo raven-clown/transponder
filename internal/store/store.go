@@ -17,6 +17,10 @@ var (
 	ErrConflict = errors.New("store: conflict")
 	// ErrVersionConflict means the record changed since the version the caller read.
 	ErrVersionConflict = errors.New("store: version conflict")
+	// ErrUnavailable means the store could not be reached or read for now: a dropped or
+	// refused connection, a closed store, a busy database, a timeout or a cancelled call.
+	// Trying again later may work, unlike a broken row or query.
+	ErrUnavailable = errors.New("store: unavailable")
 )
 
 // Where a config item came from: the admin API, or the YAML file, which the API may not change.
@@ -45,6 +49,8 @@ type APIKey struct {
 // KeyStore stores API keys.
 type KeyStore interface {
 	CreateKey(ctx context.Context, k APIKey) error
+	// KeyByHash returns ErrNotFound for no such key, and wraps an outage in ErrUnavailable
+	// so callers can tell it from a broken row.
 	KeyByHash(ctx context.Context, hash [32]byte) (APIKey, error)
 	HasAdminKey(ctx context.Context, orgID string, now time.Time) (bool, error)
 }

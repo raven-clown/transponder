@@ -1,9 +1,14 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -175,12 +180,64 @@ func TestDenyErrors(t *testing.T) {
 		code   string
 	}{
 		{auth.ErrUnavailable, http.StatusServiceUnavailable, "auth_unavailable"},
+		{fmt.Errorf("%w: disk I/O error", auth.ErrStoreUnavailable), http.StatusServiceUnavailable, "store_unavailable"},
 		{errors.New("lookup failed"), http.StatusInternalServerError, "internal"},
 	}
 	for _, tt := range tests {
 		rec := e.recorder()
 		h.deny(rec, e.request(), tt.err)
 		wantError(t, rec, tt.status, tt.code, "")
+	}
+}
+
+func TestStoreDownWhileAuthenticating(t *testing.T) {
+	e := newEnv(t)
+	var logs bytes.Buffer
+	e.h = New(Deps{
+		Auth:   auth.NewAuthenticator(e.db, e.now),
+		Store:  e.db,
+		Reload: e.reload,
+		Logger: slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Now:    e.now,
+	})
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Every operation in openapi.yaml checks the caller, so every one must list the 503; do
+	// validates each answer against the file.
+	e.spec = loadSpec(t)
+	params := regexp.MustCompile(`\{[^}]+\}`)
+	ops := e.spec.operations()
+	if len(ops) == 0 {
+		t.Fatal("no operations in openapi.yaml")
+	}
+	for _, op := range ops {
+		method, tmpl, _ := strings.Cut(op, " ")
+		path := params.ReplaceAllString(tmpl, "x")
+		rec := e.do(auth.RoleAdmin, method, path, nil)
+		wantError(t, rec, http.StatusServiceUnavailable, "store_unavailable", "")
+		if rec.Header().Get("Retry-After") != "5" {
+			t.Fatalf("%s: headers %v", op, rec.Header())
+		}
+	}
+	if strings.Contains(logs.String(), `"level":"ERROR"`) || !strings.Contains(logs.String(), `"level":"WARN"`) {
+		t.Fatalf("logs:\n%s", logs.String())
+	}
+
+	// A caller who left during the lookup is not a store problem.
+	logs.Reset()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, Prefix+"/status", nil)
+	req.Header.Set("Authorization", "Bearer "+e.keys[auth.RoleAdmin])
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if strings.Contains(logs.String(), `"level":"ERROR"`) || strings.Contains(logs.String(), `"level":"WARN"`) || !strings.Contains(logs.String(), "caller left") {
+		t.Fatalf("logs:\n%s", logs.String())
+	}
+	// 499 like a gateway caller who left, so request metrics do not count an outage.
+	if rec.Code != statusCallerGone {
+		t.Fatalf("status %d, want %d", rec.Code, statusCallerGone)
 	}
 }
 

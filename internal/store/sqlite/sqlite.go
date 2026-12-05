@@ -30,6 +30,8 @@ type DB struct {
 	insertUsage  *sql.Stmt
 	usage        usageBatch
 	usageBatches atomic.Int64
+	// closed tells a lookup on a closed store, an outage, from a broken row.
+	closed atomic.Bool
 }
 
 // Open opens or creates the database at path and applies pending migrations.
@@ -80,5 +82,6 @@ func (db *DB) Ping(ctx context.Context) error {
 
 // Close closes the database.
 func (db *DB) Close() error {
+	db.closed.Store(true)
 	return errors.Join(db.keyByHash.Close(), db.insertUsage.Close(), db.sql.Close(), db.w.Close())
 }
