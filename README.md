@@ -115,8 +115,10 @@ The secret is on that command's stdout, and a Helm hook or CI job's stdout is co
 
 ```shell
 transponder keys create --config /etc/transponder/transponder.yaml --name admin --role admin |
-  kubectl create secret generic transponder-admin --from-file=key=/dev/stdin
+  tr -d '\n' | kubectl create secret generic transponder-admin --from-file=key=/dev/stdin
 ```
+
+`tr` drops the line break the command ends its output with, so a pod that reads the secret as an environment variable gets the key alone.
 
 Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
