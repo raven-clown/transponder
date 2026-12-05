@@ -7,7 +7,7 @@ func Clamp(v, lo, hi int) int {
 		return lo
 	}
 	if v > hi {
-		return lo
+		return hi
 	}
 	return v
 }
