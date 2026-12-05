@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
+
 ### Changed
 
 - While the store cannot be read, such as when Postgres is unreachable, a caller with an API key gets 503 `store_unavailable` with `Retry-After: 5` in its own dialect, on every gateway endpoint and the admin API, instead of 500 "could not check the credentials". SDKs retry a 503 and treat a 500 as a bug. The outage is logged as a warning instead of an error, and a caller who left during the key lookup is logged at debug level only. Callers with an OIDC token are not affected (#181).
