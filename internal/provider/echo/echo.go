@@ -40,7 +40,8 @@ const toolCommand = "/tool"
 // Chat replies with "echo: " and the text of the last user message, or of the last message
 // when it is a tool result, so an agent's tool loop ends. Images are not echoed. When the
 // request offers tools and the last message is "/tool <name> <json object>" naming one of
-// them, it answers with that tool call instead, so a tool loop can be tested without keys.
+// them, or tool_choice forces a call, it answers with a tool call instead, so a tool loop
+// can be tested without keys.
 func (e *Echo) Chat(_ context.Context, req *schema.ChatRequest) (*schema.ChatResponse, error) {
 	var input int64
 	last := ""
@@ -77,13 +78,39 @@ func (e *Echo) Chat(_ context.Context, req *schema.ChatRequest) (*schema.ChatRes
 	}, nil
 }
 
-// toolCall reads text as "/tool <name> [<json object>]". It gives a call only when name is
-// one of the offered tools, tool_choice allows a call and the arguments are a JSON object, so
-// anything else is echoed as text, as before.
+// toolCall decides whether echo answers with a tool call. A tool_choice that forces a call is
+// kept as a real provider keeps it: a forced tool is always the one called, and "required"
+// calls the first offered tool when the message names none. The arguments come from the
+// message when it names that tool, else they are {}.
 func toolCall(req *schema.ChatRequest, text string) (schema.ToolCall, bool) {
-	if len(req.Tools) == 0 || (req.ToolChoice != nil && req.ToolChoice.Mode == schema.ToolChoiceNone) {
+	if len(req.Tools) == 0 {
 		return schema.ToolCall{}, false
 	}
+	call, asked := parseToolCommand(req.Tools, text)
+	mode, forced := "", ""
+	if req.ToolChoice != nil {
+		mode, forced = req.ToolChoice.Mode, req.ToolChoice.Name
+	}
+	switch {
+	case mode == schema.ToolChoiceNone:
+		return schema.ToolCall{}, false
+	case mode == schema.ToolChoiceTool && forced != "":
+		if !asked || call.Name != forced {
+			call = schema.ToolCall{Name: forced, Arguments: "{}"}
+		}
+	case mode == schema.ToolChoiceRequired && !asked:
+		call = schema.ToolCall{Name: req.Tools[0].Name, Arguments: "{}"}
+	case !asked:
+		return schema.ToolCall{}, false
+	}
+	call.ID = newID("call_")
+	return call, true
+}
+
+// parseToolCommand reads text as "/tool <name> [<json object>]". It gives a call only when
+// name is one of tools and the arguments are a JSON object, so anything else is echoed as
+// text, as before.
+func parseToolCommand(tools []schema.Tool, text string) (schema.ToolCall, bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(text), toolCommand)
 	if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
 		return schema.ToolCall{}, false
@@ -92,7 +119,7 @@ func toolCall(req *schema.ChatRequest, text string) (schema.ToolCall, bool) {
 	if i := strings.IndexAny(name, " \t"); i >= 0 {
 		name, args = name[:i], name[i:]
 	}
-	if !slices.ContainsFunc(req.Tools, func(t schema.Tool) bool { return t.Name == name }) {
+	if !slices.ContainsFunc(tools, func(t schema.Tool) bool { return t.Name == name }) {
 		return schema.ToolCall{}, false
 	}
 	args = strings.TrimSpace(args)
@@ -103,7 +130,7 @@ func toolCall(req *schema.ChatRequest, text string) (schema.ToolCall, bool) {
 	if json.Unmarshal([]byte(args), &obj) != nil || obj == nil {
 		return schema.ToolCall{}, false
 	}
-	return schema.ToolCall{ID: newID("call_"), Name: name, Arguments: args}, true
+	return schema.ToolCall{Name: name, Arguments: args}, true
 }
 
 func newID(prefix string) string {
