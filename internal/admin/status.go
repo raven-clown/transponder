@@ -2,6 +2,8 @@ package admin
 
 import (
 	"net/http"
+
+	"github.com/raven-clown/transponder/internal/router"
 )
 
 type statusJSON struct {
@@ -11,7 +13,14 @@ type statusJSON struct {
 	Store         storeStatusJSON  `json:"store"`
 	Config        configStatusJSON `json:"config"`
 	Cooldowns     []cooldownJSON   `json:"cooldowns"`
+	Upstreams     []upstreamJSON   `json:"upstreams"`
 	OIDC          *oidcStatusJSON  `json:"oidc,omitempty"`
+}
+
+type upstreamJSON struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	InFlight int    `json:"in_flight"`
 }
 
 type oidcStatusJSON struct {
@@ -53,15 +62,17 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 		UptimeSeconds: int64(now.Sub(h.d.Started).Seconds()),
 		Store:         storeStatusJSON{Kind: h.d.StoreKind, Healthy: true},
 		Cooldowns:     []cooldownJSON{},
+		Upstreams:     []upstreamJSON{},
 	}
-	if h.d.Router != nil {
-		if rt := h.d.Router(); rt != nil {
-			for _, c := range rt.Cooldowns() {
-				out.Cooldowns = append(out.Cooldowns, cooldownJSON{
-					Route: c.Route, Provider: c.Provider, Model: c.Model,
-					Failures: c.Failures, Until: formatTime(c.Until),
-				})
-			}
+	if rt := h.router(); rt != nil {
+		for _, c := range rt.Cooldowns() {
+			out.Cooldowns = append(out.Cooldowns, cooldownJSON{
+				Route: c.Route, Provider: c.Provider, Model: c.Model,
+				Failures: c.Failures, Until: formatTime(c.Until),
+			})
+		}
+		for _, u := range rt.Upstreams() {
+			out.Upstreams = append(out.Upstreams, upstreamJSON{Provider: u.Provider, Model: u.Model, InFlight: u.InFlight})
 		}
 	}
 	if h.d.OIDC != nil {
@@ -89,6 +100,50 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 		if st.Failed {
 			out.Config.FailedAt = optTime(st.FailedAt)
 		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// router is the router this replica serves with, or nil.
+func (h *handler) router() *router.Router {
+	if h.d.Router == nil {
+		return nil
+	}
+	return h.d.Router()
+}
+
+type resolveJSON struct {
+	Route   string              `json:"route"`
+	Targets []resolveTargetJSON `json:"targets"`
+}
+
+type resolveTargetJSON struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Tier     int    `json:"tier"`
+	Weight   int    `json:"weight"`
+}
+
+// resolve shows the route a model name matches and its targets in the order this replica
+// would try them now.
+func (h *handler) resolve(w http.ResponseWriter, r *http.Request) {
+	model := r.URL.Query().Get("model")
+	if model == "" {
+		writeError(w, http.StatusBadRequest, "invalid", "model", "model names the model to resolve")
+		return
+	}
+	var plan router.Plan
+	err := router.ErrNoRoute
+	if rt := h.router(); rt != nil {
+		plan, err = rt.Plan(model)
+	}
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no_route", "model", "no route matches the model")
+		return
+	}
+	out := resolveJSON{Route: plan.Route, Targets: make([]resolveTargetJSON, 0, len(plan.Targets))}
+	for _, t := range plan.Targets {
+		out.Targets = append(out.Targets, resolveTargetJSON{Provider: t.Provider.Name(), Model: t.Model, Tier: t.Tier, Weight: t.Weight})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

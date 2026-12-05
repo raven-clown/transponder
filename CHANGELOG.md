@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `tier` and `weight` on route targets spread one model across several servers. Lower tiers are tried first, and inside a tier the target with the fewest calls running for its weight goes first, ties at random. A route that sets no tier keeps its listed order. `transponder_upstream_inflight{provider,model}` shows the attempts running on each target, `GET /admin/v1/status` lists them in `upstreams`, and `GET /admin/v1/routes/resolve?model=` shows the order a model's targets would be tried in now (#246).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added

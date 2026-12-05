@@ -133,7 +133,9 @@ func (g *gateway) run(c *call, attempt func() error) {
 	for i, t := range c.plan.Targets {
 		g.use(c, t, i)
 		try := g.try(c, i)
+		end := g.running(c, t)
 		err := attempt()
+		end()
 		if err == nil {
 			try.answered()
 			// A stream that broke after its first byte cannot fall back, but it still counts
@@ -188,6 +190,22 @@ func (g *gateway) run(c *call, attempt func() error) {
 		g.upstreamFailed(c, upstream.err, upstream.same)
 	case input != nil:
 		g.rejected(c, input.err)
+	}
+}
+
+// running counts an attempt on t as running, for the least-busy order and the in-flight
+// gauge, until the returned function is called.
+func (g *gateway) running(c *call, t router.Resolved) func() {
+	end := c.router.Begin(t)
+	m := g.d.Metrics
+	if m == nil {
+		return end
+	}
+	prov, model := t.Provider.Name(), m.UpstreamModel(t.Model, t.ModelFromCaller)
+	m.UpstreamInflight(prov, model, 1)
+	return func() {
+		end()
+		m.UpstreamInflight(prov, model, -1)
 	}
 }
 

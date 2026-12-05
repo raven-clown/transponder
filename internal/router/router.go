@@ -3,7 +3,9 @@ package router
 
 import (
 	"errors"
+	"math/rand/v2"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +25,12 @@ type Target struct {
 	Type     string
 	Free     bool
 	Model    string
+	// Tier groups targets: a lower tier is tried first, and inside a tier the least busy
+	// target goes first. When no target of a route sets it, each is its own tier in the order
+	// listed.
+	Tier int
+	// Weight is how much of a tier's calls a target takes, relative to the others. Zero is 1.
+	Weight int
 }
 
 // Route sends models matching Match, an exact name or a glob, to its targets in order, for the
@@ -43,6 +51,7 @@ type Resolved struct {
 	// ModelFromCaller is true when Model is whatever name the caller sent: the target sets no
 	// model and the route matches by wildcard. Metrics use it to keep such names off labels.
 	ModelFromCaller bool
+	Tier, Weight    int
 }
 
 // Plan is the targets to try for one call, in order, and who may make the call.
@@ -67,9 +76,15 @@ type health struct {
 	// route is the route whose target last failed, for the status page. The key does not
 	// hold it, since one provider and model can be a target of several routes.
 	route string
+	// inflight is the number of attempts running on the target.
+	inflight int
 }
 
-// healthTable is the failure record of targets, which routers built by a reload share.
+// idle reports whether the entry holds nothing worth keeping once its cooldown is over.
+func (h *health) idle() bool { return h.inflight <= 0 && h.fails == 0 }
+
+// healthTable is the failure record and the running attempts of targets, which routers built
+// by a reload share.
 type healthTable struct {
 	mu sync.Mutex
 	m  map[targetKey]*health
@@ -81,10 +96,14 @@ type Router struct {
 	globs  []*regexp.Regexp
 	// wild says which routes match by * or ?, worked out once instead of on every call.
 	wild []bool
+	// pooled says which routes have a tier of more than one target, the only ones whose order
+	// depends on load.
+	pooled []bool
 
 	// cool is read on every call, so it is swapped whole instead of guarded by a lock.
 	cool   atomic.Pointer[cooldownSettings]
 	health *healthTable
+	intn   func(n int) int
 }
 
 type cooldownSettings struct {
@@ -95,13 +114,19 @@ type cooldownSettings struct {
 
 // New returns a router over routes, first match wins. In Match, * stands for any run of
 // characters, slashes included, since model names such as hf.co/user/repo have them.
+//
+// A route whose targets set no tier gets one tier per target in the order listed, and a
+// weight of zero becomes 1. Targets are kept sorted by tier, so a plan only sorts inside a tier.
 func New(routes []Route) *Router {
 	r := &Router{
-		routes: routes, globs: make([]*regexp.Regexp, len(routes)), wild: make([]bool, len(routes)),
-		health: &healthTable{m: map[targetKey]*health{}},
+		routes: make([]Route, len(routes)), globs: make([]*regexp.Regexp, len(routes)),
+		wild: make([]bool, len(routes)), pooled: make([]bool, len(routes)),
+		health: &healthTable{m: map[targetKey]*health{}}, intn: rand.IntN,
 	}
 	r.cool.Store(&cooldownSettings{failures: DefaultCooldownFailures, cooldown: DefaultCooldown, now: time.Now})
 	for i, rt := range routes {
+		rt.Targets, r.pooled[i] = tiered(rt.Targets)
+		r.routes[i] = rt
 		r.wild[i] = strings.ContainsAny(rt.Match, "*?")
 		re := regexp.QuoteMeta(rt.Match)
 		re = strings.ReplaceAll(re, `\*`, ".*")
@@ -110,6 +135,32 @@ func New(routes []Route) *Router {
 	}
 	return r
 }
+
+// tiered returns a copy of targets with tiers and weights filled in, sorted by tier, and
+// whether any tier has more than one target.
+func tiered(targets []Target) ([]Target, bool) {
+	out := slices.Clone(targets)
+	set := slices.ContainsFunc(out, func(t Target) bool { return t.Tier != 0 })
+	for i := range out {
+		if !set {
+			out[i].Tier = i + 1
+		}
+		if out[i].Weight <= 0 {
+			out[i].Weight = 1
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Target) int { return a.Tier - b.Tier })
+	pooled := false
+	for i := 1; i < len(out); i++ {
+		pooled = pooled || out[i].Tier == out[i-1].Tier
+	}
+	return out, pooled
+}
+
+// SetRand replaces the source of the random numbers that break ties inside a tier. intn
+// returns a number from 0 to n-1 and must be safe to call from several goroutines. Call it
+// before r serves.
+func (r *Router) SetRand(intn func(n int) int) { r.intn = intn }
 
 // SetCooldown changes how many failures in a row put a target last, and for how long.
 func (r *Router) SetCooldown(failures int, d time.Duration, now func() time.Time) {
@@ -131,16 +182,19 @@ func (r *Router) settings() (failures int, cooldown time.Duration, now time.Time
 	return c.failures, c.cooldown, c.now()
 }
 
-// Plan returns the targets of the first route matching model. Targets in cooldown come last,
-// so they are only tried once the others have failed.
+// Plan returns the targets of the first route matching model: by tier, lowest first, and
+// inside a tier the least busy for its weight first. Targets in cooldown come last, so they
+// are only tried once the others have failed.
 func (r *Router) Plan(model string) (Plan, error) {
 	for i, rt := range r.routes {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
 		}
-		p := Plan{Route: rt.Match, Access: rt.Access}
-		wildcard := r.wild[i]
+		p := Plan{Route: rt.Match, Access: rt.Access, Targets: make([]Resolved, 0, len(rt.Targets))}
+		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved
+		var loadBuf [8]int
+		loads := loadBuf[:0]
 		now := r.cool.Load().now()
 		r.health.mu.Lock()
 		for _, t := range rt.Targets {
@@ -148,18 +202,69 @@ func (r *Router) Plan(model string) (Plan, error) {
 			if up == "" {
 				up = model
 			}
-			res := Resolved{Route: rt.Match, Provider: t.Provider, Type: t.Type, Free: t.Free, Model: up, ModelFromCaller: t.Model == "" && wildcard}
-			if h, ok := r.health.m[healthKey(res)]; ok && now.Before(h.until) {
+			res := Resolved{
+				Route: rt.Match, Provider: t.Provider, Type: t.Type, Free: t.Free, Model: up,
+				ModelFromCaller: t.Model == "" && wildcard, Tier: t.Tier, Weight: t.Weight,
+			}
+			h, ok := r.health.m[healthKey(res)]
+			if ok && now.Before(h.until) {
 				cooling = append(cooling, res)
 				continue
 			}
 			p.Targets = append(p.Targets, res)
+			if pooled {
+				n := 0
+				if ok {
+					n = h.inflight
+				}
+				loads = append(loads, n)
+			}
 		}
 		r.health.mu.Unlock()
+		if pooled {
+			r.leastBusy(p.Targets, loads)
+		}
 		p.Targets = append(p.Targets, cooling...)
 		return p, nil
 	}
 	return Plan{}, ErrNoRoute
+}
+
+// leastBusy sorts each tier of targets, which come sorted by tier, by (in flight + 1) / weight,
+// lowest first, with ties in a random order. loads holds the in-flight count of each target.
+func (r *Router) leastBusy(targets []Resolved, loads []int) {
+	var keyBuf [8]int
+	keys := keyBuf[:0]
+	for start := 0; start < len(targets); {
+		end := start + 1
+		for end < len(targets) && targets[end].Tier == targets[start].Tier {
+			end++
+		}
+		if end-start > 1 {
+			keys = keys[:0]
+			for range end - start {
+				keys = append(keys, r.intn(1<<30))
+			}
+			sortTier(targets[start:end], loads[start:end], keys)
+		}
+		start = end
+	}
+}
+
+// sortTier is an insertion sort, since a tier holds a few targets and this keeps the plan
+// free of allocations. The scores are compared as cross products, so no division rounds.
+func sortTier(t []Resolved, loads, keys []int) {
+	before := func(i, j int) bool {
+		a, b := (loads[i]+1)*t[j].Weight, (loads[j]+1)*t[i].Weight
+		return a < b || (a == b && keys[i] < keys[j])
+	}
+	for i := 1; i < len(t); i++ {
+		for j := i; j > 0 && before(j, j-1); j-- {
+			t[j], t[j-1] = t[j-1], t[j]
+			loads[j], loads[j-1] = loads[j-1], loads[j]
+			keys[j], keys[j-1] = keys[j-1], keys[j]
+		}
+	}
 }
 
 // Resolve returns the first target of the plan for model.
@@ -186,28 +291,94 @@ func (r *Router) Report(t Resolved, ok bool) {
 	defer tab.mu.Unlock()
 	key := healthKey(t)
 	if ok {
-		delete(tab.m, key)
-		return
-	}
-	h := tab.m[key]
-	if h == nil {
-		// A target that keeps the caller's model has one entry per model name, so the table is
-		// swept before it can grow without end. Targets in cooldown are kept.
-		if len(tab.m) >= maxHealth {
-			for k, e := range tab.m {
-				if !now.Before(e.until) {
-					delete(tab.m, k)
-				}
+		if h := tab.m[key]; h != nil {
+			h.fails, h.until = 0, time.Time{}
+			if h.idle() {
+				delete(tab.m, key)
 			}
 		}
-		h = &health{}
-		tab.m[key] = h
+		return
 	}
+	h := tab.entry(key, now)
 	h.fails++
 	h.route = t.Route
 	if h.fails >= failures {
 		h.until = now.Add(cooldown)
 	}
+}
+
+// entry returns the entry of key, made if missing. The caller holds the lock.
+func (tab *healthTable) entry(key targetKey, now time.Time) *health {
+	h := tab.m[key]
+	if h != nil {
+		return h
+	}
+	// A target that keeps the caller's model has one entry per model name, so the table is
+	// swept before it can grow without end. Targets in cooldown or with attempts running are
+	// kept.
+	if len(tab.m) >= maxHealth {
+		for k, e := range tab.m {
+			if !now.Before(e.until) && e.inflight <= 0 {
+				delete(tab.m, k)
+			}
+		}
+	}
+	h = &health{}
+	tab.m[key] = h
+	return h
+}
+
+// Begin counts an attempt on t as running until the returned end is called. end may be
+// called more than once; only the first call counts. The count is shared with routers that
+// KeepHealth passes it on to, so an attempt begun before a reload ends on the new router.
+func (r *Router) Begin(t Resolved) (end func()) {
+	_, _, now := r.settings()
+	tab := r.health
+	key := healthKey(t)
+	tab.mu.Lock()
+	tab.entry(key, now).inflight++
+	tab.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			tab.mu.Lock()
+			defer tab.mu.Unlock()
+			h := tab.m[key]
+			if h == nil {
+				return
+			}
+			h.inflight--
+			if h.idle() {
+				delete(tab.m, key)
+			}
+		})
+	}
+}
+
+// Upstream is one provider and model this replica has seen, with the attempts running on it.
+type Upstream struct {
+	Provider string
+	Model    string
+	InFlight int
+}
+
+// Upstreams returns the targets with attempts running or a failure on record, sorted by
+// provider and model. It is a copy.
+func (r *Router) Upstreams() []Upstream {
+	tab := r.health
+	tab.mu.Lock()
+	out := make([]Upstream, 0, len(tab.m))
+	for k, h := range tab.m {
+		out = append(out, Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight})
+	}
+	tab.mu.Unlock()
+	slices.SortFunc(out, func(a, b Upstream) int {
+		if c := strings.Compare(a.Provider, b.Provider); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Model, b.Model)
+	})
+	return out
 }
 
 // Cooldown is a target that failed enough times in a row to be tried last until Until. The

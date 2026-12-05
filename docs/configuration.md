@@ -108,6 +108,23 @@ Routes are tried in order and the first whose `match` fits the requested model w
 | `routes[].allow` | everyone with a key or token | file only | Who may call the route: `user:<id>`, `team:<name>`, `key:<name>` or `role:<role>` (that role and the ones above it). |
 | `routes[].targets[].provider` | none, needed | file only | A provider's `name`. |
 | `routes[].targets[].model` | the requested model | file only | The model to ask the provider for. |
+| `routes[].targets[].tier` | each target its own tier, in the order listed | file only | An integer of 1 or more. Lower tiers are tried first, and inside a tier the least busy target goes first. Set it on every target of the route or on none. |
+| `routes[].targets[].weight` | `1` | file only | From 1 to 1000: the target's share of its tier. A target with weight 2 is picked as if it had half the calls running that it has. |
+
+A tier spreads calls across servers that serve the same model. Inside a tier the target with the lowest `(calls running + 1) / weight` goes first, ties at random. Calls running are counted per replica, per provider and upstream model, from the start of an attempt to the end of its answer or stream. A target in cooldown goes after every other target, whatever its tier. `GET /admin/v1/routes/resolve?model=` shows the order a model's targets would be tried in now, and `GET /admin/v1/status` lists the calls running on each target in `upstreams`.
+
+```yaml
+providers:
+  - {name: gpu1, type: vllm, base_url: "http://10.0.0.11:8000/v1"}
+  - {name: gpu2, type: vllm, base_url: "http://10.0.0.12:8000/v1"}
+  - {name: openai, type: openai, api_key: sk-example}
+routes:
+  - match: qwen3-32b
+    targets:
+      - {provider: gpu1, tier: 1, weight: 2}
+      - {provider: gpu2, tier: 1}
+      - {provider: openai, model: gpt-5-mini, tier: 2}
+```
 
 ## Calls to providers
 

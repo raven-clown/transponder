@@ -257,6 +257,34 @@ type Route struct {
 type Target struct {
 	Provider string `yaml:"provider"`
 	Model    string `yaml:"model"`
+	// Tier groups targets, lowest first; inside a tier the least busy goes first. Zero is
+	// unset: with no tier on any target of a route, the targets are tried in the order listed.
+	Tier int `yaml:"tier"`
+	// Weight is a target's share of its tier, from 1 to 1000. Zero is 1.
+	Weight int `yaml:"weight"`
+}
+
+// maxWeight keeps the cross products of the least-busy order far from overflow.
+const maxWeight = 1000
+
+// checkTiers checks the tiers and weights of a route's targets.
+func checkTiers(r Route) error {
+	tiers := 0
+	for i, t := range r.Targets {
+		if t.Tier < 0 {
+			return fmt.Errorf("config: route %q: targets[%d].tier must be 1 or more", r.Match, i)
+		}
+		if t.Weight < 0 || t.Weight > maxWeight {
+			return fmt.Errorf("config: route %q: targets[%d].weight must be from 1 to %d", r.Match, i, maxWeight)
+		}
+		if t.Tier > 0 {
+			tiers++
+		}
+	}
+	if tiers > 0 && tiers < len(r.Targets) {
+		return fmt.Errorf("config: route %q: set tier on every target or on none", r.Match)
+	}
+	return nil
 }
 
 // Store selects the database. Exactly one of the fields is set.
@@ -618,6 +646,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			if !names[t.Provider] {
 				return fmt.Errorf("config: route %q uses provider %q, which is not declared", r.Match, t.Provider)
 			}
+		}
+		if err := checkTiers(r); err != nil {
+			return err
 		}
 	}
 	return checkDuplicateLimits(c.Budgets, c.ProfileBindings)

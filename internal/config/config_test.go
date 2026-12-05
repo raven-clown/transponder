@@ -372,6 +372,48 @@ func TestValidateRuntimeRefusesDuplicateLimits(t *testing.T) {
 	}
 }
 
+func TestRouteTiersValidate(t *testing.T) {
+	providers := []Provider{{Name: "gpu1", Type: "echo"}, {Name: "gpu2", Type: "echo"}, {Name: "cloud", Type: "echo"}}
+	pool := func(targets ...Target) Bootstrap {
+		return Bootstrap{Providers: providers, Routes: []Route{{Match: "qwen3-32b", Targets: targets}}}
+	}
+	tests := []struct {
+		name string
+		cfg  Bootstrap
+		want string
+	}{
+		{name: "tiers on two of three targets", cfg: pool(Target{Provider: "gpu1", Tier: 1}, Target{Provider: "gpu2", Tier: 1}, Target{Provider: "cloud"}),
+			want: `route "qwen3-32b": set tier on every target or on none`},
+		{name: "negative tier", cfg: pool(Target{Provider: "gpu1", Tier: -1}), want: `route "qwen3-32b": targets[0].tier`},
+		{name: "weight above 1000", cfg: pool(Target{Provider: "gpu1", Weight: 1001}), want: `route "qwen3-32b": targets[0].weight`},
+		{name: "negative weight", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: -2}), want: `route "qwen3-32b": targets[1].weight`},
+		{name: "no tiers", cfg: pool(Target{Provider: "gpu1", Weight: 2}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
+		{name: "every target has a tier", cfg: pool(Target{Provider: "gpu1", Tier: 1, Weight: 2}, Target{Provider: "gpu2", Tier: 1, Weight: 1000}, Target{Provider: "cloud", Tier: 2})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.ValidateRuntime()
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("ValidateRuntime: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %v does not contain %q", err, tt.want)
+			}
+		})
+	}
+	body := "providers:\n  - {name: gpu1, type: echo}\n  - {name: gpu2, type: echo}\nroutes:\n  - {match: m, targets: [{provider: gpu1, tier: 1, weight: 2}, {provider: gpu2, tier: 2}]}\n"
+	cfg, err := Load(writeFile(t, body), nil)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Routes[0].Targets; got[0].Tier != 1 || got[0].Weight != 2 || got[1].Tier != 2 || got[1].Weight != 0 {
+		t.Fatalf("targets %+v", got)
+	}
+}
+
 func TestLoadAcceptsACatchAllRouteLast(t *testing.T) {
 	body := "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: gpt-4o, targets: [{provider: e}]}\n  - {match: 'claude-*', targets: [{provider: e}]}\n  - {match: '*', targets: [{provider: e}]}\n"
 	if _, err := Load(writeFile(t, body), nil); err != nil {

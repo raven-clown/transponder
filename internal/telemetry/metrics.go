@@ -27,6 +27,7 @@ type Metrics struct {
 	tokens      *Vec
 	cost        *Vec
 	upstream    *Vec
+	upInflight  *Vec
 	fallbacks   *Vec
 	unpriced    *Vec
 	reloads     *Vec
@@ -60,6 +61,9 @@ func NewMetrics(version string) *Metrics {
 		upstream: r.Histogram("transponder_upstream_duration_seconds",
 			"Time one attempt on a provider took, to the end of the stream for a streamed call.",
 			durationBuckets, "provider", "model"),
+		upInflight: r.Gauge("transponder_upstream_inflight",
+			"Attempts running on a provider and model on this replica, from their start to the end of the answer or stream.",
+			"provider", "model"),
 		fallbacks: r.Counter("transponder_fallbacks_total",
 			"Times a call moved on to the next target of its route, by the providers left and tried next and why.",
 			"route", "from", "to", "reason"),
@@ -202,6 +206,25 @@ func (m *Metrics) Attempt(provider, model string, modelFromCaller, ok bool, d ti
 		return
 	}
 	m.upstream.Observe(d.Seconds(), provider, m.modelLabel(model, modelFromCaller, ok))
+}
+
+// UpstreamModel is the model label for an attempt that has not answered yet: the name itself
+// when the config set it or a provider has answered for it before, and "other" otherwise. An
+// attempt keeps the label it began with, so its end takes its count off the same series.
+func (m *Metrics) UpstreamModel(model string, fromCaller bool) string {
+	if m == nil {
+		return model
+	}
+	return m.modelLabel(model, fromCaller, false)
+}
+
+// UpstreamInflight changes the attempts running on a provider and model by delta. model is
+// the label from UpstreamModel.
+func (m *Metrics) UpstreamInflight(provider, model string, delta int) {
+	if m == nil {
+		return
+	}
+	m.upInflight.Add(float64(delta), provider, model)
 }
 
 // Fallback counts a call that left the provider from for the provider to.
