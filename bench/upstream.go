@@ -104,6 +104,12 @@ func newUpstream(cfg upstreamConfig) (*upstream, error) {
 	return u, nil
 }
 
+// streamTime is how long the upstream spends on a stream of these events: the latency, then
+// one interval before every event but the first, as the handlers send them.
+func (u *upstream) streamTime(events [][]byte) time.Duration {
+	return u.cfg.Latency + time.Duration(len(events)-1)*u.cfg.Interval
+}
+
 func (u *upstream) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", u.chatHandler)

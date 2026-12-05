@@ -168,6 +168,50 @@ func TestUpstream(t *testing.T) {
 	}
 }
 
+// TestScenarioUpstreamTime checks that each scenario takes off the time the fake upstream really
+// spends: the latency, then one interval before every stream event but the first.
+func TestScenarioUpstreamTime(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  upstreamConfig
+	}{
+		{"defaults without interval", upstreamConfig{Latency: time.Millisecond, Size: 1024, Chunks: 32, Dims: 1}},
+		{"with interval", upstreamConfig{Latency: time.Millisecond, Size: 100, Chunks: 4, Interval: time.Millisecond, Dims: 1}},
+		{"size not a multiple of chunks", upstreamConfig{Latency: time.Millisecond, Size: 10, Chunks: 7, Interval: time.Millisecond, Dims: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := newUpstream(tt.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(u.handler())
+			t.Cleanup(srv.Close)
+			_, body := post(t, srv.URL+"/v1/chat/completions", `{"model":"m","stream":true}`)
+			events := len(strings.Split(strings.TrimSuffix(body, "\n\n"), "\n\n"))
+			stream := tt.cfg.Latency + time.Duration(events-1)*tt.cfg.Interval
+			want := map[string]time.Duration{
+				"direct chat (floor)":         tt.cfg.Latency,
+				"chat":                        tt.cfg.Latency,
+				"chat stream":                 stream,
+				"messages stream, translated": stream,
+				"embeddings":                  tt.cfg.Latency,
+				"chat, max throughput":        0,
+				"chat stream, max throughput": 0,
+			}
+			for _, s := range scenarios(1, 1, u) {
+				w, ok := want[s.Name]
+				if !ok {
+					t.Fatalf("no expected upstream time for %q", s.Name)
+				}
+				if s.Upstream != w {
+					t.Errorf("%s: upstream %v, want %v (%d events)", s.Name, s.Upstream, w, events)
+				}
+			}
+		})
+	}
+}
+
 func TestUpstreamCallerGone(t *testing.T) {
 	u, err := newUpstream(upstreamConfig{Latency: time.Hour, Size: 1, Chunks: 1, Dims: 1})
 	if err != nil {
