@@ -189,7 +189,9 @@ A call with an OIDC token verifies its signature instead of looking up a key. v0
 | `VerifyToken/ES256/serial` | 89 µs | 9.5 KiB | 150 |
 | `VerifyToken/ES256/parallel` | 18.6 µs | 9.9 KiB | 151 |
 
-One token check costs one core 48 µs with an RSA key and 89 µs with a P-256 key, against well under 10 µs for a key lookup. ECDSA verification is slower than RSA verification, so an ES256 issuer costs about twice as much per call as an RS256 one. Spread over the cores, as the parallel rows are, a check takes 12 to 19 µs of wall time.
+The serial rows are the time of one check: 48 µs with an RSA key and 89 µs with a P-256 key, whatever the number of cores. ECDSA verification is slower than RSA verification, so an ES256 issuer costs about twice as much per call as an RS256 one.
+
+The parallel rows are throughput, not the time of one check: ns/op across all 28 threads, so the machine as a whole does about 86,000 RS256 checks a second and about 54,000 ES256 checks, against about 114,000 key lookups in the parallel `AuthenticateKey` row. Compared like for like, an RS256 check costs about 1.3 times a key lookup and an ES256 check about 2.1 times. The parallel rows are only about 4 times (RS256) and 5 times (ES256) faster than serial on 28 threads, so the throughput does not grow with the thread count; on this CPU 12 of the 20 cores are efficiency cores and the 8 performance cores each run two threads.
 
 ### What each change did
 
