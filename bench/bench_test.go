@@ -508,9 +508,26 @@ func TestRunSuite(t *testing.T) {
 	if code := run(t.Context(), append([]string{"compare"}, outs...), &table, io.Discard); code != 0 {
 		t.Fatal("compare failed")
 	}
-	// Only the scenarios both runs have.
-	if n := strings.Count(table.String(), "\n"); n != 9 {
-		t.Fatalf("compare printed %d lines:\n%s", n, table.String())
+	// Only the scenarios both runs have, each next to the before row of the same name.
+	shared := []string{"direct chat (floor)", "chat", "chat stream", "messages stream, translated", "embeddings", "chat, max throughput", "chat stream, max throughput"}
+	before, err := readReport(outs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := map[string]row{}
+	for _, r := range before.Rows {
+		old[r.Scenario] = r
+	}
+	lines := strings.Split(strings.TrimSuffix(table.String(), "\n"), "\n")
+	if len(lines) != 2+len(shared) {
+		t.Fatalf("compare printed %d lines:\n%s", len(lines), table.String())
+	}
+	for i, line := range lines[2:] {
+		cols := strings.Split(strings.Trim(line, "| "), " | ")
+		o := old[cols[0]]
+		if cols[0] != shared[i] || cols[1] != fmt.Sprintf("%.0f", o.Throughput) || cols[3] != fmt.Sprintf("%.2f ms", o.P50) {
+			t.Errorf("compare row %d = %q, want %q with its before numbers %.0f and %.2f ms", i, line, shared[i], o.Throughput, o.P50)
+		}
 	}
 	merged := filepath.Join(dir, "merged.json")
 	if code := run(t.Context(), append([]string{"merge", merged}, outs...), io.Discard, io.Discard); code != 0 {
@@ -520,8 +537,13 @@ func TestRunSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Count != 4 || len(rep.Rows) != 9 || rep.Rows[0].Scenario != "direct chat (floor)" {
-		t.Fatalf("merged %+v", rep)
+	// Scenarios in the order they were first seen: the first report's, then the ones only the second has.
+	var names []string
+	for _, r := range rep.Rows {
+		names = append(names, r.Scenario)
+	}
+	if want := append(slices.Clone(shared), "responses", "responses stream"); rep.Count != 4 || !slices.Equal(names, want) {
+		t.Fatalf("merged count %d, scenarios %q, want 4 and %q", rep.Count, names, want)
 	}
 }
 
