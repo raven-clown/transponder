@@ -38,6 +38,8 @@ func Run(t *testing.T, open Opener) {
 		{"CreateKeyConflict", testCreateKeyConflict},
 		{"KeyByHashNotFound", testKeyByHashNotFound},
 		{"HasAdminKey", testHasAdminKey},
+		{"HasAdminKeyInsideUpdateConfig", testHasAdminKeyInsideUpdateConfig},
+		{"LastAdminKeyKeptUnderConcurrentDeletes", testLastAdminKeyKeptUnderConcurrentDeletes},
 		{"RecordAndRecentUsage", testRecordAndRecentUsage},
 		{"RecordUsageUnderLoad", testRecordUsageUnderLoad},
 		{"UsageSince", testUsageSince},
@@ -174,6 +176,97 @@ func testHasAdminKey(t *testing.T, open Opener) {
 				t.Fatalf("HasAdminKey = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// testHasAdminKeyInsideUpdateConfig checks that HasAdminKey inside a config transaction sees
+// the transaction's own writes, which is what the admin API's last-admin check relies on.
+func testHasAdminKeyInsideUpdateConfig(t *testing.T, open Opener) {
+	db := open(t)
+	ctx := context.Background()
+	now := time.UnixMilli(1_750_000_000_000)
+	for _, name := range []string{"a", "b"} {
+		if err := db.CreateKey(ctx, Key(name, "admin")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	errRollback := errors.New("roll back")
+	_, err := db.UpdateConfig(ctx, func(ctx context.Context) error {
+		for _, step := range []struct {
+			name string
+			want bool
+		}{{"a", true}, {"b", false}} {
+			if err := db.DeleteKey(ctx, store.DefaultOrg, step.name, 0); err != nil {
+				return err
+			}
+			has, err := db.HasAdminKey(ctx, store.DefaultOrg, now)
+			if err != nil {
+				return err
+			}
+			if has != step.want {
+				t.Errorf("after deleting %s inside the transaction: HasAdminKey = %v, want %v", step.name, has, step.want)
+			}
+		}
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		t.Fatalf("err = %v", err)
+	}
+	if has, err := db.HasAdminKey(ctx, store.DefaultOrg, now); err != nil || !has {
+		t.Fatalf("after the rollback: HasAdminKey = %v, %v", has, err)
+	}
+}
+
+// testLastAdminKeyKeptUnderConcurrentDeletes has two writers each delete one of the two admin
+// keys and refuse when none is left. Config transactions are serialised, so the second sees the
+// first's delete and exactly one of them commits.
+func testLastAdminKeyKeptUnderConcurrentDeletes(t *testing.T, open Opener) {
+	db := open(t)
+	ctx := context.Background()
+	now := time.UnixMilli(1_750_000_000_000)
+	names := []string{"a", "b"}
+	for _, name := range names {
+		if err := db.CreateKey(ctx, Key(name, "admin")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	errLast := errors.New("last admin")
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			_, errs[i] = db.UpdateConfig(ctx, func(ctx context.Context) error {
+				if err := db.DeleteKey(ctx, store.DefaultOrg, name, 0); err != nil {
+					return err
+				}
+				has, err := db.HasAdminKey(ctx, store.DefaultOrg, now)
+				if err != nil {
+					return err
+				}
+				if !has {
+					return errLast
+				}
+				return nil
+			})
+		})
+	}
+	wg.Wait()
+	committed, refused := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			committed++
+		case errors.Is(err, errLast):
+			refused++
+		default:
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if committed != 1 || refused != 1 {
+		t.Fatalf("committed %d, refused %d; want one each", committed, refused)
+	}
+	if has, err := db.HasAdminKey(ctx, store.DefaultOrg, now); err != nil || !has {
+		t.Fatalf("HasAdminKey = %v, %v", has, err)
 	}
 }
 
