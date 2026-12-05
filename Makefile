@@ -1,9 +1,13 @@
-.PHONY: check test lint cover
+.PHONY: check test test-postgres lint cover
 
 check: lint cover
 
 test:
 	go test -race ./...
+
+# The whole suite with the Postgres tests, against a throwaway container.
+test-postgres:
+	bash scripts/test-postgres.sh
 
 lint:
 	golangci-lint run ./...
