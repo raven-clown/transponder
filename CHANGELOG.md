@@ -6,7 +6,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- `tier` and `weight` on route targets spread one model across several servers. Lower tiers are tried first, and inside a tier the target with the fewest calls running for its weight goes first, ties at random. A route that sets no tier keeps its listed order. `transponder_upstream_inflight{provider,model}` shows the attempts running on each target, `GET /admin/v1/status` lists them in `upstreams`, and `GET /admin/v1/routes/resolve?model=` shows the order a model's targets would be tried in now (#246).
+- `tier` and `weight` on route targets spread one model across several servers. Lower tiers are tried first, and inside a tier the target with the fewest calls running for its weight goes first, ties at random. Weight shares out the calls running at once, not calls over time: with one call at a time, the heaviest target of the tier takes them all. A route that sets no tier keeps its listed order, and `tier: 0` or `weight: 0` is refused. `transponder_upstream_inflight{provider,model}` shows the attempts running on each target, `GET /admin/v1/status` lists them in `upstreams`, and `GET /admin/v1/routes/resolve?model=` shows the order a model's targets would be tried in now (#246).
+- `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
 
 ## [0.3.4] - 2026-11-29
 
