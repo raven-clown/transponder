@@ -79,7 +79,7 @@ func (e *Echo) Chat(_ context.Context, req *schema.ChatRequest) (*schema.ChatRes
 }
 
 // toolCall decides whether echo answers with a tool call. A tool_choice that forces a call is
-// kept as a real provider keeps it: a forced tool is always the one called, and "required"
+// kept as a real provider keeps it: a forced tool, if offered, is always the one called, and "required"
 // calls the first offered tool when the message names none. The arguments come from the
 // message when it names that tool, else they are {}.
 func toolCall(req *schema.ChatRequest, text string) (schema.ToolCall, bool) {
@@ -95,6 +95,10 @@ func toolCall(req *schema.ChatRequest, text string) (schema.ToolCall, bool) {
 	case mode == schema.ToolChoiceNone:
 		return schema.ToolCall{}, false
 	case mode == schema.ToolChoiceTool && forced != "":
+		// Never call a tool the request did not offer, however it was forced.
+		if !slices.ContainsFunc(req.Tools, func(t schema.Tool) bool { return t.Name == forced }) {
+			return schema.ToolCall{}, false
+		}
 		if !asked || call.Name != forced {
 			call = schema.ToolCall{Name: forced, Arguments: "{}"}
 		}
