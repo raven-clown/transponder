@@ -1,6 +1,7 @@
 package openai_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -14,7 +15,16 @@ const benchResponseUsage = `"usage":{"input_tokens":420,"input_tokens_details":{
 	`"output_tokens":256,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":676}`
 
 var benchResponseItem = `{"id":"msg_bench","type":"message","status":"completed","role":"assistant",` +
-	`"content":[{"type":"output_text","text":"` + benchAnswer + `","annotations":[]}]}`
+	`"content":[{"type":"output_text","text":` + jsonString(benchAnswer) + `,"annotations":[]}]}`
+
+// jsonString quotes s as JSON, so the fixture stays valid whatever text benchAnswer holds.
+func jsonString(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
 
 func benchResponsesBody() []byte {
 	return []byte(`{"id":"resp_bench","object":"response","created_at":1700000000,"status":"completed","model":"gpt-4o-mini",` +
@@ -34,15 +44,38 @@ func benchResponseEvents() [][]byte {
 	add(`{"type":"response.in_progress","sequence_number":%d,"response":%s}`, len(out), opening)
 	add(`{"type":"response.output_item.added","sequence_number":%d,"output_index":0,"item":{"id":"msg_bench","type":"message","status":"in_progress","role":"assistant","content":[]}}`, len(out))
 	add(`{"type":"response.content_part.added","sequence_number":%d,%s,"part":{"type":"output_text","text":"","annotations":[]}}`, len(out), at)
-	step := len(benchAnswer) / 32
+	// Rounded up, as bench/upstream.go does, so there are never more than 32 deltas.
+	step := max((len(benchAnswer)+31)/32, 1)
 	for i := 0; i < len(benchAnswer); i += step {
-		add(`{"type":"response.output_text.delta","sequence_number":%d,%s,"delta":%q}`, len(out), at, benchAnswer[i:min(i+step, len(benchAnswer))])
+		add(`{"type":"response.output_text.delta","sequence_number":%d,%s,"delta":%s}`, len(out), at, jsonString(benchAnswer[i:min(i+step, len(benchAnswer))]))
 	}
-	add(`{"type":"response.output_text.done","sequence_number":%d,%s,"text":%q}`, len(out), at, benchAnswer)
-	add(`{"type":"response.content_part.done","sequence_number":%d,%s,"part":{"type":"output_text","text":%q,"annotations":[]}}`, len(out), at, benchAnswer)
+	text := jsonString(benchAnswer)
+	add(`{"type":"response.output_text.done","sequence_number":%d,%s,"text":%s}`, len(out), at, text)
+	add(`{"type":"response.content_part.done","sequence_number":%d,%s,"part":{"type":"output_text","text":%s,"annotations":[]}}`, len(out), at, text)
 	add(`{"type":"response.output_item.done","sequence_number":%d,"output_index":0,"item":%s}`, len(out), benchResponseItem)
 	add(`{"type":"response.completed","sequence_number":%d,"response":%s}`, len(out), benchResponsesBody())
 	return out
+}
+
+// The docs give this stream as 40 events with 32 deltas.
+func TestBenchResponseEvents(t *testing.T) {
+	events := benchResponseEvents()
+	if len(events) != 40 {
+		t.Fatalf("%d events, want 40", len(events))
+	}
+	var text string
+	for _, e := range events {
+		var v struct{ Type, Delta string }
+		if err := json.Unmarshal(e, &v); err != nil {
+			t.Fatalf("%s: %v", e, err)
+		}
+		if v.Type == "response.output_text.delta" {
+			text += v.Delta
+		}
+	}
+	if text != benchAnswer || !json.Valid(benchResponsesBody()) {
+		t.Fatalf("deltas add up to %q, body valid %v", text, json.Valid(benchResponsesBody()))
+	}
 }
 
 func BenchmarkParseResponseUsage(b *testing.B) {
