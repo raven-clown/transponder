@@ -300,7 +300,8 @@ func TestResealHeaders(t *testing.T) {
 		t.Fatalf("delete %d %s", rec.Code, rec.Body)
 	}
 	third, _ := secrets.New(bytes.Repeat([]byte{3}, 32))
-	if _, err := Reseal(ctx, e.db, third, time.Now); !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "proxy" header "X-Proxy-Key"`) {
-		t.Fatalf("Reseal with an unrelated key: %v", err)
+	if _, err := Reseal(ctx, e.db, third, time.Now); !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "proxy" header "X-Proxy-Key"`) ||
+		!strings.Contains(err.Error(), `"headers": null`) {
+		t.Fatalf("Reseal with an unrelated key: %v; want the header named and how to drop it", err)
 	}
 }

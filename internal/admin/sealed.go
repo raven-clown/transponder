@@ -65,9 +65,10 @@ func headerContext(provider, name string) string {
 // wrongKeyHint is added when a stored secret does not open with the configured key.
 const wrongKeyHint = "; if secrets_key changed, set previous_secrets_key to the old key and run transponder secrets rotate"
 
-// wrongKeyHeaderHint is added for a header value. A rotate by a version before 0.3.6 seals only
-// the key again, so the old key may be gone; then the header can only be dropped and set again.
-const wrongKeyHeaderHint = wrongKeyHint + " (0.3.6 or later), or, without the old key, " +
+// wrongKeyHeaderHint is added for a header value. A rotate by a version without provider headers
+// seals only the key again, so the old key may be gone; then the header can only be dropped and
+// set again.
+const wrongKeyHeaderHint = wrongKeyHint + " with a version that has provider headers, or, without the old key, " +
 	`PATCH the provider with "headers": null and set the headers again`
 
 // lostHeaderError is a header value that opens with no key, as after a rotate by a version
@@ -131,6 +132,9 @@ func resealProvider(box *secrets.Box, it store.ConfigItem) (store.ConfigItem, bo
 	for name, v := range sp.Headers {
 		sealed, c, err := box.Reseal(v, headerContext(it.ID, name))
 		if err != nil {
+			if errors.Is(err, secrets.ErrWrongKey) {
+				return it, false, fmt.Errorf("provider %q header %q: %w%s", it.ID, name, err, wrongKeyHeaderHint)
+			}
 			return it, false, fmt.Errorf("provider %q header %q: %w", it.ID, name, err)
 		}
 		sp.Headers[name], changed = sealed, changed || c
