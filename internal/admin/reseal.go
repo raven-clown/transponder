@@ -13,10 +13,10 @@ import (
 // ActorCLI is the audit actor of a change made by a transponder command, such as secrets rotate.
 const ActorCLI = "cli"
 
-// Reseal seals every provider key and header value stored through the admin API again under box's current key,
-// opening it with box's current or a previous key, and returns how many it changed. It writes
-// them in one config write with an audit record each, so every replica reloads, and writes
-// nothing when a key does not open or none needs it.
+// Reseal seals every provider key and header value stored through the admin API again under
+// box's current key, opening it with box's current or a previous key, and returns how many
+// providers it changed. It writes them in one config write with an audit record each, so every
+// replica reloads, and writes nothing when a value does not open or none needs it.
 func Reseal(ctx context.Context, st SyncStore, box *secrets.Box, now func() time.Time) (int, error) {
 	pending, err := resealable(ctx, st, box)
 	if err != nil || pending == 0 {
@@ -64,8 +64,8 @@ func Reseal(ctx context.Context, st SyncStore, box *secrets.Box, now func() time
 	return n, nil
 }
 
-// resealable counts the providers with a stored key or header value that does not open with box's current key, and
-// fails when one opens with none of its keys.
+// resealable counts the providers with a stored key or header value that does not open with
+// box's current key, and fails when one opens with none of its keys.
 func resealable(ctx context.Context, st SyncStore, box *secrets.Box) (int, error) {
 	items, err := st.ListConfigItems(ctx, store.DefaultOrg, kindProviders)
 	if err != nil {
