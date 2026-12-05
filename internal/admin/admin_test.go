@@ -230,9 +230,14 @@ func TestStoreDownWhileAuthenticating(t *testing.T) {
 	cancel()
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, Prefix+"/status", nil)
 	req.Header.Set("Authorization", "Bearer "+e.keys[auth.RoleAdmin])
-	e.h.ServeHTTP(httptest.NewRecorder(), req)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
 	if strings.Contains(logs.String(), `"level":"ERROR"`) || strings.Contains(logs.String(), `"level":"WARN"`) || !strings.Contains(logs.String(), "caller left") {
 		t.Fatalf("logs:\n%s", logs.String())
+	}
+	// 499 like a gateway caller who left, so request metrics do not count an outage.
+	if rec.Code != statusCallerGone {
+		t.Fatalf("status %d, want %d", rec.Code, statusCallerGone)
 	}
 }
 

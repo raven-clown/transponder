@@ -16,6 +16,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/echo"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
+	"github.com/raven-clown/transponder/internal/telemetry"
 )
 
 const messagesPing = `{"model":"claude-test","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}`
@@ -203,16 +204,26 @@ func TestStoreErrorWhileAuthenticating(t *testing.T) {
 // is not logged as an error: the store is fine, the caller is gone.
 func TestCallerLeavesDuringKeyLookup(t *testing.T) {
 	var logs logBuffer
+	m := telemetry.NewMetrics("test")
 	e := setupDeps(t, echoRoutes(echo.New("echo")), func(d *server.Deps) {
 		d.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		d.Metrics = m
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(ping))
 	req.Header.Set("Authorization", "Bearer "+e.key)
-	e.srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
+	rec := httptest.NewRecorder()
+	e.srv.Config.Handler.ServeHTTP(rec, req)
 	out := logs.String()
 	if strings.Contains(out, `"level":"ERROR"`) || strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, "caller left") {
 		t.Fatalf("logs:\n%s", out)
+	}
+	// Counted as a caller gone, like any other, so dashboards do not show an outage.
+	scrape := httptest.NewRecorder()
+	m.Handler().ServeHTTP(scrape, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
+	got := scrape.Body.String()
+	if rec.Code != 499 || !strings.Contains(got, `transponder_requests_total{endpoint="chat.completions",route="",provider="",model="",code="499"} 1`) || strings.Contains(got, `code="503"`) {
+		t.Fatalf("status %d, metrics:\n%s", rec.Code, got)
 	}
 }
