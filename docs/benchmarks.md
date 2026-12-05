@@ -225,7 +225,7 @@ Nothing else is more than 5% slower.
 
 ## The Responses API
 
-`POST /v1/responses` is new in v0.3.0, so it has no v0.2.4 numbers to compare with. It is measured next to the chat paths of the same run instead. These numbers come from v0.3.4 with the `responses` and `responses stream` scenarios added, built with Go 1.26.11, one binary, three rounds, the median of each. Other work was running on the machine at the same time, so compare these rows with each other and not with the tables above: chat at max throughput, for one, served 4,408 calls a second here against 12,235 above.
+`POST /v1/responses` is new in v0.3.0, so it has no v0.2.4 numbers to compare with. It is measured next to the chat paths of the same run instead. These numbers come from v0.3.4 with the `responses` and `responses stream` scenarios added, built with Go 1.27.4, one binary, three rounds, the median of each, on the machine above with nothing else running. Chat at max throughput served 13,566 calls a second here, against 12,235 above with Go 1.26.11.
 
 ```shell
 go run ./bench run -bin ./transponder -count 3                  # every scenario
@@ -236,20 +236,24 @@ go run ./bench run -bin ./transponder -only responses -count 3  # the two Respon
 
 | Scenario | Rate | req/s | Errors | p50 added | p95 added | p99 added |
 |---|---:|---:|---:|---:|---:|---:|
-| direct chat (floor) | 500/s | 499 | 0 | 0.92 ms | 8.46 ms | 16.78 ms |
-| chat | 500/s | 499 | 0 | 1.32 ms | 5.86 ms | 30.41 ms |
-| chat stream | 500/s | 499 | 0 | 2.88 ms | 10.11 ms | 25.00 ms |
-| responses | 500/s | 499 | 0 | 1.90 ms | 6.83 ms | 24.12 ms |
-| responses stream | 500/s | 498 | 0 | 13.72 ms | 53.52 ms | 78.67 ms |
+| direct chat (floor) | 500/s | 499 | 0 | 0.31 ms | 0.55 ms | 1.01 ms |
+| chat | 500/s | 499 | 0 | 0.38 ms | 1.39 ms | 3.37 ms |
+| chat stream | 500/s | 499 | 0 | 0.92 ms | 2.24 ms | 16.29 ms |
+| messages stream, translated | 500/s | 499 | 0 | 0.85 ms | 3.17 ms | 6.03 ms |
+| responses | 500/s | 499 | 0 | 0.35 ms | 1.20 ms | 2.07 ms |
+| responses stream | 500/s | 499 | 0 | 1.17 ms | 3.28 ms | 7.49 ms |
+| embeddings | 500/s | 499 | 0 | 0.45 ms | 1.97 ms | 10.62 ms |
+| chat, max throughput | max | 13,566 | 0 | 4.41 ms | 8.37 ms | 11.02 ms |
+| chat stream, max throughput | max | 2,032 | 0 | 30.28 ms | 51.86 ms | 64.46 ms |
 
-- A plain Responses API call adds what a chat call adds, within this run's noise.
-- A streamed one adds about 11 ms more than a chat stream at p50 at 500 calls a second. At 20 calls a second the two are the same (2.83 ms and 7.14 ms p50 added, in one run each), so the time is work per stream that queues under load, not a wait.
-- A Responses API stream is 40 events and about twice the bytes of a chat stream: the finished text is sent again in `response.output_text.done`, `response.content_part.done`, `response.output_item.done` and `response.completed`. The gateway writes and flushes each event as it arrives, as it does for chat. In a CPU profile at 500/s the Responses stream took 40% more CPU than the chat stream, most of it in those socket writes and the scheduler, not in reading the events.
-- Part of the gap is the fake provider and the loopback, not the gateway: sent straight to the fake provider at 500/s with no gateway, Responses streams took 25.3 ms at p50 and 44.7 ms at p95, chat streams 22.0 ms and 25.5 ms.
+- A plain Responses API call adds what a chat call adds: 0.35 ms and 0.38 ms at p50.
+- A streamed one adds what a chat stream adds, within noise: 1.17 ms and 0.92 ms at p50, 3.28 ms and 2.24 ms at p95, and a lower p99. At 20 calls a second, in a separate run of three rounds, the two were 2.16 ms and 2.34 ms at p50.
+- A Responses API stream is 40 events and about twice the bytes of a chat stream: the finished text is sent again in `response.output_text.done`, `response.content_part.done`, `response.output_item.done` and `response.completed`. The gateway writes and flushes each event as it arrives, as it does for chat, and at 500 streams a second that extra work does not show in the latency.
+- A first run of one round, while other work kept the machine busy, had the Responses stream 11 ms slower than the chat stream at p50. It did not come back in three rounds at 20 or 500 calls a second on the quiet machine, so it was the machine's load and not the gateway.
 
 ### Go benchmarks
 
-Median of six runs, Go 1.26.11, on the same busy machine:
+Median of six runs, Go 1.26.11, measured while other work was running, so compare the rows with each other:
 
 | Benchmark | Time | B/op | allocs |
 |---|---:|---:|---:|

@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- The load suite in `bench/` measures `POST /v1/responses`, plain and streamed, with Go benchmarks of its usage readers, and `docs/benchmarks.md` has the numbers. A plain call adds what a chat call adds; a streamed one adds about 11 ms more than a chat stream at p50 at 500 calls a second, spent writing its 40 events (#191).
+- The load suite in `bench/` measures `POST /v1/responses`, plain and streamed, with Go benchmarks of its usage readers, and `docs/benchmarks.md` has the numbers. At 500 calls a second a plain call adds what a chat call adds, and a streamed one what a chat stream adds, within noise. `bench run -skip` leaves out scenarios, such as the Responses API ones for v0.2.4 (#191).
 - `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
 
 ## [0.3.4] - 2026-11-29
