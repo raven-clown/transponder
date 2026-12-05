@@ -342,6 +342,8 @@ providers:
     type: cloudflare      # your AI Gateway compatibility endpoint
     base_url: https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway_id>/compat
     api_key: ${CLOUDFLARE_API_TOKEN}
+    headers:              # only for a gateway with authentication on
+      cf-aig-authorization: Bearer ${CF_AIG_TOKEN}
 routes:
   - match: "claude-*"
     targets:

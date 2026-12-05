@@ -23,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/raven-clown/transponder/internal/limits"
+	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/router"
 )
@@ -242,6 +243,8 @@ type Provider struct {
 	Type    string `yaml:"type"`
 	BaseURL string `yaml:"base_url"`
 	APIKey  string `yaml:"api_key"`
+	// Headers are sent on every call to the provider, such as a gateway's own token.
+	Headers map[string]string `yaml:"headers"`
 }
 
 // Route sends the models matching Match to its targets.
@@ -601,6 +604,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			if u, err := url.Parse(p.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return fmt.Errorf("config: provider %q: base_url must be an http or https URL", p.Name)
 			}
+		}
+		if err := provider.CheckHeaders(p.Headers); err != nil {
+			return fmt.Errorf("config: provider %q: %w", p.Name, err)
 		}
 		names[p.Name] = true
 	}

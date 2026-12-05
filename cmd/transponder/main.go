@@ -449,7 +449,7 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 		if !ok {
 			return nil, fmt.Errorf("provider %q has unknown type %q", p.Name, p.Type)
 		}
-		prov := spec.New(registry.Settings{Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Client: client})
+		prov := spec.Build(registry.Settings{Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Client: client, Headers: p.Headers})
 		providers[p.Name] = router.Target{Provider: prov, Type: p.Type, Free: spec.Free}
 	}
 	routes := make([]router.Route, 0, len(cfg.Routes))

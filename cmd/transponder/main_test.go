@@ -22,6 +22,7 @@ import (
 	"github.com/raven-clown/transponder/internal/auth"
 	"github.com/raven-clown/transponder/internal/config"
 	"github.com/raven-clown/transponder/internal/limits"
+	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/runtime"
 	"github.com/raven-clown/transponder/internal/store"
@@ -536,6 +537,33 @@ func TestBuildRouterVercelBaseURLOverride(t *testing.T) {
 	a, ok := got.Provider.(interface{ BaseURL() string })
 	if !ok || a.BaseURL() != custom {
 		t.Fatalf("provider %T", got.Provider)
+	}
+}
+
+func TestBuildRouterSendsProviderHeaders(t *testing.T) {
+	got := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Cf-Aig-Authorization")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer upstream.Close()
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: upstream.URL, APIKey: "k",
+			Headers: map[string]string{"cf-aig-authorization": "Bearer gw"}}},
+		Routes: []config.Route{{Match: "*", Targets: []config.Target{{Provider: "cf"}}}},
+	}
+	r, err := buildRouter(cfg, providerClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := r.Resolve("gpt-5")
+	resp, err := target.Provider.(provider.Native).Native(t.Context(), &provider.NativeCall{Path: "/chat/completions", Body: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if h := <-got; h != "Bearer gw" {
+		t.Fatalf("cf-aig-authorization = %q", h)
 	}
 }
 
