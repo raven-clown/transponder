@@ -15,6 +15,7 @@ import (
 
 	"github.com/raven-clown/transponder/internal/auth/authtest"
 	"github.com/raven-clown/transponder/internal/config"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/runtime"
 	"github.com/raven-clown/transponder/internal/store/sqlite"
 )
@@ -263,6 +264,31 @@ func TestBuildRouterAccess(t *testing.T) {
 	}
 	cfg.Routes[0].Allow = []string{"role:owner"}
 	if _, err := buildRouter(cfg, nil); err == nil || !strings.Contains(err.Error(), `route "fast"`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBuildRouterParams(t *testing.T) {
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "e", Type: "echo"}},
+		Routes: []config.Route{
+			{Match: "bounded", Params: params.Config{"max_tokens": {Default: 1024}}, Targets: []config.Target{{Provider: "e"}}},
+			{Match: "*", Targets: []config.Target{{Provider: "e"}}},
+		},
+	}
+	r, err := buildRouter(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := r.Plan("bounded")
+	if out, _ := p.Params.Apply([]byte(`{}`), "chat.completions"); string(out) != `{"max_tokens":1024}` {
+		t.Fatalf("route params not compiled: %s", out)
+	}
+	if p, _ := r.Plan("other"); p.Params != nil {
+		t.Fatal("a route without params has a policy")
+	}
+	cfg.Routes[0].Params = params.Config{"seed": {}}
+	if _, err := buildRouter(cfg, nil); err == nil || !strings.Contains(err.Error(), `route "bounded"`) {
 		t.Fatalf("err = %v", err)
 	}
 }
