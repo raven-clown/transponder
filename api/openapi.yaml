@@ -15,7 +15,7 @@ info:
       `{"items": [...], "next_cursor": "..."}`. `next_cursor` is absent on the last page.
     - Errors are `{"error": {"code": "...", "message": "...", "field": "..."}}`. A validation
       error names the field.
-    - Any operation can answer 503 with `Retry-After` when the caller cannot be checked:
+    - Every operation can answer 503 with `Retry-After` when the caller cannot be checked:
       `auth_unavailable` when the identity provider's keys cannot be fetched for a token, and
       `store_unavailable` when the store cannot be read to look up an API key.
     - Every resource has an integer `version`. PATCH, DELETE and other writes on one resource
@@ -45,6 +45,7 @@ paths:
                 type: string
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /status:
     get:
@@ -58,6 +59,7 @@ paths:
               schema: { $ref: "#/components/schemas/Status" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /keys:
     get:
@@ -83,6 +85,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: createKey
       summary: Create an API key. The response carries the secret, which is shown only this once.
@@ -102,6 +105,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
 
   /keys/{name}:
@@ -120,6 +124,7 @@ paths:
               schema: { $ref: "#/components/schemas/Key" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateKey
@@ -142,6 +147,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
@@ -155,6 +161,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -177,6 +184,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -204,6 +212,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: createProvider
       summary: Add a provider. Its API key is sealed with secrets_key before it is stored.
@@ -223,6 +232,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
 
   /providers/{name}:
@@ -241,6 +251,7 @@ paths:
               schema: { $ref: "#/components/schemas/Provider" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateProvider
@@ -263,6 +274,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
@@ -276,6 +288,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -303,6 +316,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: createRoute
       summary: Add a route. Without a position it goes after every other route.
@@ -322,6 +336,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
 
   /routes/{id}:
@@ -340,6 +355,7 @@ paths:
               schema: { $ref: "#/components/schemas/Route" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateRoute
@@ -362,6 +378,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
@@ -375,6 +392,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -402,6 +420,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: createBudget
       summary: Add a budget.
@@ -421,6 +440,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
 
   /budgets/{id}:
@@ -439,6 +459,7 @@ paths:
               schema: { $ref: "#/components/schemas/Budget" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateBudget
@@ -461,6 +482,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
@@ -474,6 +496,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -501,6 +524,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: createProfile
       summary: Add a limit profile.
@@ -520,6 +544,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
 
   /profiles/{name}:
@@ -538,6 +563,7 @@ paths:
               schema: { $ref: "#/components/schemas/Profile" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateProfile
@@ -560,6 +586,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
@@ -573,6 +600,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidWrite" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -619,6 +647,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /requests:
     get:
@@ -649,6 +678,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /audit:
     get:
@@ -688,6 +718,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
   securitySchemes:
@@ -745,6 +776,9 @@ components:
     ETag:
       description: The resource version, quoted, for If-Match.
       schema: { type: string }
+    RetryAfter:
+      description: Seconds to wait before trying again.
+      schema: { type: integer }
 
   responses:
     Invalid:
@@ -768,6 +802,16 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
       description: The caller's role does not allow this.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: |
+        The caller could not be checked, and a retry after `Retry-After` may succeed.
+        `auth_unavailable` when the identity provider's keys cannot be fetched for a token,
+        `store_unavailable` when the store cannot be read to look up an API key.
+      headers:
+        Retry-After: { $ref: "#/components/headers/RetryAfter" }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

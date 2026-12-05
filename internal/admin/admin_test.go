@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -202,15 +203,21 @@ func TestStoreDownWhileAuthenticating(t *testing.T) {
 	if err := e.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ method, path string }{
-		{http.MethodGet, "/status"},
-		{http.MethodGet, "/keys"},
-		{http.MethodPost, "/keys"},
-	} {
-		rec := e.raw(auth.RoleAdmin, tc.method, tc.path, nil)
+	// Every operation in openapi.yaml checks the caller, so every one must list the 503; do
+	// validates each answer against the file.
+	e.spec = loadSpec(t)
+	params := regexp.MustCompile(`\{[^}]+\}`)
+	ops := e.spec.operations()
+	if len(ops) == 0 {
+		t.Fatal("no operations in openapi.yaml")
+	}
+	for _, op := range ops {
+		method, tmpl, _ := strings.Cut(op, " ")
+		path := params.ReplaceAllString(tmpl, "x")
+		rec := e.do(auth.RoleAdmin, method, path, nil)
 		wantError(t, rec, http.StatusServiceUnavailable, "store_unavailable", "")
 		if rec.Header().Get("Retry-After") != "5" {
-			t.Fatalf("%s %s: headers %v", tc.method, tc.path, rec.Header())
+			t.Fatalf("%s: headers %v", op, rec.Header())
 		}
 	}
 	if strings.Contains(logs.String(), `"level":"ERROR"`) || !strings.Contains(logs.String(), `"level":"WARN"`) {
