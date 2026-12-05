@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/store"
 )
@@ -14,11 +15,12 @@ import (
 const maxPosition = 1_000_000_000_000_000
 
 type routeJSON struct {
-	ID       string       `json:"id"`
-	Position int64        `json:"position"`
-	Match    string       `json:"match"`
-	Allow    []string     `json:"allow"`
-	Targets  []targetBody `json:"targets"`
+	ID       string        `json:"id"`
+	Position int64         `json:"position"`
+	Match    string        `json:"match"`
+	Allow    []string      `json:"allow"`
+	Params   params.Config `json:"params"`
+	Targets  []targetBody  `json:"targets"`
 	metaJSON
 }
 
@@ -31,14 +33,20 @@ func viewRoute(it store.ConfigItem) (any, error) {
 	if allow == nil {
 		allow = []string{}
 	}
-	return routeJSON{ID: it.ID, Position: it.Position, Match: b.Match, Allow: allow, Targets: b.Targets, metaJSON: metaOf(it)}, nil
+	p := b.Params
+	if p == nil {
+		p = params.Config{}
+	}
+	return routeJSON{ID: it.ID, Position: it.Position, Match: b.Match, Allow: allow, Params: p, Targets: b.Targets, metaJSON: metaOf(it)}, nil
 }
 
+// routeWrite is a route create or patch. Params, when sent, replace the route's whole set.
 type routeWrite struct {
-	Match    *string       `json:"match"`
-	Allow    *[]string     `json:"allow"`
-	Targets  *[]targetBody `json:"targets"`
-	Position *int64        `json:"position"`
+	Match    *string        `json:"match"`
+	Allow    *[]string      `json:"allow"`
+	Params   *params.Config `json:"params"`
+	Targets  *[]targetBody  `json:"targets"`
+	Position *int64         `json:"position"`
 }
 
 func (h *handler) routeSpec() *itemSpec {
@@ -102,6 +110,10 @@ func applyRoute(it *store.ConfigItem, b routeBody, w routeWrite) error {
 	}
 	if w.Allow != nil {
 		b.Allow = *w.Allow
+	}
+	if w.Params != nil {
+		// A bad set is refused when the whole config is loaded, as invalid_config.
+		b.Params = *w.Params
 	}
 	if w.Targets != nil {
 		b.Targets = *w.Targets

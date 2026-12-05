@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/raven-clown/transponder/internal/auth"
 	"github.com/raven-clown/transponder/internal/store"
+	"github.com/raven-clown/transponder/internal/store/sqlite"
 )
 
 func TestCreateKey(t *testing.T) {
@@ -273,6 +276,113 @@ func TestDeleteKey(t *testing.T) {
 	_ = json.Unmarshal(recs[0].Diff, &diff)
 	if recs[0].Action != "delete" || diff.Before["name"] != "k" || diff.After != nil {
 		t.Fatalf("audit %+v %s", recs[0], recs[0].Diff)
+	}
+}
+
+func TestLastAdminKey(t *testing.T) {
+	writes := []struct {
+		name, method, path string
+		body               any
+	}{
+		{"delete", http.MethodDelete, "/keys/the-admin", nil},
+		{"disable", http.MethodPatch, "/keys/the-admin", map[string]any{"disabled": true}},
+		{"past expiry", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(-time.Minute).Format(time.RFC3339)}},
+		{"expiry now", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Format(time.RFC3339)}},
+		{"demote to viewer", http.MethodPatch, "/keys/the-admin", map[string]any{"role": "viewer"}},
+		{"demote to member", http.MethodPatch, "/keys/the-admin", map[string]any{"role": "member"}},
+	}
+	adminMapping, err := auth.NewOIDC(auth.OIDCConfig{Issuer: "https://idp.example", Audience: "transponder",
+		RolesClaim: "groups", RoleMapping: map[string]auth.Role{"tp-admins": auth.RoleAdmin}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewerMapping, err := auth.NewOIDC(auth.OIDCConfig{Issuer: "https://idp.example", Audience: "transponder",
+		RolesClaim: "groups", RoleMapping: map[string]auth.Role{"tp-auditors": auth.RoleViewer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setups := []struct {
+		name    string
+		setup   func(t *testing.T, e *env) *env
+		refused bool
+	}{
+		{"only admin key", func(_ *testing.T, e *env) *env { return e }, true},
+		{"only admin key, OIDC maps no admin", func(_ *testing.T, e *env) *env { return e.withOIDC(viewerMapping) }, true},
+		{"second admin key", func(t *testing.T, e *env) *env {
+			if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin"}); rec.Code != http.StatusCreated {
+				t.Fatalf("status %d; body %s", rec.Code, rec.Body)
+			}
+			return e
+		}, false},
+		{"OIDC maps admin", func(_ *testing.T, e *env) *env { return e.withOIDC(adminMapping) }, false},
+	}
+	for _, s := range setups {
+		for _, w := range writes {
+			t.Run(s.name+"/"+w.name, func(t *testing.T) {
+				e := s.setup(t, newEnv(t))
+				ctx := context.Background()
+				before, _ := e.db.KeyByName(ctx, store.DefaultOrg, "the-admin")
+				audits := e.auditCount(t)
+				rec := e.do(auth.RoleAdmin, w.method, w.path, w.body)
+				if !s.refused {
+					if rec.Code >= 300 {
+						t.Fatalf("status %d; body %s", rec.Code, rec.Body)
+					}
+					return
+				}
+				wantError(t, rec, http.StatusConflict, "last_admin", "")
+				if !strings.Contains(decodeBody(t, rec)["error"].(map[string]any)["message"].(string), "create another admin key first") {
+					t.Fatalf("body %s", rec.Body)
+				}
+				after, err := e.db.KeyByName(ctx, store.DefaultOrg, "the-admin")
+				if err != nil || after.Version != before.Version || after.Role != "admin" || after.Disabled || !after.ExpiresAt.IsZero() {
+					t.Fatalf("the key changed: %+v, %v", after, err)
+				}
+				if n := e.auditCount(t); n != audits {
+					t.Fatalf("audit records %d, want %d", n, audits)
+				}
+			})
+		}
+	}
+}
+
+func TestLastAdminKeyLeavesOtherWritesAlone(t *testing.T) {
+	e := newEnv(t)
+	// Changing the teams of the only admin key leaves it usable.
+	if rec := e.do(auth.RoleAdmin, http.MethodPatch, "/keys/the-admin", map[string]any{"teams": []string{"platform"}}); rec.Code != http.StatusOK {
+		t.Fatalf("teams: status %d; body %s", rec.Code, rec.Body)
+	}
+	// Rotating keeps the key usable. It changes the caller's own secret, so it goes last.
+	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys/the-admin/rotate", nil); rec.Code != http.StatusOK {
+		t.Fatalf("rotate: status %d; body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLastAdminKeyOnlyGuardsALoss(t *testing.T) {
+	// A store with no usable admin key can still have its keys changed: only a write that
+	// takes the count to zero is refused. The caller is checked against the env's own store.
+	e := newEnv(t)
+	ctx := context.Background()
+	other, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "other.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	old := store.APIKey{OrgID: store.DefaultOrg, Name: "old-admin", Hash: auth.HashKey("old"), Last4: "1234", Role: "admin", Disabled: true, CreatedAt: testNow}
+	if err := other.CreateKey(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	e = e.on(other)
+	for _, w := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPatch, "/keys/old-admin", map[string]any{"role": "viewer"}},
+		{http.MethodDelete, "/keys/old-admin", nil},
+	} {
+		if rec := e.do(auth.RoleAdmin, w.method, w.path, w.body); rec.Code >= 300 {
+			t.Fatalf("%s %s: status %d; body %s", w.method, w.path, rec.Code, rec.Body)
+		}
 	}
 }
 

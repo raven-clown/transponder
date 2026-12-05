@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/raven-clown/transponder/internal/auth"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/provider"
 )
 
@@ -34,10 +35,11 @@ type Target struct {
 }
 
 // Route sends models matching Match, an exact name or a glob, to its targets in order, for the
-// callers Access lets in.
+// callers Access lets in, with Params set on each call's body.
 type Route struct {
 	Match   string
 	Access  Access
+	Params  *params.Policy
 	Targets []Target
 }
 
@@ -54,10 +56,12 @@ type Resolved struct {
 	Tier, Weight    int
 }
 
-// Plan is the targets to try for one call, in order, and who may make the call.
+// Plan is the targets to try for one call, in order, who may make the call and the route's
+// params, nil when it sets none.
 type Plan struct {
 	Route   string
 	Access  Access
+	Params  *params.Policy
 	Targets []Resolved
 }
 
@@ -207,7 +211,7 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
 		}
-		p := Plan{Route: rt.Match, Access: rt.Access, Targets: make([]Resolved, 0, len(rt.Targets))}
+		p := Plan{Route: rt.Match, Access: rt.Access, Params: rt.Params, Targets: make([]Resolved, 0, len(rt.Targets))}
 		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved
 		var loadBuf [8]int
