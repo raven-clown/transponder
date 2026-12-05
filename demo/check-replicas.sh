@@ -64,11 +64,19 @@ wait_for 240 "the budget of trial ran out on both replicas, counted once" budget
 
 # A route made on the first replica, listed by the second.
 name="replica-check-$(date +%s)-$RANDOM"
+# route_id reads the id of the route $name from a route or a list of routes on stdin.
+route_id() { grep -o "\"id\":\"[^\"]*\",\"position\":[0-9]*,\"match\":\"$name\"" | head -n 1 | cut -d'"' -f4; }
+# Set before the route is made, so it is removed however the script ends; with no id from
+# the answer, it is looked up by name.
+id=""
+remove_route() {
+  [ -n "$id" ] || id=$(curl -fsS -H "$admin" "$first/admin/v1/routes" | route_id) || true
+  [ -z "$id" ] || curl -fsS -o /dev/null -X DELETE -H "$admin" "$first/admin/v1/routes/$id" || true
+}
+trap remove_route EXIT
 created=$(curl -fsS -X POST -H "$admin" -H "Content-Type: application/json" "$first/admin/v1/routes" \
   -d "{\"match\":\"$name\",\"targets\":[{\"provider\":\"steady\",\"model\":\"gpt-4o-mini\"}]}")
-id=$(grep -o '"id":"[^"]*"' <<<"$created" | head -n 1 | cut -d'"' -f4)
-remove_route() { curl -fsS -o /dev/null -X DELETE -H "$admin" "$first/admin/v1/routes/$id" || true; }
-trap remove_route EXIT
+id=$(route_id <<<"$created") || true
 served=""
 for ((i = 0; i < 10; i++)); do
   if curl -fsS -H "Authorization: Bearer tp_demo_alice" "$second/v1/models" | grep -q "\"id\":\"$name\""; then
