@@ -105,6 +105,12 @@ docker run -d --name transponder -p 8080:8080 -v transponder:/data ghcr.io/raven
 docker logs transponder
 ```
 
+Where logs are shipped to a log store, keep the admin secret out of them: set `bootstrap_admin_key: false` (`TRANSPONDER_BOOTSTRAP_ADMIN_KEY=false`) and make the key from a script or a Helm hook instead. `transponder keys create` opens the configured store, SQLite or Postgres, makes the key with a `cli` record in the audit log, and prints only the secret to stdout:
+
+```shell
+docker run --rm -v transponder:/data ghcr.io/raven-clown/transponder:latest keys create --name admin --role admin
+```
+
 Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell

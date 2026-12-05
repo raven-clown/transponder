@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `transponder keys create --config <file> --name <name> [--role admin|viewer|member] [--team <team>]...` makes an API key in the configured store, SQLite or Postgres, without the admin API, and prints only its secret to stdout. It writes the key and an audit record with actor `cli` in one transaction. A name in use, a bad name or a bad role exits 1 and writes nothing. `bootstrap_admin_key: false` (`TRANSPONDER_BOOTSTRAP_ADMIN_KEY`, default `true`) stops start from printing a first admin key to stderr, where a log pipeline would keep it; start then logs one info line saying how to make one (#187).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added

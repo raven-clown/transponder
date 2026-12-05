@@ -161,6 +161,32 @@ func (h *handler) createKey(w http.ResponseWriter, r *http.Request) {
 	writeVersioned(w, http.StatusCreated, created.Version, keyWithSecretJSON{toKeyJSON(created), plain})
 }
 
+// ValidKeyName reports whether name can name a key: 1 to 64 letters, digits, dots, dashes or
+// underscores.
+func ValidKeyName(name string) bool { return namePattern.MatchString(name) }
+
+// CreateKey stores k with an audit record by actor in one config write, as the API does, for
+// a caller outside it such as transponder keys create. A name in use is store.ErrConflict.
+func CreateKey(ctx context.Context, st Store, k store.APIKey, actor string) (store.APIKey, error) {
+	var created store.APIKey
+	_, err := st.UpdateConfig(ctx, func(ctx context.Context) error {
+		if err := st.CreateKey(ctx, k); err != nil {
+			return err
+		}
+		var err error
+		if created, err = st.KeyByName(ctx, k.OrgID, k.Name); err != nil {
+			return err
+		}
+		diff, err := json.Marshal(map[string]any{"before": nil, "after": toKeyJSON(created)})
+		if err != nil {
+			return err
+		}
+		return st.AddAudit(ctx, store.AuditRecord{OrgID: k.OrgID, Time: k.CreatedAt, Actor: actor,
+			Action: actionCreate, Kind: kindKeys, Resource: k.Name, Diff: diff})
+	})
+	return created, err
+}
+
 type keyPatch struct {
 	Role      *string         `json:"role"`
 	Teams     *[]string       `json:"teams"`

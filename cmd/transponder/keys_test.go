@@ -1,0 +1,219 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/raven-clown/transponder/internal/auth"
+	"github.com/raven-clown/transponder/internal/config"
+	"github.com/raven-clown/transponder/internal/store"
+	"github.com/raven-clown/transponder/internal/store/postgres/pgtest"
+	"github.com/raven-clown/transponder/internal/store/sqlite"
+)
+
+func TestKeysCreate(t *testing.T) {
+	tests := map[string]func(t *testing.T) string{
+		"sqlite": func(t *testing.T) string {
+			return fmt.Sprintf("store:\n  sqlite: %q\n", filepath.Join(t.TempDir(), "transponder.db"))
+		},
+		"postgres": func(t *testing.T) string {
+			return fmt.Sprintf("store:\n  postgres: %q\n", pgtest.DSN(t))
+		},
+	}
+	for name, storeYAML := range tests {
+		t.Run(name, func(t *testing.T) {
+			testKeysCreate(t, storeYAML(t))
+		})
+	}
+}
+
+func testKeysCreate(t *testing.T, storeYAML string) {
+	ctx := context.Background()
+	cfgPath := filepath.Join(t.TempDir(), "transponder.yaml")
+	if err := os.WriteFile(cfgPath, []byte(storeYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	create := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"keys", "create", "--config", cfgPath}, args...), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+
+	code, out, errOut := create("--name", "ops", "--role", "admin", "--team", "platform", "--team", "ml")
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	secret := strings.TrimSuffix(out, "\n")
+	if !strings.HasPrefix(secret, "tp_") || strings.ContainsAny(secret, " \n") {
+		t.Fatalf("stdout must be the secret alone, got %q", out)
+	}
+
+	cfg, err := config.Load(cfgPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openStore(ctx, cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/admin/v1/keys", nil)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	id, err := auth.NewAuthenticator(db, time.Now).Authenticate(r)
+	if err != nil || id.Key != "ops" || id.Role != auth.RoleAdmin || !slices.Equal(id.Teams, []string{"platform", "ml"}) {
+		t.Fatalf("identity %+v, %v", id, err)
+	}
+	recs, err := db.ListAudit(ctx, store.AuditQuery{OrgID: store.DefaultOrg, Limit: 10})
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("audit %+v, %v", recs, err)
+	}
+	a := recs[0]
+	if a.Actor != "cli" || a.Action != "create" || a.Kind != "keys" || a.Resource != "ops" {
+		t.Fatalf("audit %+v", a)
+	}
+	var diff struct{ Before, After map[string]any }
+	if err := json.Unmarshal(a.Diff, &diff); err != nil || diff.Before != nil || diff.After["role"] != "admin" || diff.After["source"] != "api" {
+		t.Fatalf("diff %s, %v", a.Diff, err)
+	}
+	if strings.Contains(string(a.Diff), secret) {
+		t.Fatalf("the audit diff carries the secret: %s", a.Diff)
+	}
+
+	refused := []struct {
+		name string
+		args []string
+		code int
+		want string
+	}{
+		{"name in use", []string{"--name", "ops"}, 1, `a key named "ops" already exists`},
+		{"no name", nil, 1, `--name ""`},
+		{"bad name", []string{"--name", "two words"}, 1, `--name "two words"`},
+		{"bad role", []string{"--name", "x", "--role", "owner"}, 1, `--role "owner"`},
+		{"empty role", []string{"--name", "x", "--role", ""}, 1, `--role ""`},
+		{"empty team", []string{"--name", "x", "--team", ""}, 2, "a team name must not be empty"},
+		{"unknown flag", []string{"--name", "x", "--owner", "me"}, 2, "flag provided but not defined"},
+		{"extra argument", []string{"--name", "x", "now"}, 2, `unexpected argument "now"`},
+	}
+	for _, tt := range refused {
+		code, out, errOut := create(tt.args...)
+		if code != tt.code || out != "" || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%s: code %d, stdout %q, stderr %q; want %d and %q", tt.name, code, out, errOut, tt.code, tt.want)
+		}
+	}
+	keys, err := db.ListKeys(ctx, store.DefaultOrg)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys %+v, %v; a refused create must write nothing", keys, err)
+	}
+	if recs, _ := db.ListAudit(ctx, store.AuditQuery{OrgID: store.DefaultOrg, Limit: 10}); len(recs) != 1 {
+		t.Fatalf("audit records %d, want 1", len(recs))
+	}
+}
+
+func TestKeysUsage(t *testing.T) {
+	for _, args := range [][]string{{"keys"}, {"keys", "list"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "usage: transponder keys create") {
+			t.Fatalf("%v: code %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestBootstrapAdmin(t *testing.T) {
+	off, on := false, true
+	adminMapping, err := auth.NewOIDC(auth.OIDCConfig{Issuer: "https://idp.example.com", Audience: "transponder",
+		RolesClaim: "roles", RoleMapping: map[string]auth.Role{"ops": auth.RoleAdmin}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		bootstrap *bool
+		oidc      *auth.OIDC
+		haveAdmin bool
+		wantKey   bool
+		wantLog   bool
+	}{
+		{name: "unset", wantKey: true},
+		{name: "true", bootstrap: &on, wantKey: true},
+		{name: "false", bootstrap: &off, wantLog: true},
+		{name: "false with an admin key", bootstrap: &off, haveAdmin: true},
+		{name: "true with an admin key", bootstrap: &on, haveAdmin: true},
+		{name: "admin mapping", bootstrap: &on, oidc: adminMapping},
+		{name: "false and an admin mapping", bootstrap: &off, oidc: adminMapping},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			if tt.haveAdmin {
+				_, hash, last4, _ := auth.NewKey()
+				if err := db.CreateKey(ctx, store.APIKey{OrgID: store.DefaultOrg, Name: "ops", Hash: hash, Last4: last4, Role: "admin", CreatedAt: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stderr, logs bytes.Buffer
+			cfg := &config.Bootstrap{BootstrapAdminKey: tt.bootstrap}
+			if err := bootstrapAdmin(ctx, cfg, db, tt.oidc, slog.New(slog.NewJSONHandler(&logs, nil)), &stderr); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(stderr.String(), "tp_"); got != tt.wantKey {
+				t.Fatalf("key printed = %v, want %v; stderr %q", got, tt.wantKey, stderr.String())
+			}
+			if got := strings.Contains(logs.String(), "transponder keys create"); got != tt.wantLog {
+				t.Fatalf("hint logged = %v, want %v; logs %q", got, tt.wantLog, logs.String())
+			}
+		})
+	}
+}
+
+// TestServeWithoutBootstrapAdminKey starts the gateway with bootstrap_admin_key false: no key
+// reaches stderr, and the log says how to make one.
+func TestServeWithoutBootstrapAdminKey(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	cfg := &config.Bootstrap{
+		ListenAddr:        ln.Addr().String(),
+		Store:             config.Store{SQLite: filepath.Join(t.TempDir(), "t.db")},
+		LogLevel:          "info",
+		BootstrapAdminKey: &off,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr lockedBuffer
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, ln, &stdout, &stderr) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve returned %v", err)
+		}
+	}()
+	// The listener is open before serve starts, so the request waits until it serves.
+	if status, body := get(t, "http://"+ln.Addr().String()+"/readyz", ""); status != http.StatusOK {
+		t.Fatalf("readyz: status %d, body %s", status, body)
+	}
+	if strings.Contains(stderr.String(), "tp_") {
+		t.Fatalf("a key was printed: %q", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "transponder keys create") {
+		t.Fatalf("no hint in the log: %q", stdout.String())
+	}
+}
