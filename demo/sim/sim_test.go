@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -433,6 +436,40 @@ func TestDemoConfigMatchesTheTraffic(t *testing.T) {
 	}
 	if len(cfg.ProfileBindings) == 0 || len(cfg.Budgets) == 0 {
 		t.Error("the demo config has no rate limit or no budget, so the limits panel would stay empty")
+	}
+}
+
+// The README and the config say how many calls a minute the key "batch" is sent, which moves
+// whenever a scenario is added or reweighted.
+func TestDemoBatchCallsAMinute(t *testing.T) {
+	compose, err := os.ReadFile(filepath.Join("..", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`"traffic".*"-rate", "(\d+)"`).FindSubmatch(compose)
+	if m == nil {
+		t.Fatal("docker-compose.yml runs traffic with no -rate")
+	}
+	rate, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, batch := 0, 0
+	for _, s := range scenarios {
+		total += s.weight
+		if s.key == "tp_demo_batch" {
+			batch += s.weight
+		}
+	}
+	want := fmt.Sprintf("about %d", int(math.Round(float64(60*rate*batch)/float64(total))))
+	for _, name := range []string{"README.md", "transponder.yaml"} {
+		b, err := os.ReadFile(filepath.Join("..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !regexp.MustCompile(`(?s)batch.{0,80}` + want + `\b`).Match(b) {
+			t.Errorf("%s should say the key batch is sent %s calls a minute", name, want)
+		}
 	}
 }
 
