@@ -131,8 +131,9 @@ func bootstrapAdmin(ctx context.Context, cfg *config.Bootstrap, keys store.KeySt
 		return fmt.Errorf("checking for an admin key: %w", err)
 	}
 	if !has {
+		// Warn, so a warn or error log level still shows that the admin API has no way in.
 		// Without the gateway's own config the command would open another store.
-		logger.InfoContext(ctx, "no admin key, and bootstrap_admin_key is false so none was made; make one with the config file and environment this gateway started with: transponder keys create --config <file> --name admin --role admin",
+		logger.WarnContext(ctx, "no admin key, and bootstrap_admin_key is false so none was made; make one with the config file and environment this gateway started with: transponder keys create --config <file> --name admin --role admin",
 			"store", storeName(cfg))
 	}
 	return nil

@@ -197,7 +197,9 @@ func TestBootstrapAdmin(t *testing.T) {
 			}
 			var stderr, logs bytes.Buffer
 			cfg := &config.Bootstrap{BootstrapAdminKey: tt.bootstrap, Store: config.Store{SQLite: path}}
-			if err := bootstrapAdmin(ctx, cfg, db, tt.oidc, slog.New(slog.NewJSONHandler(&logs, nil)), &stderr); err != nil {
+			// At log_level warn, so a hint below warn would be lost.
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			if err := bootstrapAdmin(ctx, cfg, db, tt.oidc, logger, &stderr); err != nil {
 				t.Fatal(err)
 			}
 			if got := strings.Contains(stderr.String(), "tp_"); got != tt.wantKey {
