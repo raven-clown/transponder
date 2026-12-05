@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -434,6 +435,13 @@ func TestDemoConfigMatchesTheTraffic(t *testing.T) {
 			t.Errorf("budget for %q, which is not a demo key", b.Subject)
 		}
 	}
+	for _, r := range cfg.Routes {
+		for _, a := range r.Allow {
+			if strings.HasPrefix(a, "key:") && !names[a] {
+				t.Errorf("route %q allows %q, which is not a demo key", r.Match, a)
+			}
+		}
+	}
 	if len(cfg.ProfileBindings) == 0 || len(cfg.Budgets) == 0 {
 		t.Error("the demo config has no rate limit or no budget, so the limits panel would stay empty")
 	}
@@ -498,8 +506,12 @@ func TestDemoPrivateRoute(t *testing.T) {
 		if s.model != "private" {
 			continue
 		}
-		id := auth.Identity{Key: strings.TrimPrefix(s.key, "tp_demo_"), Role: auth.RoleMember}
-		if access.Permits(id) {
+		// The identity the gateway sees: the name and role seed stored for this secret.
+		i := slices.IndexFunc(demoKeys, func(k demoKey) bool { return k.secret() == s.key })
+		if i < 0 {
+			t.Fatalf("scenario %q uses %q, which is not a demo key", s.name, s.key)
+		}
+		if access.Permits(auth.Identity{Key: demoKeys[i].name, Role: demoKeys[i].role}) {
 			allowed++
 		} else {
 			refused++
