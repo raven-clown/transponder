@@ -10,6 +10,31 @@ import (
 	"testing"
 )
 
+// TestProviderClientRefusesRedirectElsewhere checks the provider client does not follow a
+// redirect to another host, which would carry the provider's key and headers there.
+func TestProviderClientRefusesRedirectElsewhere(t *testing.T) {
+	reached := make(chan struct{}, 1)
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached <- struct{}{} }))
+	t.Cleanup(other.Close)
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := providerClient().Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the redirect to another host was followed")
+	}
+	select {
+	case <-reached:
+		t.Fatal("the other host was called")
+	default:
+	}
+}
+
 // TestProviderClientKeepsConnections sends two rounds of concurrent calls to one provider. The
 // second round must reuse the first round's connections: a client that keeps only two idle
 // ones dials again for every other call, and under load runs out of local ports.
