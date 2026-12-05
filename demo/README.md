@@ -74,6 +74,7 @@ The keys are fixed so this page can name them. They are public, so never use thi
 | `tp_demo_batch` | 10 calls a minute |
 | `tp_demo_trial` | A fifth of a cent a day |
 | `tp_demo_viewer` | The `viewer` role, which may read `/metrics` on the gateway's port |
+| `tp_demo_admin` | The `admin` role, only in [two replicas on Postgres](#two-replicas-on-postgres) |
 
 ```shell
 curl http://localhost:8080/v1/chat/completions \
@@ -89,6 +90,31 @@ curl http://localhost:8080/metrics -H "Authorization: Bearer tp_demo_viewer"
 ```
 
 The gateway also printed an admin key when it first started: `docker compose logs transponder | grep tp_`.
+
+## Two replicas on Postgres
+
+[`docker-compose.replicas.yml`](docker-compose.replicas.yml) runs the same demo with two transponder replicas on one Postgres, the setup for more than one gateway behind a load balancer:
+
+```shell
+docker compose -f docker-compose.yml -f docker-compose.replicas.yml up --build -d --wait
+./check.sh && ./check-replicas.sh
+docker compose -f docker-compose.yml -f docker-compose.replicas.yml down -v
+```
+
+- Both replicas read [`transponder.yaml`](transponder.yaml); the override only points them at Postgres. Keys, the config from the admin API, usage and limit counters live there, shared.
+- The seed writes the demo keys to Postgres, plus `tp_demo_admin`, an admin key for the checks. A single gateway prints its own admin key at first start; with two, the seed makes one both know.
+- `traffic` sends every other call to each replica, and Prometheus scrapes both. The dashboard adds them up; `sum by (instance) (rate(transponder_requests_total[1m]))` in Prometheus shows them apart.
+- The second replica's gateway is on http://localhost:8081, or `DEMO_GATEWAY_2_PORT`.
+
+`./check-replicas.sh` checks that both replicas run on Postgres and answer calls, that the key `trial` runs out of its daily budget on both with the spend counted once, and that a route made through `POST /admin/v1/routes` on the first replica is listed by `GET /v1/models` on the second within 5 seconds. Try that last one yourself:
+
+```shell
+curl localhost:8080/admin/v1/routes -H "Authorization: Bearer tp_demo_admin" \
+  -d '{"match":"mine","targets":[{"provider":"steady","model":"gpt-4o-mini"}]}'
+curl localhost:8081/v1/models -H "Authorization: Bearer tp_demo_alice"
+```
+
+The Postgres password `demo` and the `secrets_key` in the override are public, like the demo's keys. They are for this demo on your machine only.
 
 ## Use your own provider
 

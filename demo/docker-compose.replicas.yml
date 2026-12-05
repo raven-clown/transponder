@@ -1,0 +1,77 @@
+# The demo with two transponder replicas sharing one Postgres: keys, config, usage and
+# limits in one place, so a budget runs out across both and a route made on one is served by
+# the other. Use it on top of the default demo:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.replicas.yml up --build -d --wait
+#   ./check.sh && ./check-replicas.sh
+#
+# The second replica's gateway port is DEMO_GATEWAY_2_PORT (8081). The Postgres password and
+# the secrets_key below are public and only fit for this demo on your own machine.
+
+x-replica: &replica
+  image: transponder-demo
+  build:
+    context: ..
+    dockerfile: demo/Dockerfile
+  command: ["/transponder", "--config", "/etc/transponder/transponder.yaml"]
+  volumes:
+    - ./transponder.yaml:/etc/transponder/transponder.yaml:ro
+  environment: &replica-env
+    # The routes and limits stay in transponder.yaml; only the store changes.
+    TRANSPONDER_STORE__SQLITE: ""
+    TRANSPONDER_STORE__POSTGRES: postgres://postgres:demo@postgres:5432/postgres?sslmode=disable
+    # Both replicas must share it to read the provider keys the other stores.
+    TRANSPONDER_SECRETS_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  depends_on: &replica-deps
+    seed:
+      condition: service_completed_successfully
+    upstream:
+      condition: service_healthy
+    flaky:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "/sim", "probe", "http://localhost:9464/readyz"]
+    interval: 3s
+    timeout: 4s
+    retries: 10
+
+services:
+  postgres:
+    # The image CI tests the Postgres store against.
+    image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+    environment:
+      POSTGRES_PASSWORD: demo
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Writes the demo keys, and tp_demo_admin for check-replicas.sh, to Postgres.
+  seed:
+    command: ["/sim", "seed", "-postgres", "postgres://postgres:demo@postgres:5432/postgres?sslmode=disable", "-admin"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  transponder:
+    environment: *replica-env
+
+  transponder-2:
+    <<: *replica
+    ports:
+      - "127.0.0.1:${DEMO_GATEWAY_2_PORT:-8081}:8080"
+
+  # Every other call goes to the second replica.
+  traffic:
+    command: ["/sim", "traffic", "-url", "http://transponder:8080,http://transponder-2:8080", "-rate", "4"]
+    depends_on:
+      transponder-2:
+        condition: service_healthy
+
+  prometheus:
+    volumes:
+      - ./prometheus.replicas.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      transponder-2:
+        condition: service_healthy
