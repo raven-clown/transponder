@@ -343,7 +343,12 @@ func (tab *healthTable) entry(key targetKey, now time.Time) *health {
 	// A target that keeps the caller's model has one entry per model name, so the table is
 	// swept before it can grow without end. Targets in cooldown or with attempts running are
 	// kept. The next sweep waits until the table has doubled from what this one kept, so a
-	// table that is mostly in use is not scanned on every new name.
+	// table that is mostly in use is not scanned on every new name. Once the calls that held
+	// it up have ended and the table has shrunk to a quarter of that, the bound is maxHealth
+	// again.
+	if tab.sweepAt > 0 && len(tab.m) <= tab.sweepAt/4 {
+		tab.sweepAt = 0
+	}
 	if len(tab.m) >= max(maxHealth, tab.sweepAt) {
 		tab.sweeps++
 		for k, e := range tab.m {

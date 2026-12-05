@@ -609,11 +609,12 @@ func TestSweepWithCallsRunning(t *testing.T) {
 	if n := len(r.health.m); n != 0 {
 		t.Fatalf("%d entries left once every call ended", n)
 	}
-	// Once the calls are gone, the table is swept down to its bound again.
-	for i := range 2 * maxHealth {
+	// Once the calls are gone, the table is held to its bound again, not to the size the
+	// burst left the next sweep at.
+	for i := range 4 * maxHealth {
 		r.Report(Resolved{Provider: echo.New("a"), Model: "failed-" + strconv.Itoa(i)}, false)
 	}
-	if n := len(r.health.m); n > 2*maxHealth {
+	if n := len(r.health.m); n > maxHealth+1 {
 		t.Fatalf("%d entries kept", n)
 	}
 }
