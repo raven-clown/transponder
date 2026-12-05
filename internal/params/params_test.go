@@ -69,6 +69,7 @@ func TestApply(t *testing.T) {
 		"reasoning_effort": {Default: "low", Max: "medium"},
 	}
 	tokensOnly := params.Config{"max_tokens": {Default: 1024, Max: 4096}}
+	maxOnly := params.Config{"max_tokens": {Max: 4096}}
 	cases := []struct {
 		name     string
 		cfg      params.Config
@@ -118,7 +119,29 @@ func TestApply(t *testing.T) {
 		{"count_tokens untouched", route, "messages.count_tokens", `{"model":"m","max_tokens":9000}`, nil, nil},
 		{"nothing to change", route, "chat.completions", `{ "model":"m",  "max_tokens": 10, "temperature":0.5,"top_p":1,"top_k":3,"reasoning_effort":"low"}`, nil, nil},
 		{"case variant within bounds kept", tokensOnly, "chat.completions", `{"model":"m","Max_Tokens":10}`, nil, nil},
-		{"text value left alone", params.Config{"temperature": {Max: 1}}, "chat.completions", `{"model":"m","temperature":"hot"}`, nil, nil},
+		{"null next to another spelling", maxOnly, "chat.completions", `{"model":"m","max_tokens":null,"MAX_TOKENS":9000}`,
+			map[string]any{"max_tokens": 4096.0, "MAX_TOKENS": nil}, []string{"max_tokens"}},
+		{"null on the first sorted spelling", maxOnly, "chat.completions", `{"model":"m","MAX_TOKENS":null,"max_Tokens":9000}`,
+			map[string]any{"max_tokens": 4096.0, "MAX_TOKENS": nil, "max_Tokens": nil}, []string{"max_tokens"}},
+		{"numeric text above max", tokensOnly, "chat.completions", `{"model":"m","max_tokens":"100000"}`,
+			map[string]any{"max_tokens": 4096.0}, []string{"max_tokens"}},
+		{"numeric text temperature above max", params.Config{"temperature": {Max: 1.2}}, "messages", `{"model":"m","temperature":"1.8"}`,
+			map[string]any{"temperature": 1.2}, []string{"temperature"}},
+		{"numeric text within bounds kept", params.Config{"temperature": {Max: 1}}, "chat.completions", `{"model":"m","temperature":"0.5"}`, nil, nil},
+		{"text value set to the bound", params.Config{"temperature": {Max: 1}}, "chat.completions", `{"model":"m","temperature":"hot"}`,
+			map[string]any{"temperature": 1.0}, []string{"temperature"}},
+		{"huge number set to the bound", tokensOnly, "chat.completions", `{"model":"m","max_tokens":1e400}`,
+			map[string]any{"max_tokens": 4096.0}, []string{"max_tokens"}},
+		{"true set to the bound", params.Config{"top_k": {Default: 40, Max: 100}}, "messages", `{"model":"m","top_k":true}`,
+			map[string]any{"top_k": 100.0}, []string{"top_k"}},
+		{"text value with only a default", params.Config{"top_p": {Default: 0.9}}, "chat.completions", `{"model":"m","top_p":"x"}`,
+			map[string]any{"top_p": 0.9}, []string{"top_p"}},
+		{"effort null next to another spelling", params.Config{"reasoning_effort": {Max: "medium"}}, "chat.completions", `{"model":"m","reasoning_effort":null,"Reasoning_Effort":"xhigh"}`,
+			map[string]any{"reasoning_effort": "medium", "Reasoning_Effort": nil}, []string{"reasoning_effort"}},
+		{"effort not text", params.Config{"reasoning_effort": {Max: "medium"}}, "chat.completions", `{"model":"m","reasoning_effort":5}`,
+			map[string]any{"reasoning_effort": "medium"}, []string{"reasoning_effort"}},
+		{"reasoning null next to another spelling", params.Config{"reasoning_effort": {Max: "medium"}}, "responses", `{"model":"m","reasoning":null,"Reasoning":{"effort":"xhigh"}}`,
+			map[string]any{"reasoning": map[string]any{"effort": "medium"}, "Reasoning": nil}, []string{"reasoning.effort"}},
 		{"not an object", route, "chat.completions", `[1,2]`, nil, nil},
 		{"not JSON", route, "chat.completions", `{"model":`, nil, nil},
 	}

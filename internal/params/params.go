@@ -5,6 +5,7 @@ package params
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -210,8 +211,9 @@ func (p *Policy) Apply(body []byte, endpoint string) ([]byte, []string) {
 }
 
 // take finds field in m in any case, since servers written in Go read JSON keys that way. It
-// returns the value to go by, the spelling of the exact field if sent, else the first, and
-// every key that spells it. A null counts as not sent.
+// returns the value to go by and every key that spells it. The value is the exact spelling's
+// unless that is null, else the first other spelling that is not null, so a null cannot hide
+// a value a server would still read. It is nil when every spelling is null.
 func take(m map[string]json.RawMessage, field string) (json.RawMessage, []string) {
 	var keys []string
 	for k := range m {
@@ -223,14 +225,32 @@ func take(m map[string]json.RawMessage, field string) (json.RawMessage, []string
 		return nil, nil
 	}
 	slices.Sort(keys)
-	raw, ok := m[field]
-	if !ok {
-		raw = m[keys[0]]
+	if raw, ok := m[field]; ok && !isNull(raw) {
+		return raw, keys
 	}
-	if string(raw) == "null" {
-		raw = nil
+	for _, k := range keys {
+		if raw := m[k]; !isNull(raw) {
+			return raw, keys
+		}
 	}
-	return raw, keys
+	return nil, keys
+}
+
+func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
+
+// readNumber reads a JSON number, or text holding one, since servers that validate with
+// pydantic in lax mode, such as vLLM, take "1.8" as 1.8.
+func readNumber(raw json.RawMessage) (float64, bool) {
+	var f float64
+	if json.Unmarshal(raw, &f) == nil {
+		return f, true
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 // put writes field as value, dropping every other spelling, so none of them outranks it.
@@ -260,11 +280,14 @@ func (n *number) apply(m map[string]json.RawMessage, fields []string, changed []
 		}
 		sent = true
 		value := raw
-		var f float64
-		if json.Unmarshal(raw, &f) == nil {
+		if f, ok := readNumber(raw); ok {
 			if b := n.bound(f); b != f {
 				value = json.RawMessage(strconv.FormatFloat(b, 'f', -1, 64))
 			}
+		} else if f, ok := n.fallback(); ok {
+			// A value that is not a number cannot be checked against the bounds, and a server
+			// may still read one out of it.
+			value = json.RawMessage(strconv.FormatFloat(f, 'f', -1, 64))
 		}
 		if len(keys) > 1 || !bytes.Equal(value, raw) {
 			put(m, field, keys, value)
@@ -276,6 +299,16 @@ func (n *number) apply(m map[string]json.RawMessage, fields []string, changed []
 		changed = append(changed, fields[0])
 	}
 	return changed
+}
+
+// fallback is what replaces a value that is not a number: the max, else the default, else the min.
+func (n *number) fallback() (float64, bool) {
+	for _, v := range []*float64{n.hi, n.def, n.lo} {
+		if v != nil {
+			return *v, true
+		}
+	}
+	return 0, false
 }
 
 func (n *number) bound(f float64) float64 {
@@ -304,7 +337,16 @@ func (e *effort) apply(m map[string]json.RawMessage, field string) bool {
 	default:
 		var s string
 		if json.Unmarshal(raw, &s) != nil {
-			return false
+			// Not text, so the bound cannot be checked: the max replaces it, else the default.
+			value = cmp.Or(e.hi, e.def)
+			if value == "" {
+				if len(keys) == 1 {
+					return false
+				}
+				put(m, field, keys, raw)
+				return true
+			}
+			break
 		}
 		value = s
 		if r, known := efforts[s]; e.hi != "" && (!known || r > efforts[e.hi]) {
