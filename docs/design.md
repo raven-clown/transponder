@@ -466,6 +466,11 @@ Settled on 2026-11-04, after the spec review:
 - Every runtime and usage table has an `org_id` column, `default` in v1, and every query filters by it, as the contract requires. Organisation endpoints and org admins ship in the release after v1.
 - After v1, in this order: the OpenAI Responses API (Codex CLI uses it; `POST /v1/responses` shipped in v0.3.0 as a passthrough to OpenAI-dialect targets, with translation still to come), organisations, Bedrock and Vertex adapters, exact-match caching, `LISTEN/NOTIFY` reload.
 
+Settled on 2026-12-06, when planning the releases after v0.3.4:
+
+- Self-hosted GPU pools come before the after-v1 list, as v0.3.5 to v0.3.7: tiers of targets with a least-busy choice by weight inside a tier, active health checks, a concurrency cap per target with a short wait queue, the cap shared across replicas, and defaults and bounds for request parameters per route. Ordered fallback stays the default; a route without tiers behaves as before. The plan is [plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md](plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md).
+- The after-v1 list then ships one item per minor release, in the order above, starting at v0.4.0.
+
 ## 15. Release plan
 
 Done:
@@ -484,4 +489,16 @@ Done:
 | v0.3.3 | Faster request handling: bodies read into a buffer sized from `Content-Length`, OpenAI requests rewritten without a map, the input token estimate in one pass, usage and rate limit headers written without `fmt` |
 | v0.3.4 | Audit filter by action, `log_requests`, OIDC key state in `/status`, refused credentials counted by reason, Together AI, GitHub Models and Moonshot providers, `shutdown_timeout` and `shutdown_delay` for a graceful stop, two budgets or bindings and routes that can never match refused at load |
 
-Next: the items after v1 listed above, in that order, versions to be set.
+Next:
+
+| Version | What it ships |
+|---|---|
+| v0.3.5 | Tiers and weights on route targets with a least-busy choice inside a tier, active health checks per provider |
+| v0.3.6 | A concurrency cap per target, a wait queue per route, the cap shared across replicas |
+| v0.3.7 | Defaults and bounds for request parameters per route, a GPU pool in the demo, a self-hosting guide |
+| v0.4.0 | The OpenAI Responses API translated to every dialect |
+| v0.5.0 | Organisations |
+| v0.6.0 | Bedrock and Vertex adapters |
+| v0.7.0 | Exact-match caching and Postgres `LISTEN/NOTIFY` reload |
+
+v0.3.5 to v0.3.7 follow [plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md](plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md). Each release from v0.4.0 on gets its own plan when its turn comes.
