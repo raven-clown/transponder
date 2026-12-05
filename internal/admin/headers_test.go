@@ -213,6 +213,13 @@ func TestProviderHeadersWrongKeyFailsTheLoad(t *testing.T) {
 	if _, err := Runtime(ctx, e.db, other, e.file); !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "proxy" header "X-Proxy-Key"`) {
 		t.Fatalf("Runtime with an unrelated key and a header-only provider = %v; want the load to fail naming the header", err)
 	}
+	// The same check refuses a write on that replica, so it cannot seal values under its key.
+	wrong := e.with(e.db, nil, other)
+	wantError(t, wrong.do(auth.RoleAdmin, http.MethodPost, "/providers", map[string]any{"name": "more", "type": "vllm", "base_url": "https://more.example/v1",
+		"headers": map[string]string{"X-More": "more-secret-1234"}}), http.StatusBadRequest, "invalid_config", "")
+	if _, err := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "more"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the refused write was stored: %v", err)
+	}
 	e.create(t, "/providers", map[string]any{"name": "cf", "type": "cloudflare", "base_url": "https://gw.example/compat",
 		"api_key": "sk-1234567", "headers": map[string]string{"cf-aig-authorization": gatewayToken}})
 	if err := e.db.DeleteConfigItem(ctx, store.DefaultOrg, "providers", "proxy", 0); err != nil {
