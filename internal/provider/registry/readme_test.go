@@ -105,7 +105,13 @@ func capabilities(t *testing.T, s Spec) []string {
 	_, _ = p.Chat(ctx, &schema.ChatRequest{Model: "m", Messages: userMessage(), Tools: []schema.Tool{{
 		Name: probeTool, Parameters: json.RawMessage(`{"type":"object"}`),
 	}}})
-	tools, _ := rec.sent(probeTool)
+	tools, toolsCalled := rec.sent(probeTool)
+	if !toolsCalled {
+		// A provider that calls nobody serves tools when it can answer with a tool call.
+		resp, err := p.Chat(ctx, &schema.ChatRequest{Model: "m", Tools: []schema.Tool{{Name: probeTool}},
+			Messages: []schema.Message{{Role: schema.RoleUser, Content: schema.Text("/tool " + probeTool + " {}")}}})
+		tools = err == nil && len(resp.Message.ToolCalls) == 1 && resp.Message.ToolCalls[0].Name == probeTool
+	}
 
 	_, urlErr := p.Chat(ctx, &schema.ChatRequest{Model: "m", Messages: userMessage(schema.Part{Type: schema.PartImage, Image: &schema.Image{URL: probeURL}})})
 	byURL, calledURL := rec.sent(probeURL)

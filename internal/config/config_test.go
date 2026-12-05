@@ -92,13 +92,15 @@ log_level: debug
 	if err != nil {
 		t.Fatal(err)
 	}
+	on := true
 	want := Bootstrap{
-		ListenAddr: "127.0.0.1:9090",
-		Store:      Store{SQLite: "/data/t.db"},
-		SecretsKey: "abc",
-		OTel:       OTel{Endpoint: "http://otel:4318"},
-		LogLevel:   "debug",
-		Settings:   Settings{AttemptTimeout: time.Minute, RequestTimeout: 10 * time.Minute, CooldownFailures: 3, Cooldown: 30 * time.Second, ShutdownTimeout: 10 * time.Second},
+		ListenAddr:        "127.0.0.1:9090",
+		Store:             Store{SQLite: "/data/t.db"},
+		SecretsKey:        "abc",
+		OTel:              OTel{Endpoint: "http://otel:4318"},
+		LogLevel:          "debug",
+		BootstrapAdminKey: &on,
+		Settings:          Settings{AttemptTimeout: time.Minute, RequestTimeout: 10 * time.Minute, CooldownFailures: 3, Cooldown: 30 * time.Second, ShutdownTimeout: 10 * time.Second},
 	}
 	if !reflect.DeepEqual(*c, want) {
 		t.Fatalf("got %+v, want %+v", *c, want)
@@ -754,6 +756,39 @@ func TestLoadUpdateCheck(t *testing.T) {
 	c, err = Load("", nil)
 	if err != nil || c.UpdateCheck {
 		t.Fatalf("default must be off: %+v %v", c, err)
+	}
+}
+
+func TestLoadBootstrapAdminKey(t *testing.T) {
+	tests := []struct {
+		name, file string
+		env        []string
+		want       bool
+	}{
+		{name: "default", want: true},
+		{name: "file true", file: "bootstrap_admin_key: true\n", want: true},
+		{name: "file false", file: "bootstrap_admin_key: false\n", want: false},
+		{name: "env false", env: []string{"TRANSPONDER_BOOTSTRAP_ADMIN_KEY=false"}, want: false},
+		{name: "env over file", file: "bootstrap_admin_key: false\n", env: []string{"TRANSPONDER_BOOTSTRAP_ADMIN_KEY=true"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := ""
+			if tt.file != "" {
+				path = writeFile(t, tt.file)
+			}
+			c, err := Load(path, tt.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.PrintsAdminKey() != tt.want {
+				t.Fatalf("PrintsAdminKey = %v, want %v", c.PrintsAdminKey(), tt.want)
+			}
+		})
+	}
+	// A config built in code, with the key unset, still prints one.
+	if !(&Bootstrap{}).PrintsAdminKey() {
+		t.Fatal("an unset bootstrap_admin_key must mean true")
 	}
 }
 
