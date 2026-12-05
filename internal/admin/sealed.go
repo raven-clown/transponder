@@ -65,29 +65,34 @@ func headerContext(provider, name string) string {
 // wrongKeyHint is added when a stored secret does not open with the configured key.
 const wrongKeyHint = "; if secrets_key changed, set previous_secrets_key to the old key and run transponder secrets rotate"
 
+// wrongKeyHeaderHint is added for a header value. A rotate by a version before 0.3.6 seals only
+// the key again, so the old key may be gone; then the header can only be dropped and set again.
+const wrongKeyHeaderHint = wrongKeyHint + " (0.3.6 or later), or, without the old key, " +
+	`PATCH the provider with "headers": null and set the headers again`
+
 // openProvider opens the key and header values of a provider made through the API.
 func openProvider(box *secrets.Box, it store.ConfigItem) (string, map[string]string, error) {
 	sp, err := parseSealed(it)
 	if err != nil {
 		return "", nil, fmt.Errorf("provider %q: %w", it.ID, err)
 	}
-	wrap := func(what string, err error) error {
+	wrap := func(what, hint string, err error) error {
 		if errors.Is(err, secrets.ErrWrongKey) {
-			return fmt.Errorf("provider %q %s: %w%s", it.ID, what, err, wrongKeyHint)
+			return fmt.Errorf("provider %q %s: %w%s", it.ID, what, err, hint)
 		}
 		return fmt.Errorf("provider %q %s: %w", it.ID, what, err)
 	}
 	var key string
 	if sp.APIKey != "" {
 		if key, err = box.Open(sp.APIKey, secretContext(it.ID)); err != nil {
-			return "", nil, wrap("api_key", err)
+			return "", nil, wrap("api_key", wrongKeyHint, err)
 		}
 	}
 	var headers map[string]string
 	for name, sealed := range sp.Headers {
 		v, err := box.Open(sealed, headerContext(it.ID, name))
 		if err != nil {
-			return "", nil, wrap(fmt.Sprintf("header %q", name), err)
+			return "", nil, wrap(fmt.Sprintf("header %q", name), wrongKeyHeaderHint, err)
 		}
 		if headers == nil {
 			headers = make(map[string]string, len(sp.Headers))

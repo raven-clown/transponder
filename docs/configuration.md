@@ -50,7 +50,7 @@ transponder --config-test --config transponder.yaml
 | `--config-test` | Loads the config and builds every provider and route, prints `transponder: config ok` and exits 0, or prints the error and exits 1. |
 | `--version` | Prints the version, the commit and the build time. |
 | `--check-update` | Lists newer releases, how urgent each is, and which changes touch this config, then exits. It reads the public release list on GitHub and nothing else. |
-| `transponder secrets rotate --config <file>` | Seals every stored provider key again under `secrets_key`, for after `secrets_key` changed. See [Provider keys at rest](../README.md#provider-keys-at-rest). |
+| `transponder secrets rotate --config <file>` | Seals every stored provider key and header value again under `secrets_key`, for after `secrets_key` changed. Before 0.3.6 it seals only the keys. See [Provider keys at rest](../README.md#provider-keys-at-rest). |
 
 ## Server
 

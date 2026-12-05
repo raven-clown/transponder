@@ -641,7 +641,7 @@ openssl rand -base64 32
 To change `secrets_key`, keep the old one readable while the stored keys are sealed again:
 
 1. Set `secrets_key` to the new key and `previous_secrets_key` (`TRANSPONDER_PREVIOUS_SECRETS_KEY`) to the old one on every replica, and restart them. They read keys sealed under either and seal new ones under the new key. With SQLite and a generated key, the old key is the content of `transponder.key`.
-2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key and header value again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads.
+2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key and header value again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads. Once headers are stored through the admin API, run it with 0.3.6 or later: an older version seals only the keys, and the header values are lost with the old key. If that happened, drop them with `"headers": null` and set them again.
 3. Remove `previous_secrets_key`.
 
 A replica whose key opens none of the stored provider keys keeps serving the config it has and reports the failed reload in `/admin/v1/status`; at start it exits with an error that names the provider.

@@ -153,6 +153,37 @@ func TestProviderHeadersAfterOlderVersionWrite(t *testing.T) {
 	}
 }
 
+// An older version's secrets rotate seals the key again and leaves the body and secret_headers
+// alone. Once the old key is gone the header values open with no key: the error must name the
+// way out, and that way out must work.
+func TestProviderHeadersAfterOlderVersionRotate(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.create(t, "/providers", map[string]any{"name": "cf", "type": "cloudflare", "base_url": "https://gw.example/compat",
+		"api_key": "sk-1234567", "headers": map[string]string{"cf-aig-authorization": gatewayToken}})
+	newBox, _ := secrets.New(bytes.Repeat([]byte{2}, 32))
+	it, err := e.db.ConfigItem(ctx, store.DefaultOrg, "providers", "cf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Secret, _, err = newBox.WithPrevious(e.box).Reseal(it.Secret, secretContext("cf")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.UpdateConfigItem(ctx, it, it.Version); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Runtime(ctx, e.db, newBox, e.file)
+	if !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "cf" header "cf-aig-authorization"`) ||
+		!strings.Contains(err.Error(), `"headers": null`) {
+		t.Fatalf("Runtime = %v; want a wrong key error that names the header and how to drop it", err)
+	}
+	decodeBody(t, e.with(e.db, nil, newBox).do(auth.RoleAdmin, http.MethodPatch, "/providers/cf", map[string]any{"headers": nil}))
+	if key, headers := runtimeHeaders(t, e, newBox, "cf"); key != "sk-1234567" || len(headers) != 0 {
+		t.Fatalf("after headers: null, key %q headers %v", key, headers)
+	}
+}
+
 func TestProviderHeadersRefused(t *testing.T) {
 	e := newEnv(t)
 	for _, tt := range []struct {
