@@ -19,27 +19,18 @@ func oneSlot(target router.Target) router.Target {
 	return target
 }
 
-// hold takes every slot of the first target of model's plan and returns a function that
-// gives them back.
-func hold(t *testing.T, r *router.Router, model string, n int) func() {
+// hold takes the one slot of the first target of route m and returns its release.
+func hold(t *testing.T, r *router.Router) func() {
 	t.Helper()
-	p, err := r.Plan(model)
+	p, err := r.Plan("m")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var releases []func()
-	for range n {
-		release, ok, err := r.Take(t.Context(), p.Targets[0])
-		if !ok || err != nil {
-			t.Fatalf("Take = %v, %v", ok, err)
-		}
-		releases = append(releases, release)
+	release, ok, err := r.Take(t.Context(), p.Targets[0])
+	if !ok || err != nil {
+		t.Fatalf("Take = %v, %v", ok, err)
 	}
-	return func() {
-		for _, release := range releases {
-			release()
-		}
-	}
+	return release
 }
 
 func withRouter(r *router.Router) func(*server.Deps) {
@@ -50,7 +41,7 @@ func TestBusyTargetSkipped(t *testing.T) {
 	a := countedUpstream(t, status(200, okChat))
 	b := countedUpstream(t, status(200, okChat))
 	r := router.New(route("m", oneSlot(oaTarget("a", "", a)), oaTarget("b", "", b)))
-	defer hold(t, r, "m", 1)()
+	defer hold(t, r)()
 	e := setupMetered(t, nil, withRouter(r))
 	rec := e.chat(t, ping)
 	if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "b" || rec.Header().Get("X-Transponder-Fallbacks") != "1" {
@@ -79,7 +70,7 @@ func TestBusyAnswer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			up := countedUpstream(t, status(200, okChat))
 			r := router.New(route("m", oneSlot(tt.target(up))))
-			defer hold(t, r, "m", 1)()
+			defer hold(t, r)()
 			e := setupMetered(t, nil, withRouter(r))
 			rec := e.call(http.MethodPost, tt.path, e.keys["member"], tt.body)
 			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" {
@@ -106,7 +97,7 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	routes := route("m", oneSlot(oaTarget("a", "", up)))
 	routes[0].QueueTimeout = time.Minute
 	r := router.New(routes)
-	release := hold(t, r, "m", 1)
+	release := hold(t, r)
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
@@ -129,7 +120,7 @@ func TestQueuedAttemptFails(t *testing.T) {
 	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
 	routes[0].QueueTimeout = time.Minute
 	r := router.New(routes)
-	releaseA := hold(t, r, "m", 1)
+	releaseA := hold(t, r)
 	p, _ := r.Plan("m")
 	releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
 	defer releaseB()
