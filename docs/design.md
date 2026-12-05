@@ -493,9 +493,9 @@ Next:
 
 | Version | What it ships |
 |---|---|
-| v0.3.5 | Tiers and weights on route targets with a least-busy choice inside a tier, active health checks per provider |
-| v0.3.6 | A concurrency cap per target, a wait queue per route, the cap shared across replicas |
-| v0.3.7 | Defaults and bounds for request parameters per route |
+| v0.3.5 | Tiers and weights on route targets with a least-busy choice inside a tier, active health checks per provider, and v0.3.x follow-ups #175, #181, #182, #187 and #194 |
+| v0.3.6 | A concurrency cap per target, a wait queue per route, the cap shared across replicas, and follow-ups #188, #189 and #205 |
+| v0.3.7 | Defaults and bounds for request parameters per route, and follow-ups #176, #191, #192 and #193 |
 | v0.4.0 | Self-hosted GPU pools finished: a pool in the demo, a self-hosting guide, the benchmark table |
 | v0.5.0 | The OpenAI Responses API translated to every dialect |
 | v0.6.0 | Organisations |

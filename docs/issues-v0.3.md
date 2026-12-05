@@ -2,6 +2,8 @@
 
 Follow-ups to v0.3.0 that anyone can pick up. Each one stays inside what v0.3.0 shipped: access per route, OIDC and roles, the admin API and audit log, Postgres and replicas, metrics and tracing, the demo, images in chat and the Responses API. Nothing here starts v0.4.0 work: Responses API translation, stored responses, organisations, Bedrock and Vertex, caching and `LISTEN/NOTIFY` reload stay out.
 
+Every follow-up still open on 2026-12-06 is scheduled into v0.3.5, v0.3.6 or v0.3.7 by [the self-hosted pools plan](plans/2026-12-06-v0.4.0-self-hosted-pools.md), so the milestone is cleared before v0.4.0. #214, taken by an outside contributor, ships with whichever release follows its merge.
+
 Milestone: `v0.3.x follow-ups`. The first 12 are `good first issue`: small, with the files, an approach and the tests named. The other 15 are `help wanted`: bigger, with the behavior and tests written out. Each heading carries its issue number on GitHub. Line numbers are from `main` at v0.3.0. Comment on an issue before you start so nobody else takes it.
 
 ---
