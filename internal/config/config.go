@@ -251,6 +251,9 @@ type Route struct {
 	// Empty lets every authenticated caller in.
 	Allow   []string `yaml:"allow"`
 	Targets []Target `yaml:"targets"`
+	// QueueTimeout is how long a call waits for a slot when every target is at its
+	// max_concurrency. Zero answers 429 at once.
+	QueueTimeout time.Duration `yaml:"queue_timeout"`
 }
 
 // Target is one provider a route may use. An empty Model keeps the requested model.
@@ -262,6 +265,9 @@ type Target struct {
 	Tier int `yaml:"tier"`
 	// Weight is a target's share of its tier, from 1 to 1000. Zero is 1.
 	Weight int `yaml:"weight"`
+	// MaxConcurrency caps the attempts running on the target at once on this replica. Zero
+	// is no cap.
+	MaxConcurrency int `yaml:"max_concurrency"`
 }
 
 // maxWeight keeps the cross products of the least-busy order far from overflow.
@@ -283,6 +289,21 @@ func checkTiers(r Route) error {
 	}
 	if tiers > 0 && tiers < len(r.Targets) {
 		return fmt.Errorf("config: route %q: set tier on every target or on none", r.Match)
+	}
+	return nil
+}
+
+// checkConcurrency checks the caps of a route's targets and how long its calls may queue. A
+// queue longer than the request could never end in a slot. requestTimeout is zero when no
+// settings were given, and then bounds nothing.
+func checkConcurrency(r Route, requestTimeout time.Duration) error {
+	for i, t := range r.Targets {
+		if t.MaxConcurrency < 0 {
+			return fmt.Errorf("config: route %q: targets[%d].max_concurrency must be 1 or more", r.Match, i)
+		}
+	}
+	if r.QueueTimeout < 0 || (requestTimeout > 0 && r.QueueTimeout > requestTimeout) {
+		return fmt.Errorf("config: route %q: queue_timeout must be from 0s to settings.request_timeout (%s)", r.Match, requestTimeout)
 	}
 	return nil
 }
@@ -648,6 +669,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			}
 		}
 		if err := checkTiers(r); err != nil {
+			return err
+		}
+		if err := checkConcurrency(r, c.Settings.RequestTimeout); err != nil {
 			return err
 		}
 	}

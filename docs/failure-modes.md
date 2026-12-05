@@ -116,6 +116,21 @@ While running, the runtime config (providers, routes, budgets, profiles) is relo
 | A config file that conflicts with API items | `TestSyncFileKeepsTheStoreLoadable` in `internal/admin/runtime_test.go` |
 | Providers left with no routes answer `model_not_found`, not echo | `TestBuildRouterProvidersWithoutRoutes` in `cmd/transponder/main_test.go` |
 
+## Every backend full
+
+A target with `max_concurrency` takes that many attempts at once on each replica. A call that finds it full moves on to the next target, counted in `transponder_fallbacks_total` with `reason="busy"`; a full target is not failing, so it gets no cooldown. When every target the call has left is full, it waits up to the route's `queue_timeout` for the first of them to free a slot, first in, first out on that replica. A slot freed while calls wait goes to the oldest of them, never to a call that just arrived. With no slot in time, or with `queue_timeout: 0s`, the call gets 429 `upstream_busy` with `Retry-After: 1`, which SDKs retry, and `transponder_limited_total{reason="upstream_busy"}` counts it. If a target failed on the way, the caller gets that failure instead, since it says more about the outage than a full queue does. A caller who leaves while queued is taken off the queue at once. The slot of an attempt is given back however it ends: an answer, an upstream error, a stream cut after its first byte, or the caller leaving mid-stream. Slots held when the config reloads stay counted on the new one.
+
+| Behaviour | Test |
+|---|---|
+| A full target is skipped and not put in cooldown | `TestBusyTargetSkipped` in `internal/server/busy_test.go` |
+| 429 `upstream_busy` in each dialect | `TestBusyAnswer` in `internal/server/busy_test.go` |
+| A queued call is served by the first target to free a slot | `TestQueueServesFreedSlot` in `internal/server/busy_test.go`, `TestWaitFirstFreed` in `internal/router/slots_test.go` |
+| Waiters are served in order, ahead of new calls | `TestWaitFIFO` in `internal/router/slots_test.go` |
+| A queue timeout or a caller who leaves leaves no waiter behind | `TestWaitTimeout`, `TestWaitCallerGone` in `internal/router/slots_test.go` |
+| An upstream failure outranks a full target | `TestUpstreamErrorBeatsBusy` in `internal/server/busy_test.go` |
+| The slot is given back on every exit | `TestSlotReleasedOnEveryExit` in `internal/server/busy_test.go` |
+| Slots survive a reload | `TestSlotsAcrossReload` in `internal/router/slots_test.go` |
+
 ## Many replicas
 
 With `store.postgres`, replicas share keys, config, usage and limit counters. Each checks `config_version` every 2 seconds, so a change made on one reaches the others within that time; the replica that took an admin write reloads before it answers. Config writes take a row lock on `config_version` first, so two writes at the same moment run one after the other and each validates against the other's change. A budget holds across replicas: two replicas cannot both spend its last part. Migrations run once when replicas start together.

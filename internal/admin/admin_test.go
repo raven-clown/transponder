@@ -213,6 +213,54 @@ func TestRouteTiersThroughAPI(t *testing.T) {
 	}}), http.StatusBadRequest, "invalid_config", "")
 }
 
+func TestRouteConcurrencyThroughAPI(t *testing.T) {
+	e := newEnv(t)
+	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/providers", map[string]any{"name": "gpu1", "type": "echo"}); rec.Code != http.StatusCreated {
+		t.Fatalf("provider: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "m", "queue_timeout": "20000ms", "targets": []any{
+		map[string]any{"provider": "gpu1", "max_concurrency": 16},
+	}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	body := decodeBody(t, rec)
+	if body["queue_timeout"] != "20s" || !reflect.DeepEqual(body["targets"], []any{map[string]any{"provider": "gpu1", "max_concurrency": float64(16)}}) {
+		t.Fatalf("route %v", body)
+	}
+	rc, err := Runtime(e.t.Context(), e.db, e.box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := rc.Routes[0]; r.QueueTimeout != 20*time.Second || r.Targets[0].MaxConcurrency != 16 {
+		t.Fatalf("runtime route %+v", r)
+	}
+	id := body["id"].(string)
+	wantError(t, e.do(auth.RoleAdmin, http.MethodPatch, "/routes/"+id, map[string]any{"queue_timeout": "soon"}), http.StatusBadRequest, "invalid", "queue_timeout")
+	wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "neg", "targets": []any{
+		map[string]any{"provider": "gpu1", "max_concurrency": -1},
+	}}), http.StatusBadRequest, "invalid_config", "")
+}
+
+func TestStatusQueue(t *testing.T) {
+	e := newEnv(t)
+	rt := router.New([]router.Route{{Match: "m", Targets: []router.Target{{Provider: echo.New("gpu1"), Type: "echo", MaxConcurrency: 1}}}})
+	e.router = rt
+	target, err := rt.Resolve("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, ok, err := rt.Take(t.Context(), target)
+	if !ok || err != nil {
+		t.Fatalf("Take = %v, %v", ok, err)
+	}
+	defer release()
+	up := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/status", nil))["upstreams"].([]any)
+	if len(up) != 1 || !reflect.DeepEqual(up[0], map[string]any{"provider": "gpu1", "model": "m", "in_flight": float64(0), "max_concurrency": float64(1), "queued": float64(0)}) {
+		t.Fatalf("upstreams %v", up)
+	}
+}
+
 func TestStatusStoreDown(t *testing.T) {
 	base := newEnv(t)
 	e := base.on(failing{Store: base.db, err: errStore})

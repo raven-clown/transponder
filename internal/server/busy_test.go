@@ -1,0 +1,239 @@
+package server_test
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/raven-clown/transponder/internal/router"
+	"github.com/raven-clown/transponder/internal/server"
+)
+
+// oneSlot returns target with a concurrency cap of 1.
+func oneSlot(target router.Target) router.Target {
+	target.MaxConcurrency = 1
+	return target
+}
+
+// hold takes every slot of the first target of model's plan and returns a function that
+// gives them back.
+func hold(t *testing.T, r *router.Router, model string, n int) func() {
+	t.Helper()
+	p, err := r.Plan(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var releases []func()
+	for range n {
+		release, ok, err := r.Take(t.Context(), p.Targets[0])
+		if !ok || err != nil {
+			t.Fatalf("Take = %v, %v", ok, err)
+		}
+		releases = append(releases, release)
+	}
+	return func() {
+		for _, release := range releases {
+			release()
+		}
+	}
+}
+
+func withRouter(r *router.Router) func(*server.Deps) {
+	return func(d *server.Deps) { d.Router = r }
+}
+
+func TestBusyTargetSkipped(t *testing.T) {
+	a := countedUpstream(t, status(200, okChat))
+	b := countedUpstream(t, status(200, okChat))
+	r := router.New(route("m", oneSlot(oaTarget("a", "", a)), oaTarget("b", "", b)))
+	defer hold(t, r, "m", 1)()
+	e := setupMetered(t, nil, withRouter(r))
+	rec := e.chat(t, ping)
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "b" || rec.Header().Get("X-Transponder-Fallbacks") != "1" {
+		t.Fatalf("status %d, headers %v: %s", rec.Code, rec.Header(), rec.Body)
+	}
+	if a.calls.Load() != 0 {
+		t.Fatal("the full target was called")
+	}
+	wantMetrics(t, e.scrape(t), `transponder_fallbacks_total{route="m",from="a",to="b",reason="busy"} 1`)
+	for range 5 {
+		e.chat(t, ping)
+	}
+	if cd := r.Cooldowns(); len(cd) != 0 {
+		t.Fatalf("a full target was put in cooldown: %+v", cd)
+	}
+}
+
+func TestBusyAnswer(t *testing.T) {
+	for _, tt := range []struct {
+		name, path, body string
+		target           func(*counted) router.Target
+	}{
+		{"chat", "/v1/chat/completions", ping, func(up *counted) router.Target { return oaTarget("a", "", up) }},
+		{"messages", "/v1/messages", strings.Replace(messagesPing, "claude-test", "m", 1), func(up *counted) router.Target { return anTarget("", up) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			up := countedUpstream(t, status(200, okChat))
+			r := router.New(route("m", oneSlot(tt.target(up))))
+			defer hold(t, r, "m", 1)()
+			e := setupMetered(t, nil, withRouter(r))
+			rec := e.call(http.MethodPost, tt.path, e.keys["member"], tt.body)
+			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" {
+				t.Fatalf("status %d, Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+			}
+			if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+				t.Fatalf("error code %q: %s", code, rec.Body)
+			}
+			if tt.name == "messages" {
+				if typ := anthropicErrorType(t, result{status: rec.Code, body: rec.Body.Bytes()}); typ != "rate_limit_error" {
+					t.Fatalf("error type %q", typ)
+				}
+			}
+			if up.calls.Load() != 0 {
+				t.Fatal("the full target was called")
+			}
+			wantMetrics(t, e.scrape(t), `transponder_limited_total{reason="upstream_busy"} 1`)
+		})
+	}
+}
+
+func TestQueueServesFreedSlot(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	release := hold(t, r, "m", 1)
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	release()
+	if code := <-done; code != http.StatusOK || up.calls.Load() != 1 {
+		t.Fatalf("status %d, calls %d", code, up.calls.Load())
+	}
+	wantMetrics(t, e.scrape(t),
+		`transponder_queued_requests{route="m"} 0`,
+		`transponder_queue_wait_seconds_count{route="m"} 1`,
+	)
+}
+
+// A target that failed upstream outranks one that was full: the caller learns of the outage.
+func TestUpstreamErrorBeatsBusy(t *testing.T) {
+	a := countedUpstream(t, status(503, "down"))
+	b := countedUpstream(t, status(200, okChat))
+	r := router.New(route("m", oaTarget("a", "", a), oneSlot(oaTarget("b", "", b))))
+	p, _ := r.Plan("m")
+	release, _, _ := r.Take(t.Context(), p.Targets[1])
+	defer release()
+	e := setupMetered(t, nil, withRouter(r))
+	rec := e.chat(t, ping)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_error" {
+		t.Fatalf("error code %q", code)
+	}
+}
+
+// The slot is given back on every way an attempt ends, so the target takes the next call at
+// once; while a stream holds it, another call goes elsewhere.
+func TestSlotReleasedOnEveryExit(t *testing.T) {
+	type upstreamCase struct {
+		name    string
+		handler func(opened, release chan struct{}) http.HandlerFunc
+		stream  bool
+		// leave makes the caller hang up once the stream is open.
+		leave bool
+	}
+	firstChunk := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+	}
+	for _, tt := range []upstreamCase{
+		{name: "success", handler: func(_, _ chan struct{}) http.HandlerFunc { return status(200, okChat) }},
+		{name: "upstream error", handler: func(_, _ chan struct{}) http.HandlerFunc { return status(500, "oops") }},
+		{name: "stream cut after first byte", stream: true, handler: func(opened, release chan struct{}) http.HandlerFunc {
+			return func(w http.ResponseWriter, _ *http.Request) {
+				firstChunk(w)
+				close(opened)
+				<-release
+			}
+		}},
+		{name: "caller gone mid-stream", stream: true, leave: true, handler: func(opened, _ chan struct{}) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				firstChunk(w)
+				close(opened)
+				<-r.Context().Done()
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opened, release := make(chan struct{}), make(chan struct{})
+			a := countedUpstream(t, tt.handler(opened, release))
+			b := countedUpstream(t, status(200, okChat))
+			r := router.New(route("m", oneSlot(oaTarget("a", "", a)), oaTarget("b", "", b)))
+			e := setupDeps(t, nil, withRouter(r))
+			body := ping
+			if tt.stream {
+				body = streamPing
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.srv.URL+"/v1/chat/completions", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+e.key)
+			resp, err := e.srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.stream {
+				<-opened
+				if _, err := bufio.NewReader(resp.Body).ReadString('\n'); err != nil {
+					t.Fatal(err)
+				}
+				if res := e.post(t, ping); res.header.Get("X-Transponder-Provider") != "b" {
+					t.Fatalf("a second call during the stream went to %q", res.header.Get("X-Transponder-Provider"))
+				}
+				if tt.leave {
+					cancel()
+				} else {
+					close(release)
+				}
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			p, _ := r.Plan("m")
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				free, ok, _ := r.Take(t.Context(), p.Targets[0])
+				if ok {
+					free()
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the slot was not given back")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}
+}
+
+// waitForMetric polls the metrics until line is there.
+func waitForMetric(t *testing.T, e *metered, line string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(e.scrape(t), line+"\n") {
+		if time.Now().After(deadline) {
+			t.Fatalf("%q never showed:\n%s", line, e.scrape(t))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

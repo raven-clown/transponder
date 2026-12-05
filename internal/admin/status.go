@@ -21,6 +21,9 @@ type upstreamJSON struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	InFlight int    `json:"in_flight"`
+	// MaxConcurrency and Queued are shown for a target with a cap.
+	MaxConcurrency int  `json:"max_concurrency,omitempty"`
+	Queued         *int `json:"queued,omitempty"`
 }
 
 type oidcStatusJSON struct {
@@ -72,7 +75,11 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		for _, u := range rt.Upstreams() {
-			out.Upstreams = append(out.Upstreams, upstreamJSON{Provider: u.Provider, Model: u.Model, InFlight: u.InFlight})
+			j := upstreamJSON{Provider: u.Provider, Model: u.Model, InFlight: u.InFlight}
+			if u.MaxConcurrency > 0 {
+				j.MaxConcurrency, j.Queued = u.MaxConcurrency, &u.Queued
+			}
+			out.Upstreams = append(out.Upstreams, j)
 		}
 	}
 	if h.d.OIDC != nil {

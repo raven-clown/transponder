@@ -895,6 +895,8 @@ components:
               provider: { type: string }
               model: { type: string, description: The model sent upstream. }
               in_flight: { type: integer, description: Attempts running now, from their start to the end of the answer or stream. }
+              max_concurrency: { type: integer, description: The target's cap. Absent for a target without one. }
+              queued: { type: integer, description: Calls on this replica waiting for a slot on this target. Present when the target has a cap. }
         oidc:
           type: object
           description: The identity provider's signing keys as this replica last read them. Absent when OIDC is off. Each replica fetches its own keys.
@@ -1039,6 +1041,10 @@ components:
           minimum: 1
           maximum: 1000
           description: The target's share of its tier. Left out means 1.
+        max_concurrency:
+          type: integer
+          minimum: 0
+          description: The most attempts that may run on this provider and model at once on each replica. A call that finds it full moves on to the next target. Left out or 0 means no cap.
 
     Route:
       type: object
@@ -1055,11 +1061,16 @@ components:
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
+        queue_timeout: { $ref: "#/components/schemas/QueueTimeout" }
         version: { type: integer }
         source: { type: string, enum: [api, file] }
         managed_by_file: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    QueueTimeout:
+      type: string
+      description: How long a call waits for a slot when every target of the route is at its max_concurrency, as a Go duration such as `20s`, at most `settings.request_timeout`. Left out or `0s` answers 429 `upstream_busy` at once. Written in any spelling Go reads, it is stored and shown in Go's own, so `20000ms` reads back as `20s`.
 
     RouteCreate:
       type: object
@@ -1073,6 +1084,7 @@ components:
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
+        queue_timeout: { $ref: "#/components/schemas/QueueTimeout" }
         position: { type: integer, minimum: 0 }
 
     RoutePatch:
@@ -1086,6 +1098,7 @@ components:
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
+        queue_timeout: { $ref: "#/components/schemas/QueueTimeout" }
         position: { type: integer, minimum: 0 }
 
     Budget:

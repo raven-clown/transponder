@@ -31,6 +31,8 @@ type Target struct {
 	Tier int
 	// Weight is how much of a tier's calls a target takes, relative to the others. Zero is 1.
 	Weight int
+	// MaxConcurrency caps the attempts running on the target. Zero is no cap.
+	MaxConcurrency int
 }
 
 // Route sends models matching Match, an exact name or a glob, to its targets in order, for the
@@ -39,6 +41,8 @@ type Route struct {
 	Match   string
 	Access  Access
 	Targets []Target
+	// QueueTimeout is how long a call waits for a slot when every target it has left is full.
+	QueueTimeout time.Duration
 }
 
 // Resolved is the target chosen for one call.
@@ -52,6 +56,7 @@ type Resolved struct {
 	// model and the route matches by wildcard. Metrics use it to keep such names off labels.
 	ModelFromCaller bool
 	Tier, Weight    int
+	MaxConcurrency  int
 }
 
 // Plan is the targets to try for one call, in order, and who may make the call.
@@ -59,6 +64,8 @@ type Plan struct {
 	Route   string
 	Access  Access
 	Targets []Resolved
+	// QueueTimeout is the route's wait for a slot when every target left is full.
+	QueueTimeout time.Duration
 }
 
 // Defaults for the cooldown of a target that keeps failing.
@@ -78,10 +85,17 @@ type health struct {
 	route string
 	// inflight is the number of attempts running on the target.
 	inflight int
+	// slots is the number of slots taken under the cap, cap the cap last asked for, and
+	// waiters the calls queued for a slot, first come first.
+	slots   int
+	cap     int
+	waiters []*waiter
 }
 
 // idle reports whether the entry holds nothing worth keeping once its cooldown is over.
-func (h *health) idle() bool { return h.inflight <= 0 && h.fails == 0 }
+func (h *health) idle() bool {
+	return h.inflight <= 0 && h.fails == 0 && h.slots <= 0 && len(h.waiters) == 0
+}
 
 // healthTable is the failure record and the running attempts of targets, which routers built
 // by a reload share.
@@ -190,7 +204,7 @@ func (r *Router) Plan(model string) (Plan, error) {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
 		}
-		p := Plan{Route: rt.Match, Access: rt.Access, Targets: make([]Resolved, 0, len(rt.Targets))}
+		p := Plan{Route: rt.Match, Access: rt.Access, Targets: make([]Resolved, 0, len(rt.Targets)), QueueTimeout: rt.QueueTimeout}
 		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved
 		var loadBuf [8]int
@@ -205,6 +219,7 @@ func (r *Router) Plan(model string) (Plan, error) {
 			res := Resolved{
 				Route: rt.Match, Provider: t.Provider, Type: t.Type, Free: t.Free, Model: up,
 				ModelFromCaller: t.Model == "" && wildcard, Tier: t.Tier, Weight: t.Weight,
+				MaxConcurrency: t.MaxConcurrency,
 			}
 			h, ok := r.health.m[healthKey(res)]
 			if ok && now.Before(h.until) {
@@ -318,7 +333,7 @@ func (tab *healthTable) entry(key targetKey, now time.Time) *health {
 	// kept.
 	if len(tab.m) >= maxHealth {
 		for k, e := range tab.m {
-			if !now.Before(e.until) && e.inflight <= 0 {
+			if !now.Before(e.until) && e.inflight <= 0 && e.slots <= 0 && len(e.waiters) == 0 {
 				delete(tab.m, k)
 			}
 		}
@@ -360,16 +375,20 @@ type Upstream struct {
 	Provider string
 	Model    string
 	InFlight int
+	// MaxConcurrency is the target's cap when it has one, and Queued the calls waiting for one
+	// of its slots.
+	MaxConcurrency int
+	Queued         int
 }
 
-// Upstreams returns the targets with attempts running or a failure on record, sorted by
-// provider and model. It is a copy.
+// Upstreams returns the targets with attempts running, slots taken, calls queued or a
+// failure on record, sorted by provider and model. It is a copy.
 func (r *Router) Upstreams() []Upstream {
 	tab := r.health
 	tab.mu.Lock()
 	out := make([]Upstream, 0, len(tab.m))
 	for k, h := range tab.m {
-		out = append(out, Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight})
+		out = append(out, Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight, MaxConcurrency: h.cap, Queued: len(h.waiters)})
 	}
 	tab.mu.Unlock()
 	slices.SortFunc(out, func(a, b Upstream) int {

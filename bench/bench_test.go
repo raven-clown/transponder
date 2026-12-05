@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/raven-clown/transponder/internal/config"
 )
 
 // TestMain lets the test binary stand in for a transponder binary, so run is tested end to end.
@@ -473,9 +475,33 @@ func TestRunSuiteRejects(t *testing.T) {
 	}
 }
 
+// The configs the suite writes load as the gateway reads them, and the pool one puts two capped
+// targets in one tier on every route.
+func TestGatewayConfigLoads(t *testing.T) {
+	for _, pool := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "transponder.yaml")
+		if err := os.WriteFile(path, []byte(gatewayConfig("127.0.0.1:0", filepath.Join(t.TempDir(), "t.db"), "http://a", "http://b", pool)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path, nil)
+		if err != nil {
+			t.Fatalf("pool %v: %v", pool, err)
+		}
+		for _, r := range cfg.Routes {
+			want := 1
+			if pool {
+				want = 2
+			}
+			if len(r.Targets) != want || (pool && (r.Targets[1].MaxConcurrency == 0 || r.Targets[1].Tier != 1 || r.QueueTimeout == 0)) {
+				t.Fatalf("pool %v: route %+v", pool, r)
+			}
+		}
+	}
+}
+
 func TestStartGatewayExits(t *testing.T) {
 	// The test binary without BENCH_FAKE_GATEWAY rejects --config and exits at once.
-	_, err := startGateway(t.Context(), os.Args[0], t.TempDir(), "http://a", "http://b", nil, io.Discard)
+	_, err := startGateway(t.Context(), os.Args[0], t.TempDir(), "http://a", "http://b", false, nil, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "exited before") {
 		t.Fatalf("err %v", err)
 	}

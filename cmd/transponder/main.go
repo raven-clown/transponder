@@ -458,13 +458,13 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 		if err != nil {
 			return nil, fmt.Errorf("route %q: %w", r.Match, err)
 		}
-		rt := router.Route{Match: r.Match, Access: access}
+		rt := router.Route{Match: r.Match, Access: access, QueueTimeout: r.QueueTimeout}
 		for _, t := range r.Targets {
 			target, ok := providers[t.Provider]
 			if !ok {
 				return nil, fmt.Errorf("route %q uses provider %q, which is not declared", r.Match, t.Provider)
 			}
-			target.Model, target.Tier, target.Weight = t.Model, t.Tier, t.Weight
+			target.Model, target.Tier, target.Weight, target.MaxConcurrency = t.Model, t.Tier, t.Weight, t.MaxConcurrency
 			rt.Targets = append(rt.Targets, target)
 		}
 		routes = append(routes, rt)

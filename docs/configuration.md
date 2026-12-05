@@ -110,6 +110,8 @@ Routes are tried in order and the first whose `match` fits the requested model w
 | `routes[].targets[].model` | the requested model | file only | The model to ask the provider for. |
 | `routes[].targets[].tier` | each target its own tier, in the order listed | file only | An integer of 1 or more. Lower tiers are tried first, and inside a tier the least busy target goes first. Set it on every target of the route or on none. |
 | `routes[].targets[].weight` | `1` | file only | From 1 to 1000: the target's share of its tier. A target with weight 2 is picked as if it had half the calls running that it has. |
+| `routes[].targets[].max_concurrency` | no cap | file only | The most attempts that may run on this provider and model at once, on each replica. A call that finds it full moves on to the next target without counting a failure against this one. `0` is no cap. |
+| `routes[].queue_timeout` | `0s` | file only | How long a call waits for a slot when every target it has left is full, at most `settings.request_timeout`. With `0s` it gets 429 `upstream_busy` at once. |
 
 A tier spreads calls across servers that serve the same model. Inside a tier the target with the lowest `(calls running + 1) / weight` goes first, ties at random. Calls running are counted per replica, per provider and upstream model, from the start of an attempt to the end of its answer or stream. A target in cooldown goes after every other target, whatever its tier. `GET /admin/v1/routes/resolve?model=` shows the order a model's targets would be tried in now, and `GET /admin/v1/status` lists the calls running on each target in `upstreams`.
 
@@ -124,6 +126,20 @@ routes:
       - {provider: gpu1, tier: 1, weight: 2}
       - {provider: gpu2, tier: 1}
       - {provider: openai, model: gpt-5-mini, tier: 2}
+```
+
+A cap keeps a server from taking more calls than it can batch. The slot is held from the start of an attempt to the end of its answer or stream, and given back however the attempt ends. When every target a call has left is full, the call waits up to `queue_timeout` for the first of them to free a slot, first in, first out on each replica; a call that waits is counted in `transponder_queued_requests` and its wait in `transponder_queue_wait_seconds`. If none frees one in time, the call gets 429 with `Retry-After: 1` and the code `upstream_busy`, unless a target failed on the way, in which case that failure is the answer. Caps are counted on each replica, so with three replicas and `max_concurrency: 16` a server can see 48 calls at once: divide the cap by the replicas.
+
+```yaml
+providers:
+  - {name: gpu1, type: vllm, base_url: "http://10.0.0.11:8000/v1"}
+  - {name: gpu2, type: vllm, base_url: "http://10.0.0.12:8000/v1"}
+routes:
+  - match: qwen3-32b
+    queue_timeout: 20s
+    targets:
+      - {provider: gpu1, tier: 1, max_concurrency: 16}
+      - {provider: gpu2, tier: 1, max_concurrency: 8}
 ```
 
 ## Calls to providers

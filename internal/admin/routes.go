@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/store"
@@ -19,6 +20,8 @@ type routeJSON struct {
 	Match    string       `json:"match"`
 	Allow    []string     `json:"allow"`
 	Targets  []targetBody `json:"targets"`
+	// QueueTimeout is left out when calls do not queue.
+	QueueTimeout string `json:"queue_timeout,omitempty"`
 	metaJSON
 }
 
@@ -31,14 +34,15 @@ func viewRoute(it store.ConfigItem) (any, error) {
 	if allow == nil {
 		allow = []string{}
 	}
-	return routeJSON{ID: it.ID, Position: it.Position, Match: b.Match, Allow: allow, Targets: b.Targets, metaJSON: metaOf(it)}, nil
+	return routeJSON{ID: it.ID, Position: it.Position, Match: b.Match, Allow: allow, Targets: b.Targets, QueueTimeout: b.QueueTimeout, metaJSON: metaOf(it)}, nil
 }
 
 type routeWrite struct {
-	Match    *string       `json:"match"`
-	Allow    *[]string     `json:"allow"`
-	Targets  *[]targetBody `json:"targets"`
-	Position *int64        `json:"position"`
+	Match        *string       `json:"match"`
+	Allow        *[]string     `json:"allow"`
+	Targets      *[]targetBody `json:"targets"`
+	Position     *int64        `json:"position"`
+	QueueTimeout *string       `json:"queue_timeout"`
 }
 
 func (h *handler) routeSpec() *itemSpec {
@@ -105,6 +109,19 @@ func applyRoute(it *store.ConfigItem, b routeBody, w routeWrite) error {
 	}
 	if w.Targets != nil {
 		b.Targets = *w.Targets
+	}
+	if w.QueueTimeout != nil {
+		b.QueueTimeout = ""
+		if *w.QueueTimeout != "" {
+			// Stored in Go's own spelling, so the body reads the same however it was written.
+			d, err := time.ParseDuration(*w.QueueTimeout)
+			if err != nil {
+				return invalid("queue_timeout", "queue_timeout must be a duration such as 20s")
+			}
+			if d != 0 {
+				b.QueueTimeout = d.String()
+			}
+		}
 	}
 	if w.Position != nil {
 		if *w.Position < 0 || *w.Position > maxPosition {

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -163,6 +164,7 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	profile := fs.String("profile", "", "scenario to profile through -pprof")
 	profileDir := fs.String("profile-dir", ".", "directory for the profiles")
 	logPath := fs.String("log", "", "file to keep the gateway's log in; it is thrown away by default")
+	pool := fs.Bool("pool", false, "give every route two targets in one tier with caps that never fill; needs a build from v0.3.6 on")
 	up := defaultUpstream()
 	upstreamFlags(fs, &up)
 	if err := fs.Parse(args); err != nil {
@@ -203,7 +205,7 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		defer func() { _ = f.Close() }()
 		logs = f
 	}
-	gw, err := startGateway(ctx, *bin, dir, slow, fast, env, logs)
+	gw, err := startGateway(ctx, *bin, dir, slow, fast, *pool, env, logs)
 	if err != nil {
 		return err
 	}
@@ -333,8 +335,22 @@ func (t *tail) String() string {
 
 // gatewayConfig routes slow-chat and slow-embed to an upstream with latency and quick-chat to
 // one without, and gives every caller a limits profile and a budget high enough never to bite,
-// so each call is checked and settled.
-func gatewayConfig(addr, db, slow, quick string) string {
+// so each call is checked and settled. With pool, each route has two targets on the same
+// upstream in one tier, with caps and a queue that never fill, so the least-busy order and the
+// slots are on the path of every call; only a build from v0.3.6 on reads that config.
+func gatewayConfig(addr, db, slow, quick string, pool bool) string {
+	routes := `routes:
+  - {match: slow-chat, targets: [{provider: slow, model: gpt-4o-mini}]}
+  - {match: quick-chat, targets: [{provider: quick, model: gpt-4o-mini}]}
+  - {match: slow-embed, targets: [{provider: slow, model: text-embedding-3-small}]}`
+	if pool {
+		routes = `  - {name: slow2, type: openai, base_url: ` + strconv.Quote(slow+"/v1") + `, api_key: bench}
+  - {name: quick2, type: openai, base_url: ` + strconv.Quote(quick+"/v1") + `, api_key: bench}
+routes:
+  - {match: slow-chat, queue_timeout: 5s, targets: [{provider: slow, model: gpt-4o-mini, tier: 1, max_concurrency: 100000}, {provider: slow2, model: gpt-4o-mini, tier: 1, max_concurrency: 100000}]}
+  - {match: quick-chat, queue_timeout: 5s, targets: [{provider: quick, model: gpt-4o-mini, tier: 1, max_concurrency: 100000}, {provider: quick2, model: gpt-4o-mini, tier: 1, max_concurrency: 100000}]}
+  - {match: slow-embed, queue_timeout: 5s, targets: [{provider: slow, model: text-embedding-3-small, tier: 1, max_concurrency: 100000}, {provider: slow2, model: text-embedding-3-small, tier: 1, max_concurrency: 100000}]}`
+	}
 	return fmt.Sprintf(`listen_addr: %q
 store:
   sqlite: %q
@@ -342,10 +358,7 @@ update_check: false
 providers:
   - {name: slow, type: openai, base_url: %q, api_key: bench}
   - {name: quick, type: openai, base_url: %q, api_key: bench}
-routes:
-  - {match: slow-chat, targets: [{provider: slow, model: gpt-4o-mini}]}
-  - {match: quick-chat, targets: [{provider: quick, model: gpt-4o-mini}]}
-  - {match: slow-embed, targets: [{provider: slow, model: text-embedding-3-small}]}
+%s
 profiles:
   - name: bench
     limits:
@@ -353,12 +366,12 @@ profiles:
       llm.tokens: {rate: 10000000000/m}
       llm.cost_usd: {per_day: 1000000}
 default_profile: bench
-`, addr, filepath.ToSlash(db), slow+"/v1", quick+"/v1")
+`, addr, filepath.ToSlash(db), slow+"/v1", quick+"/v1", routes)
 }
 
 // startGateway runs bin with a config in dir and waits until it answers, reading the admin key
 // it prints on its first start.
-func startGateway(ctx context.Context, bin, dir, slow, quick string, env []string, logs io.Writer) (*gateway, error) {
+func startGateway(ctx context.Context, bin, dir, slow, quick string, pool bool, env []string, logs io.Writer) (*gateway, error) {
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -369,7 +382,7 @@ func startGateway(ctx context.Context, bin, dir, slow, quick string, env []strin
 		return nil, err
 	}
 	path := filepath.Join(dir, "transponder.yaml")
-	if err := os.WriteFile(path, []byte(gatewayConfig(addr, filepath.Join(dir, "transponder.db"), slow, quick)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(gatewayConfig(addr, filepath.Join(dir, "transponder.db"), slow, quick, pool)), 0o600); err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, bin, "--config", path) //nolint:gosec // running the binary the caller named is the point

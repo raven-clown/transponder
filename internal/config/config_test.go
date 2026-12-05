@@ -414,6 +414,36 @@ func TestRouteTiersValidate(t *testing.T) {
 	}
 }
 
+func TestRouteConcurrencyValidate(t *testing.T) {
+	base := "providers:\n  - {name: gpu1, type: echo}\nsettings: {request_timeout: 1m}\nroutes:\n"
+	tests := []struct {
+		name  string
+		route string
+		want  string
+	}{
+		{name: "max_concurrency 0 is unset", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 0}]}\n"},
+		{name: "a cap and a queue", route: "  - {match: m, queue_timeout: 20s, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
+		{name: "queue as long as the request", route: "  - {match: m, queue_timeout: 1m, targets: [{provider: gpu1}]}\n"},
+		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 1 or more`},
+		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout must be from 0s to settings.request_timeout (1m0s)`},
+		{name: "negative queue", route: "  - {match: m, queue_timeout: -1s, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Load(writeFile(t, base+tt.route), nil)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %v does not contain %q (config %+v)", err, tt.want, cfg)
+			}
+		})
+	}
+}
+
 func TestLoadAcceptsACatchAllRouteLast(t *testing.T) {
 	body := "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: gpt-4o, targets: [{provider: e}]}\n  - {match: 'claude-*', targets: [{provider: e}]}\n  - {match: '*', targets: [{provider: e}]}\n"
 	if _, err := Load(writeFile(t, body), nil); err != nil {
