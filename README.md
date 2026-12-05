@@ -111,6 +111,13 @@ Where logs are shipped to a log store, keep the admin secret out of them: set `b
 docker run --rm -v transponder:/data ghcr.io/raven-clown/transponder:latest keys create --name admin --role admin
 ```
 
+The secret is on that command's stdout, and a Helm hook or CI job's stdout is collected like any other log. Capture it straight into a secret instead of letting it print, with the same `--config` and environment the gateway uses:
+
+```shell
+kubectl create secret generic transponder-admin \
+  --from-literal=key="$(transponder keys create --config /etc/transponder/transponder.yaml --name admin --role admin)"
+```
+
 Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell

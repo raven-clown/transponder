@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,7 +183,8 @@ func TestBootstrapAdmin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+			path := filepath.Join(t.TempDir(), "t.db")
+			db, err := sqlite.Open(ctx, path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +196,7 @@ func TestBootstrapAdmin(t *testing.T) {
 				}
 			}
 			var stderr, logs bytes.Buffer
-			cfg := &config.Bootstrap{BootstrapAdminKey: tt.bootstrap}
+			cfg := &config.Bootstrap{BootstrapAdminKey: tt.bootstrap, Store: config.Store{SQLite: path}}
 			if err := bootstrapAdmin(ctx, cfg, db, tt.oidc, slog.New(slog.NewJSONHandler(&logs, nil)), &stderr); err != nil {
 				t.Fatal(err)
 			}
@@ -204,7 +206,33 @@ func TestBootstrapAdmin(t *testing.T) {
 			if got := strings.Contains(logs.String(), "transponder keys create"); got != tt.wantLog {
 				t.Fatalf("hint logged = %v, want %v; logs %q", got, tt.wantLog, logs.String())
 			}
+			if !tt.wantLog {
+				return
+			}
+			var line struct{ Msg, Store string }
+			if err := json.Unmarshal(logs.Bytes(), &line); err != nil {
+				t.Fatal(err)
+			}
+			// Copying the hint without the gateway's config would write the key to another store.
+			if !strings.Contains(line.Msg, "--config <file>") || line.Store != "sqlite "+path {
+				t.Fatalf("hint %q, store %q", line.Msg, line.Store)
+			}
 		})
+	}
+}
+
+func TestStoreNameHidesThePostgresURL(t *testing.T) {
+	tests := []struct {
+		store config.Store
+		want  string
+	}{
+		{config.Store{SQLite: "/data/transponder.db"}, "sqlite /data/transponder.db"},
+		{config.Store{SQLite: "transponder.db", Postgres: (&url.URL{Scheme: "postgres", User: url.UserPassword("app", "pw"), Host: "db:5432", Path: "/tp"}).String()}, "postgres"},
+	}
+	for _, tt := range tests {
+		if got := storeName(&config.Bootstrap{Store: tt.store}); got != tt.want {
+			t.Errorf("storeName(%+v) = %q, want %q", tt.store, got, tt.want)
+		}
 	}
 }
 

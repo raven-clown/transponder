@@ -131,7 +131,17 @@ func bootstrapAdmin(ctx context.Context, cfg *config.Bootstrap, keys store.KeySt
 		return fmt.Errorf("checking for an admin key: %w", err)
 	}
 	if !has {
-		logger.InfoContext(ctx, "no admin key, and bootstrap_admin_key is false so none was made; make one with: transponder keys create --name admin --role admin")
+		// Without the gateway's own config the command would open another store.
+		logger.InfoContext(ctx, "no admin key, and bootstrap_admin_key is false so none was made; make one with the config file and environment this gateway started with: transponder keys create --config <file> --name admin --role admin",
+			"store", storeName(cfg))
 	}
 	return nil
+}
+
+// storeName says which store the key must go to, without the Postgres URL and its password.
+func storeName(cfg *config.Bootstrap) string {
+	if cfg.Store.Postgres != "" {
+		return "postgres"
+	}
+	return "sqlite " + cfg.Store.SQLite
 }
