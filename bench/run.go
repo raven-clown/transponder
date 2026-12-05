@@ -71,18 +71,19 @@ func embeddingsBody(model string) string {
 
 // scenarios is the suite: a floor straight to the upstream, each request path at a fixed
 // rate against an upstream with latency, and the most calls a second against one without.
-func scenarios(rate float64, concurrency int, up upstreamConfig) []scenario {
-	stream := up.Latency + time.Duration(up.Chunks+2)*up.Interval
-	// A Responses API stream sends eight events besides its text deltas.
-	responsesStream := up.Latency + time.Duration(up.Chunks+7)*up.Interval
+// slow is that upstream with latency, whose time on each call is taken off.
+func scenarios(rate float64, concurrency int, slow *upstream) []scenario {
+	latency := slow.cfg.Latency
+	stream := slow.streamTime(slow.events)
+	responsesStream := slow.streamTime(slow.responseEvents)
 	return []scenario{
-		{Name: "direct chat (floor)", Path: "/v1/chat/completions", Body: chatBody("slow-chat", false), Expect: "chat.completion", Rate: rate, Concurrency: concurrency, Upstream: up.Latency, Direct: true},
-		{Name: "chat", Path: "/v1/chat/completions", Body: chatBody("slow-chat", false), Expect: "chat.completion", Rate: rate, Concurrency: concurrency, Upstream: up.Latency},
+		{Name: "direct chat (floor)", Path: "/v1/chat/completions", Body: chatBody("slow-chat", false), Expect: "chat.completion", Rate: rate, Concurrency: concurrency, Upstream: latency, Direct: true},
+		{Name: "chat", Path: "/v1/chat/completions", Body: chatBody("slow-chat", false), Expect: "chat.completion", Rate: rate, Concurrency: concurrency, Upstream: latency},
 		{Name: "chat stream", Path: "/v1/chat/completions", Body: chatBody("slow-chat", true), Expect: "[DONE]", Rate: rate, Concurrency: concurrency, Upstream: stream},
 		{Name: "messages stream, translated", Path: "/v1/messages", Body: messagesBody("slow-chat"), Expect: "message_stop", Rate: rate, Concurrency: concurrency, Upstream: stream},
-		{Name: "responses", Path: "/v1/responses", Body: responsesBody("slow-chat", false), Expect: `"object":"response"`, Rate: rate, Concurrency: concurrency, Upstream: up.Latency},
+		{Name: "responses", Path: "/v1/responses", Body: responsesBody("slow-chat", false), Expect: `"object":"response"`, Rate: rate, Concurrency: concurrency, Upstream: latency},
 		{Name: "responses stream", Path: "/v1/responses", Body: responsesBody("slow-chat", true), Expect: "response.completed", Rate: rate, Concurrency: concurrency, Upstream: responsesStream},
-		{Name: "embeddings", Path: "/v1/embeddings", Body: embeddingsBody("slow-embed"), Expect: `"embedding"`, Rate: rate, Concurrency: concurrency, Upstream: up.Latency},
+		{Name: "embeddings", Path: "/v1/embeddings", Body: embeddingsBody("slow-embed"), Expect: `"embedding"`, Rate: rate, Concurrency: concurrency, Upstream: latency},
 		{Name: "chat, max throughput", Path: "/v1/chat/completions", Body: chatBody("quick-chat", false), Expect: "chat.completion", Concurrency: concurrency},
 		{Name: "chat stream, max throughput", Path: "/v1/chat/completions", Body: chatBody("quick-chat", true), Expect: "[DONE]", Concurrency: concurrency},
 	}
@@ -209,13 +210,21 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return errors.New("run: -count and -concurrency must be at least 1")
 	}
 
-	slow, err := startUpstream(ctx, up)
+	slowUp, err := newUpstream(up)
 	if err != nil {
 		return err
 	}
 	quick := up
 	quick.Latency, quick.Interval = 0, 0
-	fast, err := startUpstream(ctx, quick)
+	fastUp, err := newUpstream(quick)
+	if err != nil {
+		return err
+	}
+	slow, err := startUpstream(ctx, slowUp)
+	if err != nil {
+		return err
+	}
+	fast, err := startUpstream(ctx, fastUp)
 	if err != nil {
 		return err
 	}
@@ -249,7 +258,7 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	client := newClient(*concurrency)
 	runs := map[string][]row{}
-	all := selectScenarios(scenarios(*rate, *concurrency, up), *only, *skip)
+	all := selectScenarios(scenarios(*rate, *concurrency, slowUp), *only, *skip)
 	for range *count {
 		for _, s := range all {
 			base := gw.url
@@ -312,11 +321,7 @@ func writeTable(w io.Writer, rep report) {
 }
 
 // startUpstream serves a fake upstream on a free local port until ctx ends.
-func startUpstream(ctx context.Context, cfg upstreamConfig) (string, error) {
-	u, err := newUpstream(cfg)
-	if err != nil {
-		return "", err
-	}
+func startUpstream(ctx context.Context, u *upstream) (string, error) {
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", err
