@@ -331,6 +331,18 @@ func (g *gateway) authFailed(w http.ResponseWriter, r *http.Request, err error, 
 		g.d.Logger.WarnContext(r.Context(), "checking a token", "err", err)
 		w.Header().Set("Retry-After", "10")
 		writeError(w, http.StatusServiceUnavailable, "api_error", "auth_unavailable", "", "the identity provider could not be reached to check the token")
+	case errors.Is(err, auth.ErrStoreUnavailable):
+		// A caller who hung up is recorded as 499, like any other, so request metrics do
+		// not count it as a store outage.
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			g.d.Logger.DebugContext(r.Context(), "caller left while checking the credentials", "err", err)
+			w.WriteHeader(statusCallerGone)
+			return
+		}
+		// A store outage passes, so the caller is told to retry rather than shown a 500.
+		g.d.Logger.WarnContext(r.Context(), "checking an API key", "err", err)
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "api_error", "store_unavailable", "", "the key store could not be read to check the API key")
 	default:
 		g.d.Logger.ErrorContext(r.Context(), "authenticating", "err", err)
 		writeError(w, http.StatusInternalServerError, "api_error", "", "", "could not check the credentials")

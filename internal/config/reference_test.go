@@ -106,6 +106,11 @@ func literal(v reflect.Value) string {
 		return s
 	}
 	switch v.Kind() {
+	case reflect.Pointer:
+		// A pointer tells an unset key from its zero value; Load fills in the default.
+		if !v.IsNil() {
+			return literal(v.Elem())
+		}
 	case reflect.String:
 		return v.String()
 	case reflect.Bool:

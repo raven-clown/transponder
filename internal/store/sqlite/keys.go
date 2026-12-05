@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,10 +44,37 @@ func (db *DB) CreateKey(ctx context.Context, k store.APIKey) error {
 // KeyByHash returns the key whose secret hashes to hash.
 func (db *DB) KeyByHash(ctx context.Context, hash [32]byte) (store.APIKey, error) {
 	// A transaction is on the writer, where the statement prepared on the read pool cannot run.
+	var (
+		k   store.APIKey
+		err error
+	)
 	if tx, ok := ctx.Value(txKey{db}).(*sql.Tx); ok {
-		return scanKey(tx.QueryRowContext(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE hash = ?`, hash[:]))
+		k, err = scanKey(tx.QueryRowContext(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE hash = ?`, hash[:]))
+	} else {
+		k, err = scanKey(db.keyByHash.QueryRowContext(ctx, hash[:]))
 	}
-	return scanKey(db.keyByHash.QueryRowContext(ctx, hash[:]))
+	if err != nil && (db.closed.Load() || outage(err)) {
+		return store.APIKey{}, fmt.Errorf("%w: %w", store.ErrUnavailable, err)
+	}
+	return k, err
+}
+
+// outage reports whether err means the database could not be read for now, as opposed
+// to a broken row or query, which a retry would not fix.
+func outage(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, sql.ErrConnDone) || errors.Is(err, driver.ErrBadConn) {
+		return true
+	}
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Code() & 0xff {
+	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_NOMEM, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN:
+		return true
+	}
+	return false
 }
 
 // KeyByName returns orgID's key called name.

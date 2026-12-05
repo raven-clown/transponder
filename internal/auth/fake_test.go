@@ -11,6 +11,8 @@ import (
 type fakeKeys struct {
 	mu   sync.Mutex
 	keys []store.APIKey
+	// err, when set, is what every lookup fails with.
+	err error
 }
 
 func (f *fakeKeys) CreateKey(_ context.Context, k store.APIKey) error {
@@ -28,6 +30,9 @@ func (f *fakeKeys) CreateKey(_ context.Context, k store.APIKey) error {
 func (f *fakeKeys) KeyByHash(_ context.Context, h [32]byte) (store.APIKey, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.err != nil {
+		return store.APIKey{}, f.err
+	}
 	for _, e := range f.keys {
 		if e.Hash == h {
 			return e, nil

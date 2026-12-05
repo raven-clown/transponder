@@ -105,6 +105,26 @@ docker run -d --name transponder -p 8080:8080 -v transponder:/data ghcr.io/raven
 docker logs transponder
 ```
 
+Where logs are shipped to a log store, keep the admin secret out of them: set `bootstrap_admin_key: false` (`TRANSPONDER_BOOTSTRAP_ADMIN_KEY=false`) and make the key from a script or a Helm hook instead. `transponder keys create` opens the configured store, SQLite or Postgres, makes the key with a `cli` record in the audit log, and prints only the secret to stdout. With SQLite it refuses a database file that does not exist yet, so a wrong path cannot put the key in a new, empty database: run it after the gateway's first start, against the same volume:
+
+```shell
+docker run --rm -v transponder:/data ghcr.io/raven-clown/transponder:latest keys create --name admin --role admin
+```
+
+The secret is on that command's stdout, and a Helm hook or CI job's stdout is collected like any other log. Put it straight into a secret instead of letting it print, with the same `--config` and environment the gateway uses. In bash:
+
+```shell
+set -euo pipefail
+umask 077
+key_file=$(mktemp)
+trap 'rm -f "$key_file"' EXIT
+transponder keys create --config /etc/transponder/transponder.yaml --name admin --role admin | tr -d '\n' > "$key_file"
+test -s "$key_file"
+kubectl create secret generic transponder-admin --from-file=key="$key_file"
+```
+
+The key goes through a file only the job can read, so it is never on a command line, where `set -x` would echo it into the job log and the process list would show it. `pipefail` and `test -s` stop the script before `kubectl` when the key could not be made, so no empty secret is left behind, and `tr` drops the line break the command ends its output with, so a pod that reads the secret as an environment variable gets the key alone.
+
 Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell
@@ -218,12 +238,13 @@ flowchart TB
 | Cerebras `cerebras` | `openai` | `https://api.cerebras.ai/v1` | yes | URL, inline | yes | yes |
 | SiliconFlow `siliconflow` | `openai` | `https://api.siliconflow.com/v1` | yes | URL, inline | yes | yes |
 | Together AI `together` | `openai` | `https://api.together.xyz/v1` | yes | URL, inline | yes | yes |
-| built-in test provider `echo` | none | built in | no | ignored | yes | no |
+| built-in test provider `echo` | none | built in | yes | ignored | yes | no |
 
 - Every type serves chat, plain and streamed. A test builds every registered provider type and checks this table against what its adapter does, so the table cannot fall behind the code.
 - *Dialect* is the API the provider speaks. A caller of the same dialect is passed through with only `model` changed; any other is translated. `/v1/responses` goes only to `openai`-dialect targets.
 - *Embeddings* and *Responses API* say what transponder sends; whether a server has that endpoint is up to it. A target that answers 404, 405 or 501 to `/v1/responses` is skipped.
 - `base_url` overrides the default for any type: a self-hosted NIM is usually `http://localhost:8000/v1`, SiliconFlow in China is `https://api.siliconflow.cn/v1`, Moonshot AI in China is `https://api.moonshot.cn/v1`, and Cloudflare is your gateway's compatibility endpoint, `https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway_id>/compat`. llama.cpp's server listens on 8080 by default, as transponder does, so on one host move one of them.
+- `echo` calls nobody and answers `echo: ` and the last user message. To test an agent's tool loop without keys, offer it tools and send `/tool <name> <JSON object>` as the last user message, naming one of them: it answers with that tool call, `finish_reason: tool_calls` on `/v1/chat/completions` and a `tool_use` block on `/v1/messages`, streamed or not. When the last message is a tool result it answers `echo: ` and the result, so the loop ends. A `tool_choice` that forces a call is kept as a real provider keeps it: a named tool is always the one called, and `required` calls the first offered tool when the message names none, with `{}` as arguments unless the message gave them for that tool. Any other message, a tool that was not offered (named by the message or forced by `tool_choice`), arguments that are not a JSON object or `tool_choice: none` get the plain echo.
 - Local types (`ollama`, `vllm`, `llamacpp`, `lmstudio`, `echo`) count as free in usage records. Prices for the others are in [`internal/pricing/prices.yaml`](internal/pricing/prices.yaml); a model without a price is recorded as unpriced and counted in `transponder_unpriced_requests_total`.
 
 Missing one? A provider that speaks the OpenAI API is a twenty-line package and one line in the registry: see [Add a provider](docs/architecture.md#add-a-provider).
@@ -734,6 +755,7 @@ limits:
 - A change to the runtime config reaches every replica within 2 seconds, without a restart: each replica checks a version number in the database every 2 seconds and, when it moved, loads the whole config again and swaps it in. If the new config does not load, the old one keeps serving and the error is logged. Calls already running finish on the config they started with.
 - A concurrency slot belongs to the replica that took it. If that replica dies, its slots free themselves within 30 seconds.
 - If Postgres cannot be reached, `limits.on_store_error: local` (the default) counts in each replica with its share of every limit, the limit divided by the number of replicas seen in the last 30 seconds. `deny` answers 503 `overloaded` with `Retry-After: 1` instead.
+- A call with an API key needs the key looked up in the store, so while the store cannot be read, key callers get 503 `store_unavailable` with `Retry-After: 5` on every endpoint and the admin API. Callers with an OIDC token are checked without the store and keep being served.
 
 </details>
 

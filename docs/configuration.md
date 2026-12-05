@@ -50,6 +50,7 @@ transponder --config-test --config transponder.yaml
 | `--config-test` | Loads the config and builds every provider and route, prints `transponder: config ok` and exits 0, or prints the error and exits 1. |
 | `--version` | Prints the version, the commit and the build time. |
 | `--check-update` | Lists newer releases, how urgent each is, and which changes touch this config, then exits. It reads the public release list on GitHub and nothing else. |
+| `transponder keys create --config <file> --name <name> [--role admin\|viewer\|member] [--team <team>]...` | Creates an API key in the store the config names, with an audit record whose actor is `cli`, and prints only its secret to stdout, then exits 0. `--role` defaults to `member`, and `--team` may be given more than once. A name already in use, a bad name or a bad role prints an error to stderr and exits 1, and nothing is written. With SQLite, a database file that does not exist yet is refused the same way, naming the path, so a wrong `store.sqlite` cannot put the key in a new, empty database; start the gateway once first. Use it to make the first admin key from a script, with `bootstrap_admin_key: false`. |
 | `transponder secrets rotate --config <file>` | Seals every stored provider key again under `secrets_key`, for after `secrets_key` changed. See [Provider keys at rest](../README.md#provider-keys-at-rest). |
 
 ## Server
@@ -59,6 +60,7 @@ transponder --config-test --config transponder.yaml
 | `listen_addr` | `:8080` | `TRANSPONDER_LISTEN_ADDR` | Address of the gateway and the admin API. |
 | `ops_listen_addr` | none | `TRANSPONDER_OPS_LISTEN_ADDR` | A second address that also serves `/healthz`, `/readyz` and `/metrics`, where `/metrics` needs no key. Keep it inside your network. |
 | `settings.shutdown_delay` | `0s` | `TRANSPONDER_SETTINGS__SHUTDOWN_DELAY` | After a stop signal, how long `/readyz` answers 503 `{"status":"draining"}` on both ports while calls are still served, before the listener closes and open calls get 10 seconds to finish. Set it a little above how long your load balancer takes to drop an unready replica, such as `5s`. A second Ctrl+C stops at once. |
+| `bootstrap_admin_key` | `true` | `TRANSPONDER_BOOTSTRAP_ADMIN_KEY` | When the store has no usable admin key, start makes one and prints it once to stderr. With `false`, start makes none and logs one warning, shown at every `log_level` but `error`, saying to run `transponder keys create` with the gateway's config and naming the store, so no admin secret reaches a log pipeline. No key is printed either way when `auth.oidc.role_mapping` names an `admin`. |
 | `log_level` | `info` | `TRANSPONDER_LOG_LEVEL` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `update_check` | `false` | `TRANSPONDER_UPDATE_CHECK` | At start and once a day, logs one `update available` line when a newer release is out. Off by default. |
 | `log_requests` | `false` | `TRANSPONDER_LOG_REQUESTS` | Logs one `call` line per call, with its request id, endpoint, route, provider, model, status, duration, tokens, cost, user and key name. Never the prompt, the answer or a provider error. Off by default. |
