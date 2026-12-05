@@ -121,6 +121,9 @@ paths:
     patch:
       operationId: updateKey
       summary: Change a key's role, teams, expiry or disabled flag. Fields left out keep their value.
+      description: |
+        Disabling, expiring or demoting the last usable admin key is 409 `last_admin`, unless
+        `auth.oidc.role_mapping` names an `admin`.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -144,6 +147,9 @@ paths:
     delete:
       operationId: deleteKey
       summary: Delete a key. Calls made with it fail from then on.
+      description: |
+        Deleting the last usable admin key is 409 `last_admin`, unless
+        `auth.oidc.role_mapping` names an `admin`.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       responses:
@@ -777,7 +783,10 @@ components:
       description: |
         `version_conflict` when If-Match names another version, `managed_by_file` when the
         item comes from the YAML file, `already_exists` when the name is taken, `in_use` when
-        a provider is still used by a route.
+        a provider is still used by a route, `last_admin` when a key write would leave no
+        usable admin key (enabled and not expired). `last_admin` is only answered when
+        `auth.oidc.role_mapping` names no `admin`; with one, the identity provider is the way
+        in and the write is allowed. Nothing is written and no audit record is added.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

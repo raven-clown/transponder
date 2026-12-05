@@ -531,6 +531,7 @@ curl localhost:8080/v1/chat/completions -H "Authorization: Bearer $ID_TOKEN" \
 - Every caller has a role. A token gets the highest role its `roles_claim` values map to, and `member` when none does. An API key carries the role it was created with. `viewer` may read the admin API and `/metrics`, `admin` may also write, and every role may call the gateway.
 - The signing keys are fetched when the first token arrives and kept for an hour. A token naming a key transponder has not seen makes it read the keys again, at most once every 10 seconds, so made-up key ids cannot flood the identity provider. When the provider cannot be reached, keys already fetched keep working; with none yet, calls with a token get 503 `auth_unavailable` while API keys keep working, and `/readyz` reports `oidc`.
 - When `role_mapping` gives someone `admin`, the first start does not print an admin key, since that person can sign in instead.
+- Without such a mapping, the admin API refuses to delete, disable, expire or demote the last usable admin key, with 409 `last_admin`. With one, it allows it, because transponder cannot see whether anyone holds the mapped value. If nobody does, the identity provider is then the only way into the admin API, and a restart does not print a new key. The way back is to put someone in that group or role in the identity provider.
 - Each key can be set from the environment too, such as `TRANSPONDER_AUTH__OIDC__ISSUER`. `role_mapping` is a map, so it is set in the file.
 
 </details>
@@ -595,7 +596,7 @@ curl localhost:8080/admin/v1/audit -H "Authorization: Bearer $ADMIN_KEY"
 | Endpoint | What it does |
 |---|---|
 | `GET /status` | Version, uptime, store health, the config version served and whether the last reload failed |
-| `GET /keys`, `POST /keys`, `GET/PATCH/DELETE /keys/{name}`, `POST /keys/{name}/rotate` | API keys. A secret is returned once, when the key is made or rotated; the store keeps only its hash |
+| `GET /keys`, `POST /keys`, `GET/PATCH/DELETE /keys/{name}`, `POST /keys/{name}/rotate` | API keys. A secret is returned once, when the key is made or rotated; the store keeps only its hash. Deleting, disabling, expiring or demoting the last usable admin key is 409 `last_admin`, unless `role_mapping` names an `admin` |
 | `GET/POST /providers`, `GET/PATCH/DELETE /providers/{name}` | Providers. The API key is write-only: reads show `"api_key": {"set": true, "last4": "..."}`. Deleting one a route still uses is 409 `in_use` with the route ids |
 | `GET/POST /routes`, `GET/PATCH/DELETE /routes/{id}` | Routes, tried by `position`, lowest first. A new route without one goes last |
 | `GET/POST /budgets`, `GET/PATCH/DELETE /budgets/{id}` | Budgets: `subject`, `period` (`daily` or `monthly`) and `limit_usd` |

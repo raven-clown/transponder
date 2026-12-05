@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- The admin API refuses to delete, disable, expire or demote the last usable admin key with 409 `last_admin`: "this would leave no usable admin key; create another admin key first". Nothing is written and no audit record is added. The count is read in the write's own transaction, so two admins removing each other's keys at once cannot both pass. A store that has no usable admin key, and any setup where `auth.oidc.role_mapping` names an `admin`, is not affected; with such a mapping, deleting the last admin key leaves the identity provider as the only way in. Rotating a key is not affected (#182).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added
