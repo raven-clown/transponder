@@ -23,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/raven-clown/transponder/internal/limits"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/router"
 )
@@ -249,8 +250,10 @@ type Route struct {
 	Match string `yaml:"match"`
 	// Allow lists who may use the route: user:<id>, team:<name>, key:<name> or role:<role>.
 	// Empty lets every authenticated caller in.
-	Allow   []string `yaml:"allow"`
-	Targets []Target `yaml:"targets"`
+	Allow []string `yaml:"allow"`
+	// Params sets defaults and bounds for sampling and length fields of the route's calls.
+	Params  params.Config `yaml:"params"`
+	Targets []Target      `yaml:"targets"`
 }
 
 // Target is one provider a route may use. An empty Model keeps the requested model.
@@ -612,6 +615,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			return fmt.Errorf("config: route %q has no targets", r.Match)
 		}
 		if _, err := router.ParseAccess(r.Allow); err != nil {
+			return fmt.Errorf("config: route %q: %w", r.Match, err)
+		}
+		if _, err := params.Compile(r.Params); err != nil {
 			return fmt.Errorf("config: route %q: %w", r.Match, err)
 		}
 		for _, t := range r.Targets {
