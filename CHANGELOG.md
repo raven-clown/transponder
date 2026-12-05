@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added
