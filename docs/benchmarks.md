@@ -253,16 +253,16 @@ go run ./bench run -bin ./transponder -only responses -count 3  # the two Respon
 
 ### Go benchmarks
 
-Median of six runs, Go 1.26.11, measured while other work was running, so compare the rows with each other:
+Median of six runs, Go 1.27.4, on the same quiet machine as the load rows. The other Go benchmark tables on this page use Go 1.26.11, so compare these rows with each other:
 
 | Benchmark | Time | B/op | allocs |
 |---|---:|---:|---:|
-| `ParseResponseUsage` (the usage of a plain answer) | 9.7 µs | 1,640 | 16 |
-| `ParseUsage` (chat, for comparison) | 7.9 µs | 352 | 9 |
-| `ResponseStream` (every event of one stream, 32 deltas) | 133 µs | 25.4 KiB | 423 |
-| `ChunkUsage` (every chunk of one chat stream, for comparison) | 82 µs | 14.5 KiB | 324 |
+| `ParseResponseUsage` (the usage of a plain answer) | 2.8 µs | 1,217 | 7 |
+| `ParseUsage` (chat, for comparison) | 1.6 µs | 56 | 2 |
+| `ResponseStream` (every event of one stream, 32 deltas) | 35.8 µs | 9.2 KiB | 131 |
+| `ChunkUsage` (every chunk of one chat stream, for comparison) | 26.2 µs | 5.2 KiB | 107 |
 
-`ResponseStream` decodes every event to read its type and keeps the text deltas for the estimate used when a provider sends no usage, where the chat relay looks for usage in each chunk. At 500 streams a second that is under 7% of one core.
+`ResponseStream` decodes every event to read its type and keeps the text deltas for the estimate used when a provider sends no usage, where the chat relay looks for usage in each chunk. At 500 streams a second that is under 2% of one core.
 
 ## Baseline: v0.2.4 and v0.3.0 before tuning
 
