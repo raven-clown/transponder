@@ -463,7 +463,7 @@ func TestDemoBatchCallsAMinute(t *testing.T) {
 	}
 	want := fmt.Sprintf("about %d", int(math.Round(float64(60*rate*batch)/float64(total))))
 	for _, name := range []string{"README.md", "transponder.yaml"} {
-		b, err := os.ReadFile(filepath.Join("..", name))
+		b, err := os.ReadFile(filepath.Join("..", name)) //nolint:gosec // one of the two names above
 		if err != nil {
 			t.Fatal(err)
 		}
