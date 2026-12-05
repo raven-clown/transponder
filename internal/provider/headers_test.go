@@ -153,6 +153,11 @@ func TestCheckRedirect(t *testing.T) {
 		{"https to http", "http://api.example.com/v1", []*http.Request{req("https://api.example.com/v1")}, false},
 		{"another host", "https://other.example.com/v1", []*http.Request{req("https://api.example.com/v1")}, false},
 		{"another port", "https://api.example.com:8443/v1", []*http.Request{req("https://api.example.com/v1")}, false},
+		{"the default port written out", "https://api.example.com:443/v1", []*http.Request{req("https://api.example.com/v1")}, true},
+		{"the default port left out", "https://api.example.com/v1", []*http.Request{req("https://api.example.com:443/v1")}, true},
+		{"http on 80 to https on 443, written out", "https://api.example.com:443/v1", []*http.Request{req("http://api.example.com:80/v1")}, true},
+		{"http on another port to https", "https://api.example.com/v1", []*http.Request{req("http://api.example.com:8080/v1")}, false},
+		{"http to https on another port", "https://api.example.com:8443/v1", []*http.Request{req("http://api.example.com/v1")}, false},
 		{"host case differs", "https://API.example.com/v2", []*http.Request{req("https://api.example.com/v1")}, true},
 		{"too many", "https://api.example.com/v2", many, false},
 	} {

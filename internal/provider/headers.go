@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -134,7 +135,8 @@ const maxRedirects = 10
 // headers, such as a provider's extra headers, to any host and follows https to http, so a
 // redirect could carry them, and the api_key, somewhere else or in the clear. A redirect to
 // another host or port, or from https to http, is refused, and the call fails like an
-// unreachable upstream.
+// unreachable upstream. Ports are compared with each scheme's default filled in, and the one
+// move between ports allowed is the upgrade from http on 80 to https on 443.
 func CheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
@@ -143,8 +145,23 @@ func CheckRedirect(req *http.Request, via []*http.Request) error {
 	if prev.Scheme == "https" && req.URL.Scheme != "https" {
 		return fmt.Errorf("refused a redirect from https to %s", req.URL.Scheme)
 	}
-	if !strings.EqualFold(req.URL.Hostname(), prev.Hostname()) || req.URL.Port() != prev.Port() {
+	from, to := effectivePort(prev), effectivePort(req.URL)
+	upgrade := prev.Scheme == "http" && req.URL.Scheme == "https" && from == "80" && to == "443"
+	if !strings.EqualFold(req.URL.Hostname(), prev.Hostname()) || (from != to && !upgrade) {
 		return errors.New("refused a redirect to another host")
 	}
 	return nil
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch u.Scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
