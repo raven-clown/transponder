@@ -29,6 +29,11 @@ func TestCheckHeaders(t *testing.T) {
 		{"request id", map[string]string{"X-Request-Id": "r"}, "is set by transponder"},
 		{"host", map[string]string{"Host": "evil.example"}, "is set by transponder"},
 		{"content length", map[string]string{"Content-Length": "1"}, "is set by transponder"},
+		{"accept encoding", map[string]string{"Accept-Encoding": "gzip"}, "is set by transponder"},
+		{"te", map[string]string{"TE": "trailers"}, "is set by transponder"},
+		{"upgrade", map[string]string{"Upgrade": "h2c"}, "is set by transponder"},
+		{"proxy authorization", map[string]string{"Proxy-Authorization": "Basic x"}, "is set by transponder"},
+		{"anthropic beta", map[string]string{"anthropic-beta": "prompt-caching-2024-07-31"}, ""},
 		{"space in name", map[string]string{"X Title": "v"}, `"X Title" is not a valid header name`},
 		{"colon in name", map[string]string{"X-A:": "v"}, "is not a valid header name"},
 		{"empty name", map[string]string{"": "v"}, "is not a valid header name"},
@@ -81,6 +86,37 @@ func TestWithHeadersSendsThem(t *testing.T) {
 	}
 	if len(own) != 1 {
 		t.Errorf("the adapter's headers were changed: %v", own)
+	}
+}
+
+// TestWithHeadersKeepsTheRequestsOwn checks a configured header fills in a header only when
+// the call does not carry it, so a caller's anthropic-beta forwarded by the adapter wins.
+func TestWithHeadersKeepsTheRequestsOwn(t *testing.T) {
+	got := make(chan http.Header, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Clone()
+	}))
+	defer srv.Close()
+	client := WithHeaders(srv.Client(), map[string]string{"anthropic-beta": "from-config", "X-Title": "app"})
+	for _, tt := range []struct {
+		name string
+		own  http.Header
+		want string
+	}{
+		{"the call sends its own", http.Header{"Anthropic-Beta": {"from-caller"}}, "from-caller"},
+		{"the call sends none", http.Header{}, "from-config"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := Send(context.Background(), client, "p", srv.URL, []byte("{}"), tt.own, http.Header{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			h := <-got
+			if v := h.Values("Anthropic-Beta"); len(v) != 1 || v[0] != tt.want || h.Get("X-Title") != "app" {
+				t.Fatalf("anthropic-beta %v, x-title %q; want %q", v, h.Get("X-Title"), tt.want)
+			}
+		})
 	}
 }
 

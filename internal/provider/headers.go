@@ -8,18 +8,26 @@ import (
 	"strings"
 )
 
-// reservedHeaders are set by an adapter, by Send or by Go itself. A configured header of one
-// of these names would break auth or the request, so it is refused instead of overriding it.
+// reservedHeaders are set by an adapter, by Send or by Go's transport, or change how the
+// connection or body is handled. A configured header of one of these names would break auth
+// or the request, such as Accept-Encoding turning off Go's gzip handling, so it is refused.
 var reservedHeaders = map[string]bool{
-	"Authorization":     true,
-	"X-Api-Key":         true,
-	"X-Goog-Api-Key":    true,
-	"Anthropic-Version": true,
-	"Content-Type":      true,
-	"Content-Length":    true,
-	"Transfer-Encoding": true,
-	"Connection":        true,
-	"Host":              true,
+	"Authorization":       true,
+	"X-Api-Key":           true,
+	"X-Goog-Api-Key":      true,
+	"Anthropic-Version":   true,
+	"Content-Type":        true,
+	"Content-Length":      true,
+	"Transfer-Encoding":   true,
+	"Accept-Encoding":     true,
+	"Connection":          true,
+	"Keep-Alive":          true,
+	"Proxy-Connection":    true,
+	"Proxy-Authorization": true,
+	"Te":                  true,
+	"Trailer":             true,
+	"Upgrade":             true,
+	"Host":                true,
 }
 
 func init() {
@@ -79,9 +87,10 @@ func validHeaderValue(s string) bool {
 	return true
 }
 
-// WithHeaders returns a client that sends headers on every request, next to the ones its
-// caller sets, and otherwise works as c. Without headers it returns c itself, so a provider
-// without them pays nothing.
+// WithHeaders returns a client that sends headers on every request that does not already
+// carry one of the same name, and otherwise works as c, so a header the adapter forwards
+// from the caller, such as anthropic-beta, wins over the configured one. Without headers it
+// returns c itself, so a provider without them pays nothing.
 func WithHeaders(c *http.Client, headers map[string]string) *http.Client {
 	if len(headers) == 0 {
 		return c
@@ -111,7 +120,9 @@ type headerTransport struct {
 func (t *headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	for k, v := range t.headers {
-		r.Header[k] = v
+		if _, ok := r.Header[k]; !ok {
+			r.Header[k] = v
+		}
 	}
 	return t.base.RoundTrip(r)
 }

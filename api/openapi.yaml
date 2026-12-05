@@ -971,11 +971,13 @@ components:
         headers:
           type: [object, "null"]
           description: >-
-            Headers sent on every call to the provider, such as cf-aig-authorization for an authenticated
-            Cloudflare AI Gateway. Each value is sealed with secrets_key before it is stored. A name must be
-            an HTTP token, given once whatever its case, and not one transponder sets itself, such as
-            Authorization, x-api-key, anthropic-version, Content-Type or a trace header; a value may not
-            hold a line break.
+            Headers sent on every call to the provider that does not already carry one of the same name,
+            such as cf-aig-authorization for an authenticated Cloudflare AI Gateway. Each value is sealed
+            with secrets_key before it is stored. A name must be an HTTP token, given once whatever its
+            case, and not one transponder or Go's HTTP client sets itself, such as Authorization,
+            x-api-key, anthropic-version, Content-Type, Accept-Encoding or a trace header; a value may not
+            hold a line break. A version before 0.3.6 cannot read a provider stored with headers, so
+            remove them before going back to one.
           additionalProperties: { type: string }
 
     ProviderPatch:

@@ -13,7 +13,8 @@ import (
 
 // sealedProvider is what the secret of a provider made through the API holds. Without headers
 // it is the sealed api_key alone, as before headers existed, so a row without them reads the
-// same on an older replica. With headers it is this struct as JSON. A sealed value starts with
+// same on an older version. With headers it is this struct as JSON, which an older version
+// cannot open, so the docs say to remove such headers before going back to one. A sealed value starts with
 // "v1.", so a secret that starts with "{" is always the JSON form.
 type sealedProvider struct {
 	APIKey string `json:"api_key,omitempty"`

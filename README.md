@@ -636,6 +636,7 @@ openssl rand -base64 32
 - With Postgres, set the same `secrets_key` on every replica. Without one, a provider can be added without a key, and one with a key is refused with 400 `secrets_key_missing`.
 - Changing a provider's `type` or `base_url` needs its `api_key` and `headers` sent again (or `null` to drop them), so a stored key or header is never sent to a new host by someone who has not seen it.
 - Keys and headers of providers declared in the YAML file stay in the file and are not stored.
+- A version before 0.3.6 cannot read a provider whose headers were set through the admin API, and refuses to start. Upgrade every replica before adding such headers, and remove them (`"headers": null`) before going back.
 
 To change `secrets_key`, keep the old one readable while the stored keys are sealed again:
 
