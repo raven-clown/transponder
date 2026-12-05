@@ -598,7 +598,7 @@ curl localhost:8080/admin/v1/audit -H "Authorization: Bearer $ADMIN_KEY"
 |---|---|
 | `GET /status` | Version, uptime, store health, the config version served and whether the last reload failed |
 | `GET /keys`, `POST /keys`, `GET/PATCH/DELETE /keys/{name}`, `POST /keys/{name}/rotate` | API keys. A secret is returned once, when the key is made or rotated; the store keeps only its hash |
-| `GET/POST /providers`, `GET/PATCH/DELETE /providers/{name}` | Providers. The API key is write-only: reads show `"api_key": {"set": true, "last4": "..."}`. Deleting one a route still uses is 409 `in_use` with the route ids |
+| `GET/POST /providers`, `GET/PATCH/DELETE /providers/{name}` | Providers. The API key and header values are write-only: reads show `"api_key": {"set": true, "last4": "..."}` and `"headers": {"cf-aig-authorization": {"set": true, "last4": "..."}}`. Deleting one a route still uses is 409 `in_use` with the route ids |
 | `GET/POST /routes`, `GET/PATCH/DELETE /routes/{id}` | Routes, tried by `position`, lowest first. A new route without one goes last |
 | `GET/POST /budgets`, `GET/PATCH/DELETE /budgets/{id}` | Budgets: `subject`, `period` (`daily` or `monthly`) and `limit_usd` |
 | `GET/POST /profiles`, `GET/PATCH/DELETE /profiles/{name}` | Limit profiles: `limits` in the shared profile format, the `subjects` bound to it, and whether it is the `default` |
