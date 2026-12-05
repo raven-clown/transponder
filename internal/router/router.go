@@ -184,8 +184,22 @@ func (r *Router) settings() (failures int, cooldown time.Duration, now time.Time
 
 // Plan returns the targets of the first route matching model: by tier, lowest first, and
 // inside a tier the least busy for its weight first. Targets in cooldown come last, so they
-// are only tried once the others have failed.
+// are only tried once the others have failed. It is a look at the order and counts nothing;
+// a call uses Claim.
 func (r *Router) Plan(model string) (Plan, error) {
+	p, _, err := r.plan(model, false)
+	return p, err
+}
+
+// Claim plans a call as Plan does and counts it as running on the plan's first target at once,
+// under the same lock as the order, so calls planned at the same moment spread out instead of
+// all seeing the same counts. end gives the count back; the first attempt on that target takes
+// it over instead of calling Begin. It may be called more than once.
+func (r *Router) Claim(model string) (Plan, func(), error) {
+	return r.plan(model, true)
+}
+
+func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 	for i, rt := range r.routes {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
@@ -220,14 +234,20 @@ func (r *Router) Plan(model string) (Plan, error) {
 				loads = append(loads, n)
 			}
 		}
-		r.health.mu.Unlock()
 		if pooled {
 			r.leastBusy(p.Targets, loads)
 		}
 		p.Targets = append(p.Targets, cooling...)
-		return p, nil
+		end := func() {}
+		if claim {
+			key := healthKey(p.Targets[0])
+			r.health.entry(key, now).inflight++
+			end = r.health.ender(key)
+		}
+		r.health.mu.Unlock()
+		return p, end, nil
 	}
-	return Plan{}, ErrNoRoute
+	return Plan{}, nil, ErrNoRoute
 }
 
 // leastBusy sorts each tier of targets, which come sorted by tier, by (in flight + 1) / weight,
@@ -338,21 +358,23 @@ func (r *Router) Begin(t Resolved) (end func()) {
 	tab.mu.Lock()
 	tab.entry(key, now).inflight++
 	tab.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			tab.mu.Lock()
-			defer tab.mu.Unlock()
-			h := tab.m[key]
-			if h == nil {
-				return
-			}
-			h.inflight--
-			if h.idle() {
-				delete(tab.m, key)
-			}
-		})
-	}
+	return tab.ender(key)
+}
+
+// ender returns the function that takes one running attempt off key, once.
+func (tab *healthTable) ender(key targetKey) func() {
+	return sync.OnceFunc(func() {
+		tab.mu.Lock()
+		defer tab.mu.Unlock()
+		h := tab.m[key]
+		if h == nil {
+			return
+		}
+		h.inflight--
+		if h.idle() {
+			delete(tab.m, key)
+		}
+	})
 }
 
 // Upstream is one provider and model this replica has seen, with the attempts running on it.

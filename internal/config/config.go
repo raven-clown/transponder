@@ -302,6 +302,14 @@ func checkTiers(r Route) error {
 	if tiers > 0 && tiers < len(r.Targets) {
 		return fmt.Errorf("config: route %q: set tier on every target or on none", r.Match)
 	}
+	if tiers == 0 {
+		// Without tiers every target is a tier of its own, where a weight would do nothing.
+		for i, t := range r.Targets {
+			if t.Weight != nil {
+				return fmt.Errorf("config: route %q: targets[%d].weight needs tier on every target of the route", r.Match, i)
+			}
+		}
+	}
 	return nil
 }
 

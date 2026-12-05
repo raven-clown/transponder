@@ -894,7 +894,7 @@ components:
             properties:
               provider: { type: string }
               model: { type: string, description: The model sent upstream. }
-              in_flight: { type: integer, description: Attempts running now, from their start to the end of the answer or stream. }
+              in_flight: { type: integer, description: "Calls running now, to the end of the answer or stream: on a call's first target from when it was planned, on a later one from the start of that attempt." }
         oidc:
           type: object
           description: The identity provider's signing keys as this replica last read them. Absent when OIDC is off. Each replica fetches its own keys.
@@ -1038,7 +1038,7 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
-          description: The target's share of the calls running at once in its tier, so calls that never overlap all go to the heaviest target. Left out means 1; 0 is refused with 400 `invalid_config`.
+          description: The target's share of the calls running at once in its tier, so calls that never overlap all go to the heaviest target. Left out means 1; 0, or a weight on a route without tiers, is refused with 400 `invalid_config`.
 
     Route:
       type: object

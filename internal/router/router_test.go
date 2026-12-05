@@ -478,6 +478,48 @@ func TestPlanWeightSharesConcurrentCalls(t *testing.T) {
 	}
 }
 
+// Calls planned at the same moment, before any attempt has begun, see each other: Claim counts
+// the first target of each plan as running while it orders the next.
+func TestClaimSpreadsABurst(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1}}}})
+	const calls = 30
+	start := make(chan struct{})
+	type claimed struct {
+		name string
+		end  func()
+	}
+	got := make(chan claimed, calls)
+	for range calls {
+		go func() {
+			<-start
+			p, end, err := r.Claim("m")
+			if err != nil {
+				t.Error(err)
+			}
+			got <- claimed{p.Targets[0].Provider.Name(), end}
+		}()
+	}
+	close(start)
+	counts := map[string]int{}
+	var ends []func()
+	for range calls {
+		c := <-got
+		counts[c.name]++
+		ends = append(ends, c.end)
+	}
+	if counts["gpu1"] != 20 || counts["gpu2"] != 10 {
+		t.Fatalf("a burst of %d calls went %v, want 20 and 10", calls, counts)
+	}
+	for _, end := range ends {
+		end()
+		end()
+	}
+	if got := r.Upstreams(); len(got) != 0 {
+		t.Fatalf("upstreams after every claim ended: %+v", got)
+	}
+}
+
 func TestBeginEnd(t *testing.T) {
 	a := echo.New("a")
 	routes := []Route{{Match: "m", Targets: []Target{{Provider: a}}}}

@@ -265,6 +265,8 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	if !g.resolve(c, peek.Model) {
 		return
 	}
+	// Counting tokens is not a call on the target, so it is not counted as running.
+	c.unclaim()
 	// Counting goes to the first target of the route that speaks Anthropic.
 	var n provider.Native
 	native := false

@@ -389,7 +389,9 @@ func TestRouteTiersValidate(t *testing.T) {
 		{name: "weight above 1000", cfg: pool(Target{Provider: "gpu1", Weight: new(1001)}), want: `route "qwen3-32b": targets[0].weight`},
 		{name: "weight 0", cfg: pool(Target{Provider: "gpu1", Weight: new(0)}), want: `route "qwen3-32b": targets[0].weight must be from 1 to 1000`},
 		{name: "negative weight", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: new(-2)}), want: `route "qwen3-32b": targets[1].weight`},
-		{name: "no tiers", cfg: pool(Target{Provider: "gpu1", Weight: new(2)}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
+		{name: "weight without tiers", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: new(2)}),
+			want: `route "qwen3-32b": targets[1].weight needs tier on every target of the route`},
+		{name: "no tiers", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
 		{name: "every target has a tier", cfg: pool(Target{Provider: "gpu1", Tier: new(1), Weight: new(2)}, Target{Provider: "gpu2", Tier: new(1), Weight: new(1000)}, Target{Provider: "cloud", Tier: new(2)})},
 	}
 	for _, tt := range tests {
