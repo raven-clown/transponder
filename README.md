@@ -105,7 +105,7 @@ docker run -d --name transponder -p 8080:8080 -v transponder:/data ghcr.io/raven
 docker logs transponder
 ```
 
-Where logs are shipped to a log store, keep the admin secret out of them: set `bootstrap_admin_key: false` (`TRANSPONDER_BOOTSTRAP_ADMIN_KEY=false`) and make the key from a script or a Helm hook instead. `transponder keys create` opens the configured store, SQLite or Postgres, makes the key with a `cli` record in the audit log, and prints only the secret to stdout:
+Where logs are shipped to a log store, keep the admin secret out of them: set `bootstrap_admin_key: false` (`TRANSPONDER_BOOTSTRAP_ADMIN_KEY=false`) and make the key from a script or a Helm hook instead. `transponder keys create` opens the configured store, SQLite or Postgres, makes the key with a `cli` record in the audit log, and prints only the secret to stdout. With SQLite it refuses a database file that does not exist yet, so a wrong path cannot put the key in a new, empty database: run it after the gateway's first start, against the same volume:
 
 ```shell
 docker run --rm -v transponder:/data ghcr.io/raven-clown/transponder:latest keys create --name admin --role admin

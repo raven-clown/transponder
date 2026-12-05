@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -21,7 +22,8 @@ const keysHelp = `usage: transponder keys create --name NAME [--config FILE] [--
 
 Creates an API key in the store the config names and prints its secret to stdout, and nothing
 else. The secret is shown only this once. --role defaults to member, and --team may be given
-more than once. The audit log records the key as made by cli.
+more than once. The audit log records the key as made by cli. With SQLite, the database must
+exist already: start transponder once with the same config first.
 `
 
 // cliActor is the audit actor of a key made from the command line.
@@ -85,6 +87,13 @@ func createKey(ctx context.Context, cfg *config.Bootstrap, name, role string, te
 	}
 	if len(teams) == 0 {
 		teams = nil
+	}
+	// Opening SQLite creates the file, so a wrong path would get the key in a new, empty
+	// database and the secret would fail against the real one.
+	if cfg.Store.Postgres == "" {
+		if _, err := os.Stat(cfg.Store.SQLite); errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("no SQLite database at %s; point store.sqlite at the gateway's database, or start transponder once with this config to create it", cfg.Store.SQLite)
+		}
 	}
 	db, err := openStore(ctx, cfg.Store)
 	if err != nil {

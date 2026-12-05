@@ -26,7 +26,14 @@ import (
 func TestKeysCreate(t *testing.T) {
 	tests := map[string]func(t *testing.T) string{
 		"sqlite": func(t *testing.T) string {
-			return fmt.Sprintf("store:\n  sqlite: %q\n", filepath.Join(t.TempDir(), "transponder.db"))
+			// The gateway made the database on its first start.
+			path := filepath.Join(t.TempDir(), "transponder.db")
+			db, err := sqlite.Open(context.Background(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
+			return fmt.Sprintf("store:\n  sqlite: %q\n", path)
 		},
 		"postgres": func(t *testing.T) string {
 			return fmt.Sprintf("store:\n  postgres: %q\n", pgtest.DSN(t))
@@ -118,6 +125,25 @@ func testKeysCreate(t *testing.T, storeYAML string) {
 	}
 	if recs, _ := db.ListAudit(ctx, store.AuditQuery{OrgID: store.DefaultOrg, Limit: 10}); len(recs) != 1 {
 		t.Fatalf("audit records %d, want 1", len(recs))
+	}
+}
+
+// TestKeysCreateNeedsTheDatabase checks that a SQLite path the gateway never used is refused:
+// a key written to a new, empty database would fail with 401 against the real one.
+func TestKeysCreateNeedsTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "elsewhere.db")
+	cfgPath := filepath.Join(dir, "transponder.yaml")
+	if err := os.WriteFile(cfgPath, fmt.Appendf(nil, "store:\n  sqlite: %q\n", missing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"keys", "create", "--config", cfgPath, "--name", "admin", "--role", "admin"}, &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), missing) || !strings.Contains(stderr.String(), "no SQLite database") {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("the database was created: %v", err)
 	}
 }
 
