@@ -143,18 +143,33 @@ func TestParamsTranslated(t *testing.T) {
 }
 
 func TestParamsKeepThinkingUnderMaxTokens(t *testing.T) {
-	up, srv := capture(t, anAnswer)
-	route := withParams(t, anthropicRoute("*", "", srv), params.Config{"max_tokens": {Max: 4096}})
-	e := setupRoutes(t, []router.Route{route})
-	res := e.messages(t, nil, `{"model":"m","max_tokens":16000,"thinking":{"type":"enabled","budget_tokens":8000},"messages":[{"role":"user","content":"x"}]}`)
-	if res.status != http.StatusOK {
-		t.Fatalf("status %d: %s", res.status, res.body)
+	cases := []struct {
+		name       string
+		max        int
+		wantMax    string
+		wantBudget int // zero when thinking is dropped
+	}{
+		{"budget lowered to fit", 4096, "4096", 4095},
+		// Anthropic refuses a budget under 1024, so thinking goes.
+		{"thinking dropped", 1000, "1000", 0},
 	}
-	var thinking struct {
-		BudgetTokens int `json:"budget_tokens"`
-	}
-	_ = json.Unmarshal([]byte(up.field("thinking")), &thinking)
-	if up.field("max_tokens") != "4096" || thinking.BudgetTokens != 4095 {
-		t.Fatalf("max_tokens %s, thinking %s upstream", up.field("max_tokens"), up.field("thinking"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			up, srv := capture(t, anAnswer)
+			route := withParams(t, anthropicRoute("*", "", srv), params.Config{"max_tokens": {Max: tc.max}})
+			e := setupRoutes(t, []router.Route{route})
+			res := e.messages(t, nil, `{"model":"m","max_tokens":16000,"thinking":{"type":"enabled","budget_tokens":8000},"messages":[{"role":"user","content":"x"}]}`)
+			if res.status != http.StatusOK {
+				t.Fatalf("status %d: %s", res.status, res.body)
+			}
+			thinking := up.field("thinking")
+			var got struct {
+				BudgetTokens int `json:"budget_tokens"`
+			}
+			_ = json.Unmarshal([]byte(thinking), &got)
+			if up.field("max_tokens") != tc.wantMax || got.BudgetTokens != tc.wantBudget || (tc.wantBudget == 0 && thinking != "") {
+				t.Fatalf("max_tokens %s, thinking %q upstream", up.field("max_tokens"), thinking)
+			}
+		})
 	}
 }
