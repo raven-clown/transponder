@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -120,6 +121,10 @@ func runTraffic(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		u = strings.TrimSuffix(strings.TrimSpace(u), "/")
 		if u == "" {
 			return fmt.Errorf("traffic: -url %q has an empty URL", *urls)
+		}
+		// Caught here, or a bad URL would only show as a gateway that never got ready.
+		if p, err := url.Parse(u); err != nil || p.Scheme == "" || p.Host == "" {
+			return fmt.Errorf("traffic: %q in -url is not a URL like http://host:port", u)
 		}
 		bases = append(bases, u)
 	}

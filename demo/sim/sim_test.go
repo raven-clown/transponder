@@ -870,6 +870,8 @@ func TestRun(t *testing.T) {
 		{"traffic with a bad rate", nil, []string{"traffic", "-rate", "0"}, 1, "-rate must be"},
 		{"traffic stopped while waiting", stopped, []string{"traffic", "-url", refusing.URL}, 1, "sim:"},
 		{"traffic with an empty URL", nil, []string{"traffic", "-url", ok.URL + ","}, 1, "-url"},
+		{"traffic with a URL that does not parse", nil, []string{"traffic", "-url", ok.URL + ",http://[::1"}, 1, `"http://[::1"`},
+		{"traffic with a URL that has no host", nil, []string{"traffic", "-url", "localhost:8080"}, 1, `"localhost:8080"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
