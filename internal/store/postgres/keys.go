@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,7 +47,38 @@ func (db *DB) CreateKey(ctx context.Context, k store.APIKey) error {
 
 // KeyByHash returns the key whose secret hashes to hash.
 func (db *DB) KeyByHash(ctx context.Context, hash [32]byte) (store.APIKey, error) {
-	return scanKey(db.q(ctx).QueryRow(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE hash = $1`, hash[:]))
+	k, err := scanKey(db.q(ctx).QueryRow(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE hash = $1`, hash[:]))
+	if err != nil && (db.closed.Load() || outage(err)) {
+		return store.APIKey{}, fmt.Errorf("%w: %w", store.ErrUnavailable, err)
+	}
+	return k, err
+}
+
+// outage reports whether err means the server could not be reached or read for now, as
+// opposed to a broken row or query, which a retry would not fix.
+func outage(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || pgconn.Timeout(err) {
+		return true
+	}
+	var ce *pgconn.ConnectError
+	var ne net.Error
+	if errors.As(err, &ce) || errors.As(err, &ne) {
+		return true
+	}
+	var pe *pgconn.PgError
+	if !errors.As(err, &pe) {
+		return false
+	}
+	// 08 is a connection exception and 53 a lack of resources such as too many connections;
+	// 57P01 to 57P03 are a server shutting down or starting, and 57014 a statement timeout.
+	switch {
+	case strings.HasPrefix(pe.Code, "08"), strings.HasPrefix(pe.Code, "53"):
+		return true
+	case pe.Code == "57014", pe.Code == "57P01", pe.Code == "57P02", pe.Code == "57P03":
+		return true
+	}
+	return false
 }
 
 // KeyByName returns orgID's key called name.

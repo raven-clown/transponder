@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -55,21 +56,27 @@ func TestAuthenticateHeaderForms(t *testing.T) {
 }
 
 func TestAuthenticateStoreError(t *testing.T) {
-	tests := map[string]error{
-		"store down":  errors.New("dial tcp: connection refused"),
-		"caller left": context.Canceled,
+	tests := map[string]struct {
+		cause  error
+		outage bool
+	}{
+		"store down":  {fmt.Errorf("%w: dial tcp: connection refused", store.ErrUnavailable), true},
+		"caller left": {context.Canceled, true},
+		"timed out":   {context.DeadlineExceeded, true},
+		// A broken row is a bug a retry will not fix, so it must stay a 500.
+		"broken row": {errors.New(`key "alice" teams: invalid character 'x'`), false},
 	}
-	for name, cause := range tests {
+	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			keys := &fakeKeys{}
 			plain := setupKey(t, keys, "alice", nil)
-			keys.err = cause
+			keys.err = tt.cause
 			a := NewAuthenticator(keys, func() time.Time { return testNow })
 			r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil)
 			r.Header.Set("Authorization", "Bearer "+plain)
 			_, err := a.Authenticate(r)
-			if !errors.Is(err, ErrStoreUnavailable) || !errors.Is(err, cause) || errors.Is(err, ErrUnauthenticated) {
-				t.Fatalf("err = %v", err)
+			if errors.Is(err, ErrStoreUnavailable) != tt.outage || !errors.Is(err, tt.cause) || errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("err = %v, want ErrStoreUnavailable %v", err, tt.outage)
 			}
 		})
 	}
