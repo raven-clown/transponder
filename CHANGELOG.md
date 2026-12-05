@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- The `echo` provider answers with a tool call when the request offers tools and the last user message is `/tool <name> <JSON object>` naming one of them, with `finish_reason: tool_calls`, or a `tool_use` block on `/v1/messages`, streamed or not. When the last message is a tool result it answers `echo: <the result>`, so an agent's tool loop, such as a rosetta agent calling a logbook tool through airlock, runs end to end without provider keys (#205).
+
 ## [0.3.4] - 2026-11-29
 
 ### Added
