@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - While the store cannot be read, such as when Postgres is unreachable, a caller with an API key gets 503 `store_unavailable` with `Retry-After: 5` in its own dialect, on every gateway endpoint and the admin API, instead of 500 "could not check the credentials". SDKs retry a 503 and treat a 500 as a bug. The outage is logged as a warning instead of an error, and a caller who left during the key lookup is logged at debug level only and counted as 499 in `transponder_requests_total`, like any caller who left, not as a 503. Only an outage answers 503: a dropped or refused connection, a busy or locked SQLite file, a closed store or a timeout. Any other lookup error, such as a key row that does not decode, is still a 500 logged as an error. Callers with an OIDC token are not affected (#181).
+- The admin API refuses to delete, disable, expire or demote the last usable admin key with 409 `last_admin`: "this would leave no usable admin key; create another admin key first". Nothing is written and no audit record is added. The count is read in the write's own transaction, so two admins removing each other's keys at once cannot both pass. A store that has no usable admin key, and any setup where `auth.oidc.role_mapping` names an `admin`, is not affected; with such a mapping, deleting the last admin key leaves the identity provider as the only way in. Rotating a key is not affected (#182).
 
 ## [0.3.4] - 2026-11-29
 
