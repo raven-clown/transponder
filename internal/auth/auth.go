@@ -24,6 +24,10 @@ const (
 // ErrUnauthenticated means the request carries no valid credentials.
 var ErrUnauthenticated = errors.New("auth: unauthenticated")
 
+// ErrStoreUnavailable means an API key could not be looked up because the store could not be
+// read. The error also wraps the store's own, which is context.Canceled when the caller left.
+var ErrStoreUnavailable = errors.New("auth: key store unavailable")
+
 // Reason says why credentials were refused. The set is fixed, so it can be a metric label.
 type Reason string
 
@@ -108,7 +112,8 @@ func (a *Authenticator) WithOIDC(o *OIDC) *Authenticator {
 // Authenticate reads Authorization: Bearer or x-api-key and returns the caller. A JWT is
 // checked against the OIDC issuer when one is configured; anything else is looked up as an
 // API key. The error wraps ErrUnauthenticated when the credentials are missing or not valid,
-// and ErrUnavailable when the identity provider's keys could not be fetched.
+// ErrUnavailable when the identity provider's keys could not be fetched, and
+// ErrStoreUnavailable when the key store could not be read.
 func (a *Authenticator) Authenticate(r *http.Request) (Identity, error) {
 	token := bearer(r.Header.Get("Authorization"))
 	if token == "" {
@@ -125,7 +130,7 @@ func (a *Authenticator) Authenticate(r *http.Request) (Identity, error) {
 		return Identity{}, refuse(ReasonUnknownKey, "no API key matches")
 	}
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
 	}
 	if k.Disabled {
 		return Identity{}, refuse(ReasonDisabledKey, "the API key is disabled")

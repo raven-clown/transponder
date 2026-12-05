@@ -1,9 +1,13 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -175,12 +179,53 @@ func TestDenyErrors(t *testing.T) {
 		code   string
 	}{
 		{auth.ErrUnavailable, http.StatusServiceUnavailable, "auth_unavailable"},
+		{fmt.Errorf("%w: disk I/O error", auth.ErrStoreUnavailable), http.StatusServiceUnavailable, "store_unavailable"},
 		{errors.New("lookup failed"), http.StatusInternalServerError, "internal"},
 	}
 	for _, tt := range tests {
 		rec := e.recorder()
 		h.deny(rec, e.request(), tt.err)
 		wantError(t, rec, tt.status, tt.code, "")
+	}
+}
+
+func TestStoreDownWhileAuthenticating(t *testing.T) {
+	e := newEnv(t)
+	var logs bytes.Buffer
+	e.h = New(Deps{
+		Auth:   auth.NewAuthenticator(e.db, e.now),
+		Store:  e.db,
+		Reload: e.reload,
+		Logger: slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Now:    e.now,
+	})
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/status"},
+		{http.MethodGet, "/keys"},
+		{http.MethodPost, "/keys"},
+	} {
+		rec := e.raw(auth.RoleAdmin, tc.method, tc.path, nil)
+		wantError(t, rec, http.StatusServiceUnavailable, "store_unavailable", "")
+		if rec.Header().Get("Retry-After") != "5" {
+			t.Fatalf("%s %s: headers %v", tc.method, tc.path, rec.Header())
+		}
+	}
+	if strings.Contains(logs.String(), `"level":"ERROR"`) || !strings.Contains(logs.String(), `"level":"WARN"`) {
+		t.Fatalf("logs:\n%s", logs.String())
+	}
+
+	// A caller who left during the lookup is not a store problem.
+	logs.Reset()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, Prefix+"/status", nil)
+	req.Header.Set("Authorization", "Bearer "+e.keys[auth.RoleAdmin])
+	e.h.ServeHTTP(httptest.NewRecorder(), req)
+	if strings.Contains(logs.String(), `"level":"ERROR"`) || strings.Contains(logs.String(), `"level":"WARN"`) || !strings.Contains(logs.String(), "caller left") {
+		t.Fatalf("logs:\n%s", logs.String())
 	}
 }
 

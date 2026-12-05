@@ -15,6 +15,9 @@ info:
       `{"items": [...], "next_cursor": "..."}`. `next_cursor` is absent on the last page.
     - Errors are `{"error": {"code": "...", "message": "...", "field": "..."}}`. A validation
       error names the field.
+    - Any operation can answer 503 with `Retry-After` when the caller cannot be checked:
+      `auth_unavailable` when the identity provider's keys cannot be fetched for a token, and
+      `store_unavailable` when the store cannot be read to look up an API key.
     - Every resource has an integer `version`. PATCH, DELETE and other writes on one resource
       take it in `If-Match`; a mismatch is 409 `version_conflict`. Without `If-Match` the write
       applies to whatever version is stored.

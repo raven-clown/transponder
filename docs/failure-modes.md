@@ -78,6 +78,8 @@ A caller that disconnects ends the call: the upstream request is cancelled throu
 
 **Postgres unreachable.** A call that cannot reach the limit counters follows `limits.on_store_error`. With `local` (the default), each replica counts locally with its share of each limit. With `deny`, the call is answered 503 `overloaded`. Each reservation is settled in the store that counted it, so a call that spans an outage neither loses spend from the shared budget nor takes it off other calls. A reload that cannot read the store keeps the config it has.
 
+**API keys while the store is down.** Every call with an API key looks the key up in the store. When that lookup fails, because SQLite cannot be read or Postgres cannot be reached, the caller gets 503 `store_unavailable` with `Retry-After: 5`, in its own dialect, on every gateway endpoint and the admin API, and one warning is logged per call. SDKs retry a 503 and treat a 500 as a bug, so the outage is reported as one that passes. A caller who left during the lookup is logged at debug level only. Callers with an OIDC token are checked without the store and keep being served; their usage records follow the usage write rules above.
+
 **Migrations on an old file.** Each migration runs in its own transaction with its version row, so a failed migration leaves the file as it was before that migration. A v0.2.x database upgrades in place and keeps its usage.
 
 | Behaviour | Test |
@@ -85,6 +87,8 @@ A caller that disconnects ends the call: the upstream request is cancelled throu
 | A write waits for another process's lock | `TestWriteWaitsForALockedDatabase` in `internal/store/sqlite/failure_test.go` |
 | A full database fails writes, keeps reads and recovers | `TestWriteFailsWhenTheDatabaseIsFull` in `internal/store/sqlite/failure_test.go` |
 | A failed usage write is counted | `TestMetricsCountDroppedUsageRecords` in `internal/server/metrics_test.go` |
+| Key callers get 503 `store_unavailable` while the store is down, token callers are served | `TestStoreErrorWhileAuthenticating` in `internal/server/oidc_test.go`, `TestStoreDownWhileAuthenticating` in `internal/admin/admin_test.go` |
+| A caller who left during the key lookup is not logged as an error | `TestCallerLeavesDuringKeyLookup` in `internal/server/oidc_test.go`, `TestStoreDownWhileAuthenticating` in `internal/admin/admin_test.go` |
 | Limit store down, local and deny | `TestLimitStoreDown` in `internal/server/limits_test.go`, `TestFailoverLocalShare`, `TestFailoverDeny`, `TestAdmitWhenTheStoreFails` in `internal/limits/failover_test.go` |
 | A reservation settles where it was counted | `TestFailoverSettlesWhereReserved` in `internal/limits/failover_test.go` |
 | Migrations on an old file and a failed migration | `TestMigrationKeepsUsage` in `internal/store/sqlite/usage_test.go`, `TestMigrateRollsBack`, `TestMigrationsExpandAndContract` in `internal/store/sqlite/sqlite_test.go` |

@@ -54,6 +54,27 @@ func TestAuthenticateHeaderForms(t *testing.T) {
 	}
 }
 
+func TestAuthenticateStoreError(t *testing.T) {
+	tests := map[string]error{
+		"store down":  errors.New("dial tcp: connection refused"),
+		"caller left": context.Canceled,
+	}
+	for name, cause := range tests {
+		t.Run(name, func(t *testing.T) {
+			keys := &fakeKeys{}
+			plain := setupKey(t, keys, "alice", nil)
+			keys.err = cause
+			a := NewAuthenticator(keys, func() time.Time { return testNow })
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil)
+			r.Header.Set("Authorization", "Bearer "+plain)
+			_, err := a.Authenticate(r)
+			if !errors.Is(err, ErrStoreUnavailable) || !errors.Is(err, cause) || errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
 func TestAuthenticateRejects(t *testing.T) {
 	keys := &fakeKeys{}
 	disabled := setupKey(t, keys, "off", func(k *store.APIKey) { k.Disabled = true })
