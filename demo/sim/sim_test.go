@@ -5,13 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -431,8 +435,90 @@ func TestDemoConfigMatchesTheTraffic(t *testing.T) {
 			t.Errorf("budget for %q, which is not a demo key", b.Subject)
 		}
 	}
+	for _, r := range cfg.Routes {
+		for _, a := range r.Allow {
+			if strings.HasPrefix(a, "key:") && !names[a] {
+				t.Errorf("route %q allows %q, which is not a demo key", r.Match, a)
+			}
+		}
+	}
 	if len(cfg.ProfileBindings) == 0 || len(cfg.Budgets) == 0 {
 		t.Error("the demo config has no rate limit or no budget, so the limits panel would stay empty")
+	}
+}
+
+// The README and the config say how many calls a minute the key "batch" is sent, which moves
+// whenever a scenario is added or reweighted.
+func TestDemoBatchCallsAMinute(t *testing.T) {
+	compose, err := os.ReadFile(filepath.Join("..", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`"traffic".*"-rate", "(\d+)"`).FindSubmatch(compose)
+	if m == nil {
+		t.Fatal("docker-compose.yml runs traffic with no -rate")
+	}
+	rate, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, batch := 0, 0
+	for _, s := range scenarios {
+		total += s.weight
+		if s.key == "tp_demo_batch" {
+			batch += s.weight
+		}
+	}
+	want := fmt.Sprintf("about %d", int(math.Round(float64(60*rate*batch)/float64(total))))
+	for _, name := range []string{"README.md", "transponder.yaml"} {
+		b, err := os.ReadFile(filepath.Join("..", name)) //nolint:gosec // one of the two names above
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !regexp.MustCompile(`(?s)batch.{0,80}` + want + `\b`).Match(b) {
+			t.Errorf("%s should say the key batch is sent %s calls a minute", name, want)
+		}
+	}
+}
+
+// The demo shows access per route: a route only some keys may use, a call that gets in and a
+// call that gets 403.
+func TestDemoPrivateRoute(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "transponder.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var access router.Access
+	found := false
+	for _, r := range cfg.Routes {
+		if r.Match == "private" {
+			if access, err = router.ParseAccess(r.Allow); err != nil {
+				t.Fatal(err)
+			}
+			found = true
+		}
+	}
+	if !found || access.Open() {
+		t.Fatalf("the demo config has no private route with an allow list (found %v)", found)
+	}
+	allowed, refused := 0, 0
+	for _, s := range scenarios {
+		if s.model != "private" {
+			continue
+		}
+		// The identity the gateway sees: the name and role seed stored for this secret.
+		i := slices.IndexFunc(demoKeys, func(k demoKey) bool { return k.secret() == s.key })
+		if i < 0 {
+			t.Fatalf("scenario %q uses %q, which is not a demo key", s.name, s.key)
+		}
+		if access.Permits(auth.Identity{Key: demoKeys[i].name, Role: demoKeys[i].role}) {
+			allowed++
+		} else {
+			refused++
+		}
+	}
+	if allowed == 0 || refused == 0 {
+		t.Fatalf("the traffic sends %d allowed and %d refused calls to the private route; want some of each", allowed, refused)
 	}
 }
 
