@@ -436,6 +436,43 @@ func TestDemoConfigMatchesTheTraffic(t *testing.T) {
 	}
 }
 
+// The demo shows access per route: a route only some keys may use, a call that gets in and a
+// call that gets 403.
+func TestDemoPrivateRoute(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "transponder.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var access router.Access
+	found := false
+	for _, r := range cfg.Routes {
+		if r.Match == "private" {
+			if access, err = router.ParseAccess(r.Allow); err != nil {
+				t.Fatal(err)
+			}
+			found = true
+		}
+	}
+	if !found || access.Open() {
+		t.Fatalf("the demo config has no private route with an allow list (found %v)", found)
+	}
+	allowed, refused := 0, 0
+	for _, s := range scenarios {
+		if s.model != "private" {
+			continue
+		}
+		id := auth.Identity{Key: strings.TrimPrefix(s.key, "tp_demo_"), Role: auth.RoleMember}
+		if access.Permits(id) {
+			allowed++
+		} else {
+			refused++
+		}
+	}
+	if allowed == 0 || refused == 0 {
+		t.Fatalf("the traffic sends %d allowed and %d refused calls to the private route; want some of each", allowed, refused)
+	}
+}
+
 var metricName = regexp.MustCompile(`transponder_[a-z_]+`)
 
 // Every query of the dashboard must name a metric the gateway serves, and the dashboard
