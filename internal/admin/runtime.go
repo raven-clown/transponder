@@ -36,8 +36,9 @@ type providerBody struct {
 type targetBody struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model,omitempty"`
-	Tier     int    `json:"tier,omitempty"`
-	Weight   int    `json:"weight,omitempty"`
+	// Tier and Weight are pointers so a 0 sent is refused rather than read as unset.
+	Tier   *int `json:"tier,omitempty"`
+	Weight *int `json:"weight,omitempty"`
 }
 
 func targetOf(t config.Target) targetBody {

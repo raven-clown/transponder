@@ -446,6 +446,38 @@ func TestPlanTiesAreRandom(t *testing.T) {
 	}
 }
 
+// Weight shares out the calls running at once, not calls over time: calls that never overlap
+// all go to the heavier target, and calls that overlap split two to one.
+func TestPlanWeightSharesConcurrentCalls(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1}}}})
+	pick := func() Resolved {
+		p, err := r.Plan("m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Targets[0]
+	}
+	sequential := map[string]int{}
+	for range 10 {
+		target := pick()
+		sequential[target.Provider.Name()]++
+		r.Begin(target)()
+	}
+	if sequential["gpu1"] != 10 {
+		t.Fatalf("calls one at a time went %v, want all on gpu1", sequential)
+	}
+	overlapping := map[string]int{}
+	for range 6 {
+		target := pick()
+		overlapping[target.Provider.Name()]++
+		defer r.Begin(target)()
+	}
+	if overlapping["gpu1"] != 4 || overlapping["gpu2"] != 2 {
+		t.Fatalf("six calls running at once went %v, want 4 and 2", overlapping)
+	}
+}
+
 func TestBeginEnd(t *testing.T) {
 	a := echo.New("a")
 	routes := []Route{{Match: "m", Targets: []Target{{Provider: a}}}}

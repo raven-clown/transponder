@@ -257,11 +257,29 @@ type Route struct {
 type Target struct {
 	Provider string `yaml:"provider"`
 	Model    string `yaml:"model"`
-	// Tier groups targets, lowest first; inside a tier the least busy goes first. Zero is
-	// unset: with no tier on any target of a route, the targets are tried in the order listed.
-	Tier int `yaml:"tier"`
-	// Weight is a target's share of its tier, from 1 to 1000. Zero is 1.
-	Weight int `yaml:"weight"`
+	// Tier groups targets, lowest first; inside a tier the least busy goes first. With no
+	// tier on any target of a route, the targets are tried in the order listed. A pointer, so
+	// a 0 written out is refused rather than read as unset.
+	Tier *int `yaml:"tier"`
+	// Weight is a target's share of the calls running at once in its tier, from 1 to 1000.
+	// Unset is 1.
+	Weight *int `yaml:"weight"`
+}
+
+// TierOrZero is the target's tier, 0 when unset.
+func (t Target) TierOrZero() int {
+	if t.Tier == nil {
+		return 0
+	}
+	return *t.Tier
+}
+
+// WeightOrZero is the target's weight, 0 when unset.
+func (t Target) WeightOrZero() int {
+	if t.Weight == nil {
+		return 0
+	}
+	return *t.Weight
 }
 
 // maxWeight keeps the cross products of the least-busy order far from overflow.
@@ -271,13 +289,13 @@ const maxWeight = 1000
 func checkTiers(r Route) error {
 	tiers := 0
 	for i, t := range r.Targets {
-		if t.Tier < 0 {
+		if t.Tier != nil && *t.Tier < 1 {
 			return fmt.Errorf("config: route %q: targets[%d].tier must be 1 or more", r.Match, i)
 		}
-		if t.Weight < 0 || t.Weight > maxWeight {
+		if t.Weight != nil && (*t.Weight < 1 || *t.Weight > maxWeight) {
 			return fmt.Errorf("config: route %q: targets[%d].weight must be from 1 to %d", r.Match, i, maxWeight)
 		}
-		if t.Tier > 0 {
+		if t.Tier != nil {
 			tiers++
 		}
 	}

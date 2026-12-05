@@ -382,13 +382,15 @@ func TestRouteTiersValidate(t *testing.T) {
 		cfg  Bootstrap
 		want string
 	}{
-		{name: "tiers on two of three targets", cfg: pool(Target{Provider: "gpu1", Tier: 1}, Target{Provider: "gpu2", Tier: 1}, Target{Provider: "cloud"}),
+		{name: "tiers on two of three targets", cfg: pool(Target{Provider: "gpu1", Tier: new(1)}, Target{Provider: "gpu2", Tier: new(1)}, Target{Provider: "cloud"}),
 			want: `route "qwen3-32b": set tier on every target or on none`},
-		{name: "negative tier", cfg: pool(Target{Provider: "gpu1", Tier: -1}), want: `route "qwen3-32b": targets[0].tier`},
-		{name: "weight above 1000", cfg: pool(Target{Provider: "gpu1", Weight: 1001}), want: `route "qwen3-32b": targets[0].weight`},
-		{name: "negative weight", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: -2}), want: `route "qwen3-32b": targets[1].weight`},
-		{name: "no tiers", cfg: pool(Target{Provider: "gpu1", Weight: 2}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
-		{name: "every target has a tier", cfg: pool(Target{Provider: "gpu1", Tier: 1, Weight: 2}, Target{Provider: "gpu2", Tier: 1, Weight: 1000}, Target{Provider: "cloud", Tier: 2})},
+		{name: "negative tier", cfg: pool(Target{Provider: "gpu1", Tier: new(-1)}), want: `route "qwen3-32b": targets[0].tier must be 1 or more`},
+		{name: "tier 0 on every target", cfg: pool(Target{Provider: "gpu1", Tier: new(0)}, Target{Provider: "gpu2", Tier: new(0)}), want: `route "qwen3-32b": targets[0].tier must be 1 or more`},
+		{name: "weight above 1000", cfg: pool(Target{Provider: "gpu1", Weight: new(1001)}), want: `route "qwen3-32b": targets[0].weight`},
+		{name: "weight 0", cfg: pool(Target{Provider: "gpu1", Weight: new(0)}), want: `route "qwen3-32b": targets[0].weight must be from 1 to 1000`},
+		{name: "negative weight", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: new(-2)}), want: `route "qwen3-32b": targets[1].weight`},
+		{name: "no tiers", cfg: pool(Target{Provider: "gpu1", Weight: new(2)}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
+		{name: "every target has a tier", cfg: pool(Target{Provider: "gpu1", Tier: new(1), Weight: new(2)}, Target{Provider: "gpu2", Tier: new(1), Weight: new(1000)}, Target{Provider: "cloud", Tier: new(2)})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -409,8 +411,13 @@ func TestRouteTiersValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := cfg.Routes[0].Targets; got[0].Tier != 1 || got[0].Weight != 2 || got[1].Tier != 2 || got[1].Weight != 0 {
+	if got := cfg.Routes[0].Targets; *got[0].Tier != 1 || *got[0].Weight != 2 || *got[1].Tier != 2 || got[1].Weight != nil {
 		t.Fatalf("targets %+v", got)
+	}
+	// Written out in the file, 0 is refused rather than read as unset.
+	zero := "providers:\n  - {name: gpu1, type: echo}\nroutes:\n  - {match: m, targets: [{provider: gpu1, weight: 0}]}\n"
+	if _, err := Load(writeFile(t, zero), nil); err == nil || !strings.Contains(err.Error(), `targets[0].weight must be from 1 to 1000`) {
+		t.Fatalf("Load with weight 0: %v", err)
 	}
 }
 

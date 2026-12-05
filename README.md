@@ -435,7 +435,7 @@ settings:
 
 </details>
 
-To spread one model across several servers, give the targets a `tier`. Lower tiers are tried first, and inside a tier the target with the fewest calls running for its `weight` goes first, so `gpu1` below takes about twice the calls of `gpu2`, and `openai` serves only when both have failed:
+To spread one model across several servers, give the targets a `tier`. Lower tiers are tried first, and inside a tier the target with the fewest calls running for its `weight` goes first. So while calls overlap, `gpu1` below runs about twice as many at once as `gpu2`; a call that arrives while nothing is running goes to `gpu1`, the heavier one. `openai` serves only when both have failed:
 
 ```yaml
 providers:

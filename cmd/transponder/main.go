@@ -464,7 +464,7 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 			if !ok {
 				return nil, fmt.Errorf("route %q uses provider %q, which is not declared", r.Match, t.Provider)
 			}
-			target.Model, target.Tier, target.Weight = t.Model, t.Tier, t.Weight
+			target.Model, target.Tier, target.Weight = t.Model, t.TierOrZero(), t.WeightOrZero()
 			rt.Targets = append(rt.Targets, target)
 		}
 		routes = append(routes, rt)
