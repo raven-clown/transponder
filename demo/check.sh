@@ -34,6 +34,19 @@ status() {
   curl -s -o /dev/null -w '%{http_code}' "$@"
 }
 
+# traced_with_usage <operation> succeeds when Jaeger has a trace of that operation whose
+# spans carry tokens and cost.
+traced_with_usage() {
+  local traces
+  traces=$(curl -fsS -G "$jaeger/api/v3/traces" \
+    --data-urlencode "query.service_name=transponder" \
+    --data-urlencode "query.operation_name=$1" \
+    --data-urlencode "query.start_time_min=2000-01-01T00:00:00Z" \
+    --data-urlencode "query.start_time_max=2100-01-01T00:00:00Z" \
+    --data-urlencode "query.search_depth=20") || return 1
+  grep -q '"gen_ai.usage.output_tokens"' <<<"$traces" && grep -q '"transponder.cost_usd"' <<<"$traces"
+}
+
 wait_for 60 "Prometheus has answered requests" above_zero 'sum(transponder_requests_total{code="200"})'
 wait_for 60 "Prometheus has Responses API calls" above_zero 'sum(transponder_requests_total{endpoint="responses"})'
 wait_for 30 "Prometheus has request durations" above_zero 'sum(transponder_request_duration_seconds_count)'
@@ -53,5 +66,6 @@ echo "ok: promtool accepts the gateway's metrics"
 
 wait_for 30 "Grafana has the dashboard" curl -fsS "$grafana/api/dashboards/uid/transponder"
 wait_for 60 "Jaeger has traces from transponder" bash -c "curl -fsS '$jaeger/api/v3/services' | grep -q '\"transponder\"'"
+wait_for 60 "Jaeger has Responses API calls with tokens and cost" traced_with_usage "POST /v1/responses"
 
 echo "the demo works"

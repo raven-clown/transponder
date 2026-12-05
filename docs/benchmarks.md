@@ -62,7 +62,7 @@ Memory is the gateway process's working set after each scenario (resident set on
 
 ### Go benchmarks
 
-The hot paths each have a Go benchmark next to their code: decoding and encoding chat requests and responses, translating requests and streams between dialects, router resolve and plan, the SSE reader and frames, token counting, limits admit and settle, usage writes and key lookups in SQLite, key authentication, and `BenchmarkGateway`, one whole call through the handler for each request path with the provider answering in process. These files only use APIs that v0.2.4 has as well, so the same files are copied into a v0.2.4 checkout and run there. Each package's test binary is built for both versions and the two run in turns, six times each (ten where a result was close); `benchstat` reports the median and whether a change is significant (`~` means it is not).
+The hot paths each have a Go benchmark next to their code: decoding and encoding chat requests and responses, translating requests and streams between dialects, router resolve and plan, the SSE reader and frames, token counting, limits admit and settle, usage writes and key lookups in SQLite, key authentication, OIDC token verification, and `BenchmarkGateway`, one whole call through the handler for each request path with the provider answering in process. These files only use APIs that v0.2.4 has as well, so the same files are copied into a v0.2.4 checkout and run there; the few that measure something v0.2.4 lacks, such as token verification, are left out of the copy. Each package's test binary is built for both versions and the two run in turns, six times each (ten where a result was close); `benchstat` reports the median and whether a change is significant (`~` means it is not).
 
 ## How to run it
 
@@ -93,7 +93,7 @@ Runs that follow each other share the machine's local ports: a version that runs
 The Go benchmarks, with the benchmark files copied into the old tree and the two test binaries of a package taking turns:
 
 ```shell
-cp --parents $(git ls-files '*_bench_test.go' | grep -v -e telemetry -e observe -e stream_bench) ../transponder-v0.2.4/
+cp --parents $(git ls-files '*_bench_test.go' | grep -v -e telemetry -e observe -e stream_bench -e oidc_bench) ../transponder-v0.2.4/
 go test -c -o server-next.test ./internal/server
 (cd ../transponder-v0.2.4 && go test -c -o ../transponder/server-v0.2.4.test ./internal/server)
 for i in 1 2 3 4 5 6; do
@@ -176,6 +176,22 @@ Time, bytes and allocations per operation, the two versions taking turns, Go 1.2
 | `Plan/team-0-model` | 133 ns | 136 ns | ~ | 224 B | 240 B | 2 | 2 |
 | `Plan/unknown-model` | 753 ns | 734 ns | ~ | 224 B | 240 B | 2 | 2 |
 | `Estimate/english_1KB` | 390 ns | 394 ns | ~ | 0 | 0 | 0 | 0 |
+
+### Token checks
+
+A call with an OIDC token verifies its signature instead of looking up a key. v0.2.4 has no OIDC, so `BenchmarkVerifyToken` (`internal/auth/oidc_bench_test.go`) has nothing to compare with; the key check from the same run is the reference. The keys are fetched once before the timer starts, as a running gateway holds them. Measured on main after v0.3.4 with Go 1.27.4 on the machine above, six runs, median:
+
+| Benchmark | Time | B/op | allocs |
+|---|---:|---:|---:|
+| `AuthenticateKey` (parallel, for reference) | 8.8 µs | 2.2 KiB | 69 |
+| `VerifyToken/RS256/serial` | 48 µs | 9.9 KiB | 139 |
+| `VerifyToken/RS256/parallel` | 11.6 µs | 10.2 KiB | 140 |
+| `VerifyToken/ES256/serial` | 89 µs | 9.5 KiB | 150 |
+| `VerifyToken/ES256/parallel` | 18.6 µs | 9.9 KiB | 151 |
+
+The serial rows are the time of one check: 48 µs with an RSA key and 89 µs with a P-256 key, whatever the number of cores. ECDSA verification is slower than RSA verification, so an ES256 issuer costs about twice as much per call as an RS256 one.
+
+The parallel rows are throughput, not the time of one check: ns/op across all 28 threads, so the machine as a whole does about 86,000 RS256 checks a second and about 54,000 ES256 checks, against about 114,000 key lookups in the parallel `AuthenticateKey` row. Compared like for like, an RS256 check costs about 1.3 times a key lookup and an ES256 check about 2.1 times. The parallel rows are only about 4 times (RS256) and 5 times (ES256) faster than serial on 28 threads, so the throughput does not grow with the thread count; on this CPU 12 of the 20 cores are efficiency cores and the 8 performance cores each run two threads.
 
 ### What each change did
 
