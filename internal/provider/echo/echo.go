@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/raven-clown/transponder/internal/provider"
@@ -116,11 +117,12 @@ func toolCall(req *schema.ChatRequest, text string) (schema.ToolCall, bool) {
 // text, as before.
 func parseToolCommand(tools []schema.Tool, text string) (schema.ToolCall, bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(text), toolCommand)
-	if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+	// Any whitespace separates, so a command written over several lines still works.
+	if !ok || rest == "" || !unicode.IsSpace(rune(rest[0])) {
 		return schema.ToolCall{}, false
 	}
 	name, args := strings.TrimSpace(rest), ""
-	if i := strings.IndexAny(name, " \t"); i >= 0 {
+	if i := strings.IndexFunc(name, unicode.IsSpace); i >= 0 {
 		name, args = name[:i], name[i:]
 	}
 	if !slices.ContainsFunc(tools, func(t schema.Tool) bool { return t.Name == name }) {
