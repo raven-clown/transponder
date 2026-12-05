@@ -459,6 +459,23 @@ settings:
 
 </details>
 
+To spread one model across several servers, give the targets a `tier`. Lower tiers are tried first, and inside a tier the target with the fewest calls running for its `weight` goes first. So while calls overlap, `gpu1` below runs about twice as many at once as `gpu2`; a call that arrives while nothing is running goes to `gpu1`, the heavier one. `openai` serves only when both have failed:
+
+```yaml
+providers:
+  - {name: gpu1, type: vllm, base_url: "http://10.0.0.11:8000/v1"}
+  - {name: gpu2, type: vllm, base_url: "http://10.0.0.12:8000/v1"}
+  - {name: openai, type: openai, api_key: "${OPENAI_API_KEY}"}
+routes:
+  - match: qwen3-32b
+    targets:
+      - {provider: gpu1, tier: 1, weight: 2}
+      - {provider: gpu2, tier: 1}
+      - {provider: openai, model: gpt-5-mini, tier: 2}
+```
+
+Set `tier` on every target of a route or on none. `GET /admin/v1/routes/resolve?model=qwen3-32b` shows the order a call would try now. See [configuration](docs/configuration.md#routes).
+
 ### Images
 
 Chat requests can carry images on both endpoints: `image_url` parts on `/v1/chat/completions`, as a URL or a `data:image/...;base64,` URL, and image blocks on `/v1/messages`, as a `url` or `base64` source. Text and images reach the provider in the order they were sent.
@@ -780,6 +797,7 @@ ops_listen_addr: ":9464"
 | `transponder_tokens_total` | `direction`, `provider`, `model` | Tokens used. `direction` is `input`, `output`, `cache_read`, `cache_write` or `reasoning`. |
 | `transponder_cost_usd_total` | `provider`, `model` | Cost in US dollars. |
 | `transponder_upstream_duration_seconds` | `provider`, `model` | Histogram of the time one attempt on a provider took. |
+| `transponder_upstream_inflight` | `provider`, `model` | Attempts running on a target on this replica, from their start to the end of the answer or stream. |
 | `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves to the next target of a route. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported` or `error`. |
 | `transponder_unpriced_requests_total` | | Calls on a model that has no price. |
 | `transponder_config_reloads_total` | `result` | Reloads of the runtime config: `ok` for a new version swapped in, `failed` for one that could not be read or loaded, counted on every check while it stays that way. |

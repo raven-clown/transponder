@@ -276,6 +276,60 @@ type Route struct {
 type Target struct {
 	Provider string `yaml:"provider"`
 	Model    string `yaml:"model"`
+	// Tier groups targets, lowest first; inside a tier the least busy goes first. With no
+	// tier on any target of a route, the targets are tried in the order listed. A pointer, so
+	// a 0 written out is refused rather than read as unset.
+	Tier *int `yaml:"tier"`
+	// Weight is a target's share of the calls running at once in its tier, from 1 to 1000.
+	// Unset is 1.
+	Weight *int `yaml:"weight"`
+}
+
+// TierOrZero is the target's tier, 0 when unset.
+func (t Target) TierOrZero() int {
+	if t.Tier == nil {
+		return 0
+	}
+	return *t.Tier
+}
+
+// WeightOrZero is the target's weight, 0 when unset.
+func (t Target) WeightOrZero() int {
+	if t.Weight == nil {
+		return 0
+	}
+	return *t.Weight
+}
+
+// maxWeight keeps the cross products of the least-busy order far from overflow.
+const maxWeight = 1000
+
+// checkTiers checks the tiers and weights of a route's targets.
+func checkTiers(r Route) error {
+	tiers := 0
+	for i, t := range r.Targets {
+		if t.Tier != nil && *t.Tier < 1 {
+			return fmt.Errorf("config: route %q: targets[%d].tier must be 1 or more", r.Match, i)
+		}
+		if t.Weight != nil && (*t.Weight < 1 || *t.Weight > maxWeight) {
+			return fmt.Errorf("config: route %q: targets[%d].weight must be from 1 to %d", r.Match, i, maxWeight)
+		}
+		if t.Tier != nil {
+			tiers++
+		}
+	}
+	if tiers > 0 && tiers < len(r.Targets) {
+		return fmt.Errorf("config: route %q: set tier on every target or on none", r.Match)
+	}
+	if tiers == 0 {
+		// Without tiers every target is a tier of its own, where a weight would do nothing.
+		for i, t := range r.Targets {
+			if t.Weight != nil {
+				return fmt.Errorf("config: route %q: targets[%d].weight needs tier on every target of the route", r.Match, i)
+			}
+		}
+	}
+	return nil
 }
 
 // Store selects the database. Exactly one of the fields is set.
@@ -647,6 +701,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			if !names[t.Provider] {
 				return fmt.Errorf("config: route %q uses provider %q, which is not declared", r.Match, t.Provider)
 			}
+		}
+		if err := checkTiers(r); err != nil {
+			return err
 		}
 	}
 	return checkDuplicateLimits(c.Budgets, c.ProfileBindings)

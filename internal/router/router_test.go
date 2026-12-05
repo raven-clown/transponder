@@ -356,6 +356,268 @@ func TestModelFromCaller(t *testing.T) {
 	}
 }
 
+func TestPlanTiers(t *testing.T) {
+	gpu1, gpu2, gpu3, cloud := echo.New("gpu1"), echo.New("gpu2"), echo.New("gpu3"), echo.New("cloud")
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		targets []Target
+		// busy is how many attempts are running on each provider before the plan is made.
+		busy map[string]int
+		// cool lists providers put in cooldown before the plan is made.
+		cool []string
+		want string
+	}{
+		{name: "no tiers keeps the listed order",
+			targets: []Target{{Provider: cloud}, {Provider: gpu1}, {Provider: gpu2}},
+			busy:    map[string]int{"cloud": 5},
+			want:    "cloud/m gpu1/m gpu2/m"},
+		{name: "the lower tier goes first",
+			targets: []Target{{Provider: cloud, Tier: 2}, {Provider: gpu1, Tier: 1}, {Provider: gpu2, Tier: 1}},
+			want:    "gpu1/m gpu2/m cloud/m"},
+		{name: "a weighted target with more in flight goes after a quiet one",
+			targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1, Weight: 1}, {Provider: cloud, Tier: 2}},
+			busy:    map[string]int{"gpu1": 2},
+			want:    "gpu2/m gpu1/m cloud/m"},
+		{name: "weight lowers the score",
+			targets: []Target{{Provider: gpu2, Tier: 1, Weight: 1}, {Provider: gpu1, Tier: 1, Weight: 2}, {Provider: cloud, Tier: 2}},
+			busy:    map[string]int{"gpu1": 1, "gpu2": 1},
+			want:    "gpu1/m gpu2/m cloud/m"},
+		{name: "in flight counts only inside a tier",
+			targets: []Target{{Provider: gpu1, Tier: 1}, {Provider: gpu2, Tier: 1}, {Provider: cloud, Tier: 2}},
+			busy:    map[string]int{"gpu1": 3, "gpu2": 1},
+			want:    "gpu2/m gpu1/m cloud/m"},
+		{name: "a tier-1 target in cooldown goes after the tier-2 target",
+			targets: []Target{{Provider: gpu1, Tier: 1}, {Provider: gpu2, Tier: 1}, {Provider: cloud, Tier: 2}},
+			cool:    []string{"gpu1"},
+			want:    "gpu2/m cloud/m gpu1/m"},
+		{name: "three in a tier",
+			targets: []Target{{Provider: gpu1, Tier: 1, Weight: 3}, {Provider: gpu2, Tier: 1}, {Provider: gpu3, Tier: 1, Weight: 2}},
+			busy:    map[string]int{"gpu1": 6, "gpu2": 1, "gpu3": 1},
+			want:    "gpu3/m gpu2/m gpu1/m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New([]Route{{Match: "m", Targets: tt.targets}})
+			r.SetRand(func(int) int { return 0 })
+			r.SetCooldown(1, time.Minute, func() time.Time { return now })
+			for _, target := range tt.targets {
+				res := Resolved{Route: "m", Provider: target.Provider, Model: "m"}
+				for range tt.busy[target.Provider.Name()] {
+					r.Begin(res)
+				}
+				for _, name := range tt.cool {
+					if name == target.Provider.Name() {
+						r.Report(res, false)
+					}
+				}
+			}
+			p, err := r.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := planNames(p); got != tt.want {
+				t.Fatalf("plan %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// Ties inside a tier are broken at random, so a pool of equal targets shares the calls.
+func TestPlanTiesAreRandom(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1}, {Provider: gpu2, Tier: 1}}}})
+	draws := []int{0, 1, 1, 0}
+	r.SetRand(func(n int) int {
+		v := draws[0] % n
+		draws = append(draws[1:], draws[0])
+		return v
+	})
+	first := map[string]int{}
+	for range 4 {
+		p, err := r.Plan("m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		first[p.Targets[0].Provider.Name()]++
+	}
+	if first["gpu1"] == 0 || first["gpu2"] == 0 {
+		t.Fatalf("first choices %v, want both", first)
+	}
+}
+
+// Weight shares out the calls running at once, not calls over time: calls that never overlap
+// all go to the heavier target, and calls that overlap split two to one.
+func TestPlanWeightSharesConcurrentCalls(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1}}}})
+	pick := func() Resolved {
+		p, err := r.Plan("m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Targets[0]
+	}
+	sequential := map[string]int{}
+	for range 10 {
+		target := pick()
+		sequential[target.Provider.Name()]++
+		r.Begin(target)()
+	}
+	if sequential["gpu1"] != 10 {
+		t.Fatalf("calls one at a time went %v, want all on gpu1", sequential)
+	}
+	overlapping := map[string]int{}
+	for range 6 {
+		target := pick()
+		overlapping[target.Provider.Name()]++
+		defer r.Begin(target)()
+	}
+	if overlapping["gpu1"] != 4 || overlapping["gpu2"] != 2 {
+		t.Fatalf("six calls running at once went %v, want 4 and 2", overlapping)
+	}
+}
+
+// Calls planned at the same moment, before any attempt has begun, see each other: Claim counts
+// the first target of each plan as running while it orders the next.
+func TestClaimSpreadsABurst(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1}}}})
+	const calls = 30
+	start := make(chan struct{})
+	type claimed struct {
+		name string
+		end  func()
+	}
+	got := make(chan claimed, calls)
+	for range calls {
+		go func() {
+			<-start
+			p, end, err := r.Claim("m")
+			if err != nil {
+				t.Error(err)
+			}
+			got <- claimed{p.Targets[0].Provider.Name(), end}
+		}()
+	}
+	close(start)
+	counts := map[string]int{}
+	var ends []func()
+	for range calls {
+		c := <-got
+		counts[c.name]++
+		ends = append(ends, c.end)
+	}
+	if counts["gpu1"] != 20 || counts["gpu2"] != 10 {
+		t.Fatalf("a burst of %d calls went %v, want 20 and 10", calls, counts)
+	}
+	for _, end := range ends {
+		end()
+		end()
+	}
+	if got := r.Upstreams(); len(got) != 0 {
+		t.Fatalf("upstreams after every claim ended: %+v", got)
+	}
+}
+
+func TestBeginEnd(t *testing.T) {
+	a := echo.New("a")
+	routes := []Route{{Match: "m", Targets: []Target{{Provider: a}}}}
+	r := New(routes)
+	target, err := r.Resolve("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Upstreams(); len(got) != 0 {
+		t.Fatalf("upstreams before any call = %+v", got)
+	}
+	end := r.Begin(target)
+	second := r.Begin(target)
+	if got := r.Upstreams(); !reflect.DeepEqual(got, []Upstream{{Provider: "a", Model: "m", InFlight: 2}}) {
+		t.Fatalf("upstreams = %+v", got)
+	}
+	end()
+	end()
+	if got := r.Upstreams(); !reflect.DeepEqual(got, []Upstream{{Provider: "a", Model: "m", InFlight: 1}}) {
+		t.Fatalf("upstreams after end called twice = %+v", got)
+	}
+	next := New(routes)
+	next.KeepHealth(r)
+	if got := next.Upstreams(); len(got) != 1 || got[0].InFlight != 1 {
+		t.Fatalf("upstreams after a reload = %+v", got)
+	}
+	second()
+	if got := next.Upstreams(); len(got) != 0 {
+		t.Fatalf("a call ended on the old router was not counted off the new one: %+v", got)
+	}
+}
+
+// A success reported while other attempts run on the target keeps their count.
+func TestReportKeepsInflight(t *testing.T) {
+	a := echo.New("a")
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: a}}}})
+	r.SetCooldown(1, time.Minute, func() time.Time { return now })
+	target, _ := r.Resolve("m")
+	end := r.Begin(target)
+	r.Report(target, false)
+	r.Report(target, true)
+	if got := r.Upstreams(); len(got) != 1 || got[0].InFlight != 1 {
+		t.Fatalf("upstreams = %+v", got)
+	}
+	end()
+	if got := r.Upstreams(); len(got) != 0 {
+		t.Fatalf("upstreams after the call = %+v", got)
+	}
+}
+
+func TestInflightTableBounded(t *testing.T) {
+	a := echo.New("a")
+	r := New([]Route{{Match: "*", Targets: []Target{{Provider: a}}}})
+	for i := range 2000 {
+		target, err := r.Resolve("made-up-" + strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := r.Begin(target)
+		end()
+	}
+	if n := len(r.health.m); n != 0 {
+		t.Fatalf("%d entries left behind", n)
+	}
+}
+
+// A table full of targets with calls running cannot be swept, so it is not scanned again on
+// every new name: each sweep waits for the table to double. Without that, a caller sending
+// fresh model names to a wildcard route would scan the whole table under the lock every call.
+func TestSweepWithCallsRunning(t *testing.T) {
+	r := New([]Route{{Match: "*", Targets: []Target{{Provider: echo.New("a")}}}})
+	var ends []func()
+	for i := range 3 * maxHealth {
+		_, end, err := r.Claim("made-up-" + strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ends = append(ends, end)
+	}
+	if r.health.sweeps > 2 {
+		t.Fatalf("%d sweeps for %d new names", r.health.sweeps, 3*maxHealth)
+	}
+	for _, end := range ends {
+		end()
+	}
+	if n := len(r.health.m); n != 0 {
+		t.Fatalf("%d entries left once every call ended", n)
+	}
+	// Once the calls are gone, the table is swept down to its bound again.
+	for i := range 2 * maxHealth {
+		r.Report(Resolved{Provider: echo.New("a"), Model: "failed-" + strconv.Itoa(i)}, false)
+	}
+	if n := len(r.health.m); n > 2*maxHealth {
+		t.Fatalf("%d entries kept", n)
+	}
+}
+
 func TestHealthIsBounded(t *testing.T) {
 	a := echo.New("a")
 	now := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)

@@ -63,8 +63,12 @@ func (s *spec) ref(node map[string]any) map[string]any {
 	}
 }
 
-// match finds the path template of the file that path fits.
+// match finds the path template of the file that path fits. A path written out in the file,
+// such as /routes/resolve, wins over a template with a parameter, as it does in the mux.
 func (s *spec) match(path string) (string, bool) {
+	if _, ok := s.paths()[path]; ok {
+		return path, true
+	}
 	segs := strings.Split(path, "/")
 	for tmpl := range s.paths() {
 		ts := strings.Split(tmpl, "/")

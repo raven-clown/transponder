@@ -62,6 +62,17 @@ func headerValueLast4(v string) string {
 type targetBody struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model,omitempty"`
+	// Tier and Weight are pointers so a 0 sent is refused rather than read as unset.
+	Tier   *int `json:"tier,omitempty"`
+	Weight *int `json:"weight,omitempty"`
+}
+
+func targetOf(t config.Target) targetBody {
+	return targetBody{Provider: t.Provider, Model: t.Model, Tier: t.Tier, Weight: t.Weight}
+}
+
+func (t targetBody) config() config.Target {
+	return config.Target{Provider: t.Provider, Model: t.Model, Tier: t.Tier, Weight: t.Weight}
 }
 
 type routeBody struct {
@@ -126,7 +137,7 @@ func fileItems(cfg *config.Bootstrap) (map[string][]store.ConfigItem, error) {
 	for i, r := range cfg.Routes {
 		b := routeBody{Match: r.Match, Allow: r.Allow, Params: r.Params}
 		for _, t := range r.Targets {
-			b.Targets = append(b.Targets, targetBody{Provider: t.Provider, Model: t.Model})
+			b.Targets = append(b.Targets, targetOf(t))
 		}
 		if err := add(kindRoutes, fileID(i), int64(i+1)*routeStep, b); err != nil {
 			return nil, err
@@ -321,7 +332,7 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 		}
 		r := config.Route{Match: b.Match, Allow: b.Allow, Params: b.Params}
 		for _, t := range b.Targets {
-			r.Targets = append(r.Targets, config.Target{Provider: t.Provider, Model: t.Model})
+			r.Targets = append(r.Targets, t.config())
 		}
 		rc.Routes = append(rc.Routes, r)
 	}

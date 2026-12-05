@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -127,6 +128,96 @@ func TestStatusCooldowns(t *testing.T) {
 	rt.Report(target, true)
 	if cd := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/status", nil))["cooldowns"].([]any); len(cd) != 0 {
 		t.Fatalf("cooldowns after a success: %v", cd)
+	}
+}
+
+func TestStatusUpstreams(t *testing.T) {
+	e := newEnv(t)
+	if up := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/status", nil))["upstreams"].([]any); len(up) != 0 {
+		t.Fatalf("upstreams without a router: %v", up)
+	}
+	rt := router.New([]router.Route{{Match: "m", Targets: []router.Target{{Provider: echo.New("gpu1"), Type: "echo"}}}})
+	e.router = rt
+	target, err := rt.Resolve("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := rt.Begin(target)
+	up := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/status", nil))["upstreams"].([]any)
+	if len(up) != 1 || !reflect.DeepEqual(up[0], map[string]any{"provider": "gpu1", "model": "m", "in_flight": float64(1)}) {
+		t.Fatalf("upstreams %v", up)
+	}
+	end()
+	if up := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/status", nil))["upstreams"].([]any); len(up) != 0 {
+		t.Fatalf("upstreams after the call: %v", up)
+	}
+}
+
+// resolve lists a model's targets in the order the router would try them now.
+func TestResolveTierOrder(t *testing.T) {
+	e := newEnv(t)
+	gpu1, gpu2, cloud := echo.New("gpu1"), echo.New("gpu2"), echo.New("cloud")
+	rt := router.New([]router.Route{{Match: "qwen3-32b", Targets: []router.Target{
+		{Provider: cloud, Type: "echo", Model: "gpt-5-mini", Tier: 2},
+		{Provider: gpu1, Type: "echo", Tier: 1, Weight: 2},
+		{Provider: gpu2, Type: "echo", Tier: 1},
+	}}})
+	rt.SetRand(func(int) int { return 0 })
+	e.router = rt
+	busy, err := rt.Plan("qwen3-32b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two calls on gpu1 score 3/2 against gpu2's 1, so gpu2 goes first.
+	defer rt.Begin(busy.Targets[0])()
+	defer rt.Begin(busy.Targets[0])()
+
+	body := decodeBody(t, e.do(auth.RoleViewer, http.MethodGet, "/routes/resolve?model=qwen3-32b", nil))
+	want := map[string]any{"route": "qwen3-32b", "targets": []any{
+		map[string]any{"provider": "gpu2", "model": "qwen3-32b", "tier": float64(1), "weight": float64(1)},
+		map[string]any{"provider": "gpu1", "model": "qwen3-32b", "tier": float64(1), "weight": float64(2)},
+		map[string]any{"provider": "cloud", "model": "gpt-5-mini", "tier": float64(2), "weight": float64(1)},
+	}}
+	if !reflect.DeepEqual(body, want) {
+		t.Fatalf("resolve = %v\nwant %v", body, want)
+	}
+	wantError(t, e.do(auth.RoleViewer, http.MethodGet, "/routes/resolve?model=other", nil), http.StatusNotFound, "no_route", "model")
+	wantError(t, e.do(auth.RoleViewer, http.MethodGet, "/routes/resolve", nil), http.StatusBadRequest, "invalid", "model")
+}
+
+// A route written through the API keeps its tiers and weights, and one with tiers on only
+// some targets is refused as a config that would not load.
+func TestRouteTiersThroughAPI(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{"gpu1", "gpu2"} {
+		if rec := e.do(auth.RoleAdmin, http.MethodPost, "/providers", map[string]any{"name": name, "type": "echo"}); rec.Code != http.StatusCreated {
+			t.Fatalf("provider: %d %s", rec.Code, rec.Body)
+		}
+	}
+	rec := e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "m", "targets": []any{
+		map[string]any{"provider": "gpu1", "tier": 1, "weight": 2},
+		map[string]any{"provider": "gpu2", "tier": 2},
+	}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	targets := decodeBody(t, rec)["targets"].([]any)
+	if !reflect.DeepEqual(targets[0], map[string]any{"provider": "gpu1", "tier": float64(1), "weight": float64(2)}) {
+		t.Fatalf("targets %v", targets)
+	}
+	rc, err := Runtime(e.t.Context(), e.db, e.box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rc.Routes[0].Targets; got[0].TierOrZero() != 1 || got[0].WeightOrZero() != 2 || got[1].TierOrZero() != 2 {
+		t.Fatalf("runtime targets %+v", got)
+	}
+	for _, targets := range [][]any{
+		{map[string]any{"provider": "gpu1", "tier": 1}, map[string]any{"provider": "gpu2"}},
+		{map[string]any{"provider": "gpu1", "weight": 0}},
+		{map[string]any{"provider": "gpu1", "tier": 0}, map[string]any{"provider": "gpu2", "tier": 0}},
+	} {
+		wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "bad", "targets": targets}), http.StatusBadRequest, "invalid_config", "")
 	}
 }
 

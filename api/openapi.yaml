@@ -345,6 +345,52 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /routes/resolve:
+    get:
+      operationId: resolveRoute
+      summary: The route a model name matches and its targets in the order this replica would try them now.
+      description: |
+        The order is by tier, then inside a tier by calls running for the target's weight, with
+        targets in cooldown last, as a call made now would see it. Calls running are counted per
+        replica, so two replicas can answer with different orders. Who may call the route is not
+        checked.
+      parameters:
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The route and its targets.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [route, targets]
+                properties:
+                  route: { type: string, description: The match of the route. }
+                  targets:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [provider, model, tier, weight]
+                      properties:
+                        provider: { type: string }
+                        model: { type: string, description: The model sent upstream. }
+                        tier: { type: integer, description: The target's tier; a route without tiers gives each target its own, in the order listed. }
+                        weight: { type: integer }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`no_route` when no route matches the model."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
   /routes/{id}:
     parameters:
       - $ref: "#/components/parameters/ID"
@@ -856,7 +902,7 @@ components:
     Status:
       type: object
       additionalProperties: false
-      required: [version, started_at, uptime_seconds, store, config, cooldowns]
+      required: [version, started_at, uptime_seconds, store, config, cooldowns, upstreams]
       properties:
         version: { type: string, description: The transponder build. }
         started_at: { type: string, format: date-time }
@@ -895,6 +941,17 @@ components:
               model: { type: string, description: The model sent upstream. }
               failures: { type: integer, description: The failures in a row since the target last succeeded, which is at least the number that put it in cooldown. }
               until: { type: string, format: date-time, description: When the cooldown ends and the target is tried in its configured order again. }
+        upstreams:
+          type: array
+          description: The targets this replica has calls running on or a failure on record, one entry per provider and model, sorted by both. Like cooldowns, it is this replica's view.
+          items:
+            type: object
+            additionalProperties: false
+            required: [provider, model, in_flight]
+            properties:
+              provider: { type: string }
+              model: { type: string, description: The model sent upstream. }
+              in_flight: { type: integer, description: "Calls running now, to the end of the answer or stream: on a call's first target from when it was planned, on a later one from the start of that attempt." }
         oidc:
           type: object
           description: The identity provider's signing keys as this replica last read them. Absent when OIDC is off. Each replica fetches its own keys.
@@ -1059,6 +1116,15 @@ components:
       properties:
         provider: { type: string }
         model: { type: string, description: The model sent upstream. Empty keeps the requested one. }
+        tier:
+          type: integer
+          minimum: 1
+          description: Lower tiers are tried first, and inside a tier the least busy target for its weight goes first. Set it on every target of the route or on none; with none, the targets are tried in the order listed.
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: The target's share of the calls running at once in its tier, so calls that never overlap all go to the heaviest target. Left out means 1; 0, or a weight on a route without tiers, is refused with 400 `invalid_config`.
 
     ParamBound:
       type: object

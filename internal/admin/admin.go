@@ -113,6 +113,7 @@ func (h *handler) routes() []route {
 	routes := []route{
 		read("/openapi.yaml", h.openapi),
 		read("/status", h.status),
+		read("/routes/resolve", h.resolve),
 		read("/keys", h.listKeys),
 		write(http.MethodPost, "/keys", h.createKey),
 		read("/keys/{name}", h.getKey),

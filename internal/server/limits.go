@@ -58,8 +58,17 @@ func (g *gateway) admit(c *call, estimate func() limits.Estimate) bool {
 
 // done gives back whatever the call reserved and did not settle, and frees its slot.
 func (c *call) done() {
+	c.unclaim()
 	if c.ticket != nil {
 		c.ticket.Release()
+	}
+}
+
+// unclaim gives back the count the plan took on its first target, unless an attempt took it.
+func (c *call) unclaim() {
+	if c.claimed != nil {
+		c.claimed()
+		c.claimed = nil
 	}
 }
 
