@@ -348,13 +348,13 @@ func TestLastAdminKey(t *testing.T) {
 
 func TestLastAdminKeyLeavesOtherWritesAlone(t *testing.T) {
 	e := newEnv(t)
-	// Rotating keeps the key usable.
-	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys/the-admin/rotate", nil); rec.Code != http.StatusOK {
-		t.Fatalf("rotate: status %d; body %s", rec.Code, rec.Body)
-	}
 	// Changing the teams of the only admin key leaves it usable.
 	if rec := e.do(auth.RoleAdmin, http.MethodPatch, "/keys/the-admin", map[string]any{"teams": []string{"platform"}}); rec.Code != http.StatusOK {
 		t.Fatalf("teams: status %d; body %s", rec.Code, rec.Body)
+	}
+	// Rotating keeps the key usable. It changes the caller's own secret, so it goes last.
+	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys/the-admin/rotate", nil); rec.Code != http.StatusOK {
+		t.Fatalf("rotate: status %d; body %s", rec.Code, rec.Body)
 	}
 }
 
