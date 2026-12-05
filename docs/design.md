@@ -468,8 +468,8 @@ Settled on 2026-11-04, after the spec review:
 
 Settled on 2026-12-06, when planning the releases after v0.3.4:
 
-- Self-hosted GPU pools come before the after-v1 list, as v0.3.5 to v0.3.7: tiers of targets with a least-busy choice by weight inside a tier, active health checks, a concurrency cap per target with a short wait queue, the cap shared across replicas, and defaults and bounds for request parameters per route. Ordered fallback stays the default; a route without tiers behaves as before. The plan is [plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md](plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md).
-- The after-v1 list then ships one item per minor release, in the order above, starting at v0.4.0.
+- Self-hosted GPU pools come before the after-v1 list, as v0.4.0, shipped in steps as v0.3.5 to v0.3.7: tiers of targets with a least-busy choice by weight inside a tier, active health checks, a concurrency cap per target with a short wait queue, the cap shared across replicas, and defaults and bounds for request parameters per route. Ordered fallback stays the default; a route without tiers behaves as before. The plan is [plans/2026-12-06-v0.4.0-self-hosted-pools.md](plans/2026-12-06-v0.4.0-self-hosted-pools.md).
+- The after-v1 list then ships one item per minor release, in the order above, starting at v0.5.0.
 
 ## 15. Release plan
 
@@ -495,10 +495,11 @@ Next:
 |---|---|
 | v0.3.5 | Tiers and weights on route targets with a least-busy choice inside a tier, active health checks per provider |
 | v0.3.6 | A concurrency cap per target, a wait queue per route, the cap shared across replicas |
-| v0.3.7 | Defaults and bounds for request parameters per route, a GPU pool in the demo, a self-hosting guide |
-| v0.4.0 | The OpenAI Responses API translated to every dialect |
-| v0.5.0 | Organisations |
-| v0.6.0 | Bedrock and Vertex adapters |
-| v0.7.0 | Exact-match caching and Postgres `LISTEN/NOTIFY` reload |
+| v0.3.7 | Defaults and bounds for request parameters per route |
+| v0.4.0 | Self-hosted GPU pools finished: a pool in the demo, a self-hosting guide, the benchmark table |
+| v0.5.0 | The OpenAI Responses API translated to every dialect |
+| v0.6.0 | Organisations |
+| v0.7.0 | Bedrock and Vertex adapters |
+| v0.8.0 | Exact-match caching and Postgres `LISTEN/NOTIFY` reload |
 
-v0.3.5 to v0.3.7 follow [plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md](plans/2026-12-06-v0.3.5-v0.3.7-self-hosted-pools.md). Each release from v0.4.0 on gets its own plan when its turn comes.
+v0.3.5 to v0.4.0 follow [plans/2026-12-06-v0.4.0-self-hosted-pools.md](plans/2026-12-06-v0.4.0-self-hosted-pools.md). Each release from v0.5.0 on gets its own plan when its turn comes.
