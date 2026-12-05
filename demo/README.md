@@ -57,8 +57,9 @@ The routes and limits in [`transponder.yaml`](transponder.yaml) are set up so ev
 - `fast` and `embed` go to the provider `steady`, which is the `upstream` service, as the models `gpt-4o-mini` and `text-embedding-3-small`. Their real prices apply, so the cost panel shows what the same traffic would cost there.
 - Some calls use the Responses API (`/v1/responses`), plain and streamed, on `fast`. Their endpoint shows as `responses` on the requests panel and in Jaeger, with their tokens, cached and reasoning tokens, and cost.
 - `smart` tries the provider `flaky` as `gpt-5` first and falls back to `steady` as `gpt-4o`. The fallback panel shows `smart: flaky to steady (server_error)`. After three failures in a row `flaky` cools down for 30 seconds and is tried last, so the fallbacks come in waves.
-- The key `batch` may make 10 calls a minute and is sent about 36, so the limit panel shows `rate_limited`.
+- The key `batch` may make 10 calls a minute and is sent about 31, so the limit panel shows `rate_limited`.
 - The key `trial` has a daily budget of a fifth of a cent. It is spent within a minute or two, and then the limit panel shows `budget_exceeded`.
+- `private` lets in only the key `alice` (`allow: ["key:alice"]`). The demo sends `bob` there too, so the panel of requests by status code shows a line for 403.
 - A few calls use a key that does not exist (401) or a model with no route (404).
 
 In Jaeger, a call on `smart` that fell back has one span for the call and one for each provider it tried, the first marked as an error with its reason. The spans carry the provider, model, status, tokens and cost, never the prompt or the answer.
@@ -69,7 +70,7 @@ The keys are fixed so this page can name them. They are public, so never use thi
 
 | Key | What it is for |
 |---|---|
-| `tp_demo_alice`, `tp_demo_bob` | Ordinary callers |
+| `tp_demo_alice`, `tp_demo_bob` | Ordinary callers; only `alice` may use the model `private` |
 | `tp_demo_batch` | 10 calls a minute |
 | `tp_demo_trial` | A fifth of a cent a day |
 | `tp_demo_viewer` | The `viewer` role, which may read `/metrics` on the gateway's port |

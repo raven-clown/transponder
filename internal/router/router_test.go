@@ -446,6 +446,80 @@ func TestPlanTiesAreRandom(t *testing.T) {
 	}
 }
 
+// Weight shares out the calls running at once, not calls over time: calls that never overlap
+// all go to the heavier target, and calls that overlap split two to one.
+func TestPlanWeightSharesConcurrentCalls(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1}}}})
+	pick := func() Resolved {
+		p, err := r.Plan("m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Targets[0]
+	}
+	sequential := map[string]int{}
+	for range 10 {
+		target := pick()
+		sequential[target.Provider.Name()]++
+		r.Begin(target)()
+	}
+	if sequential["gpu1"] != 10 {
+		t.Fatalf("calls one at a time went %v, want all on gpu1", sequential)
+	}
+	overlapping := map[string]int{}
+	for range 6 {
+		target := pick()
+		overlapping[target.Provider.Name()]++
+		defer r.Begin(target)()
+	}
+	if overlapping["gpu1"] != 4 || overlapping["gpu2"] != 2 {
+		t.Fatalf("six calls running at once went %v, want 4 and 2", overlapping)
+	}
+}
+
+// Calls planned at the same moment, before any attempt has begun, see each other: Claim counts
+// the first target of each plan as running while it orders the next.
+func TestClaimSpreadsABurst(t *testing.T) {
+	gpu1, gpu2 := echo.New("gpu1"), echo.New("gpu2")
+	r := New([]Route{{Match: "m", Targets: []Target{{Provider: gpu1, Tier: 1, Weight: 2}, {Provider: gpu2, Tier: 1}}}})
+	const calls = 30
+	start := make(chan struct{})
+	type claimed struct {
+		name string
+		end  func()
+	}
+	got := make(chan claimed, calls)
+	for range calls {
+		go func() {
+			<-start
+			p, end, err := r.Claim("m")
+			if err != nil {
+				t.Error(err)
+			}
+			got <- claimed{p.Targets[0].Provider.Name(), end}
+		}()
+	}
+	close(start)
+	counts := map[string]int{}
+	var ends []func()
+	for range calls {
+		c := <-got
+		counts[c.name]++
+		ends = append(ends, c.end)
+	}
+	if counts["gpu1"] != 20 || counts["gpu2"] != 10 {
+		t.Fatalf("a burst of %d calls went %v, want 20 and 10", calls, counts)
+	}
+	for _, end := range ends {
+		end()
+		end()
+	}
+	if got := r.Upstreams(); len(got) != 0 {
+		t.Fatalf("upstreams after every claim ended: %+v", got)
+	}
+}
+
 func TestBeginEnd(t *testing.T) {
 	a := echo.New("a")
 	routes := []Route{{Match: "m", Targets: []Target{{Provider: a}}}}
@@ -510,6 +584,37 @@ func TestInflightTableBounded(t *testing.T) {
 	}
 	if n := len(r.health.m); n != 0 {
 		t.Fatalf("%d entries left behind", n)
+	}
+}
+
+// A table full of targets with calls running cannot be swept, so it is not scanned again on
+// every new name: each sweep waits for the table to double. Without that, a caller sending
+// fresh model names to a wildcard route would scan the whole table under the lock every call.
+func TestSweepWithCallsRunning(t *testing.T) {
+	r := New([]Route{{Match: "*", Targets: []Target{{Provider: echo.New("a")}}}})
+	var ends []func()
+	for i := range 3 * maxHealth {
+		_, end, err := r.Claim("made-up-" + strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ends = append(ends, end)
+	}
+	if r.health.sweeps > 2 {
+		t.Fatalf("%d sweeps for %d new names", r.health.sweeps, 3*maxHealth)
+	}
+	for _, end := range ends {
+		end()
+	}
+	if n := len(r.health.m); n != 0 {
+		t.Fatalf("%d entries left once every call ended", n)
+	}
+	// Once the calls are gone, the table is swept down to its bound again.
+	for i := range 2 * maxHealth {
+		r.Report(Resolved{Provider: echo.New("a"), Model: "failed-" + strconv.Itoa(i)}, false)
+	}
+	if n := len(r.health.m); n > 2*maxHealth {
+		t.Fatalf("%d entries kept", n)
 	}
 }
 

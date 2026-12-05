@@ -3,10 +3,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -107,6 +109,7 @@ type call struct {
 	body     []byte
 	rec      store.UsageRecord
 	plan     router.Plan
+	claimed  func()          // gives back the plan's count on its first target until an attempt takes it
 	resolved router.Resolved // the target being tried
 	cut      bool            // the answering target's stream broke after it had started
 	tried    bool            // a provider was asked, so the metrics name it
@@ -181,22 +184,43 @@ func (g *gateway) live() (*router.Router, *limits.Limiter) {
 	return g.d.Router, g.d.Limiter
 }
 
-// resolve finds the targets for model, or writes 404 or 403 and records nothing.
+// resolve finds the targets for model, or writes 404 or 403 and records nothing. The call
+// counts as running on the plan's first target from here, so calls that arrive together spread
+// out; c.done gives the count back if no attempt takes it over.
 func (g *gateway) resolve(c *call, model string) bool {
-	plan, err := c.router.Plan(model)
+	plan, claimed, err := c.router.Claim(model)
 	if err != nil {
 		c.fail(c.w, http.StatusNotFound, "invalid_request_error", "model_not_found", "model", "no route serves model "+model)
 		return false
 	}
 	if !plan.Access.Permits(c.id) {
+		claimed()
 		c.fail(c.w, http.StatusForbidden, "permission_error", "route_forbidden", "model",
 			fmt.Sprintf("route %q does not allow this caller to use model %s", plan.Route, model))
 		return false
 	}
-	c.plan = plan
+	c.plan, c.claimed = plan, claimed
 	c.rec.Route = plan.Route
+	if plan.Params != nil {
+		g.applyParams(c)
+	}
 	g.use(c, plan.Targets[0], 0)
 	return true
+}
+
+// applyParams sets the route's defaults and bounds on the body before limits estimate it, so a
+// default max_tokens is what they reserve and a profile cap below it still wins.
+func (g *gateway) applyParams(c *call) {
+	var changed []string
+	c.body, changed = c.plan.Params.Apply(c.body, c.rec.Endpoint)
+	if len(changed) == 0 {
+		return
+	}
+	if c.rec.Endpoint == "messages" && slices.Contains(changed, "max_tokens") {
+		// Anthropic refuses a thinking budget that is not under max_tokens.
+		c.body = editJSON(c.body, func(m map[string]json.RawMessage) { fitThinking(m, 0) })
+	}
+	g.d.Logger.DebugContext(c.r.Context(), "route params", "route", c.plan.Route, "changed", changed)
 }
 
 // use makes t the target being tried, after fallbacks earlier targets failed.

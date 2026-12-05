@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/raven-clown/transponder/internal/params"
 )
 
 func writeFile(t *testing.T, body string) string {
@@ -290,6 +292,9 @@ func TestLoadRejects(t *testing.T) {
 		{name: "provider base URL with unsupported scheme", body: "providers:\n  - {name: ftp-provider, type: openai, base_url: ftp://example.com}\nroutes:\n  - {match: '*', targets: [{provider: ftp-provider}]}\n", want: `provider "ftp-provider": base_url must be an http or https URL`},
 		{name: "provider base URL without host", body: "providers:\n  - {name: no-host, type: openai, base_url: 'https://'}\nroutes:\n  - {match: '*', targets: [{provider: no-host}]}\n", want: `provider "no-host": base_url must be an http or https URL`},
 		{name: "provider base URL error hides password", body: "providers:\n  - {name: private-provider, type: openai, base_url: 'https://user:secret@'}\nroutes:\n  - {match: '*', targets: [{provider: private-provider}]}\n", want: `provider "private-provider": base_url must be an http or https URL`, hidden: "secret"},
+		{name: "route params with an unknown field", body: "providers: [{name: e, type: echo}]\nroutes:\n  - {match: m, params: {seed: {default: 1}}, targets: [{provider: e}]}\n", want: `route "m": params has unknown field "seed"`},
+		{name: "route params with min above max", body: "providers: [{name: e, type: echo}]\nroutes:\n  - {match: m, params: {temperature: {min: 1.5, max: 1.2}}, targets: [{provider: e}]}\n", want: `route "m": params.temperature: min 1.5 is above max 1.2`},
+		{name: "route params bound with an unknown key", body: "providers: [{name: e, type: echo}]\nroutes:\n  - {match: m, params: {temperature: {maximum: 1}}, targets: [{provider: e}]}\n", want: "maximum"},
 		{name: "negative cooldown", body: "settings:\n  cooldown: -1s\n", want: "cooldown"},
 		{name: "negative cooldown failures", body: "settings:\n  cooldown_failures: -1\n", want: "cooldown_failures"},
 		{name: "negative attempt timeout", body: "settings:\n  attempt_timeout: -1s\n", want: "attempt_timeout"},
@@ -382,13 +387,17 @@ func TestRouteTiersValidate(t *testing.T) {
 		cfg  Bootstrap
 		want string
 	}{
-		{name: "tiers on two of three targets", cfg: pool(Target{Provider: "gpu1", Tier: 1}, Target{Provider: "gpu2", Tier: 1}, Target{Provider: "cloud"}),
+		{name: "tiers on two of three targets", cfg: pool(Target{Provider: "gpu1", Tier: new(1)}, Target{Provider: "gpu2", Tier: new(1)}, Target{Provider: "cloud"}),
 			want: `route "qwen3-32b": set tier on every target or on none`},
-		{name: "negative tier", cfg: pool(Target{Provider: "gpu1", Tier: -1}), want: `route "qwen3-32b": targets[0].tier`},
-		{name: "weight above 1000", cfg: pool(Target{Provider: "gpu1", Weight: 1001}), want: `route "qwen3-32b": targets[0].weight`},
-		{name: "negative weight", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: -2}), want: `route "qwen3-32b": targets[1].weight`},
-		{name: "no tiers", cfg: pool(Target{Provider: "gpu1", Weight: 2}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
-		{name: "every target has a tier", cfg: pool(Target{Provider: "gpu1", Tier: 1, Weight: 2}, Target{Provider: "gpu2", Tier: 1, Weight: 1000}, Target{Provider: "cloud", Tier: 2})},
+		{name: "negative tier", cfg: pool(Target{Provider: "gpu1", Tier: new(-1)}), want: `route "qwen3-32b": targets[0].tier must be 1 or more`},
+		{name: "tier 0 on every target", cfg: pool(Target{Provider: "gpu1", Tier: new(0)}, Target{Provider: "gpu2", Tier: new(0)}), want: `route "qwen3-32b": targets[0].tier must be 1 or more`},
+		{name: "weight above 1000", cfg: pool(Target{Provider: "gpu1", Weight: new(1001)}), want: `route "qwen3-32b": targets[0].weight`},
+		{name: "weight 0", cfg: pool(Target{Provider: "gpu1", Weight: new(0)}), want: `route "qwen3-32b": targets[0].weight must be from 1 to 1000`},
+		{name: "negative weight", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: new(-2)}), want: `route "qwen3-32b": targets[1].weight`},
+		{name: "weight without tiers", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2", Weight: new(2)}),
+			want: `route "qwen3-32b": targets[1].weight needs tier on every target of the route`},
+		{name: "no tiers", cfg: pool(Target{Provider: "gpu1"}, Target{Provider: "gpu2"}, Target{Provider: "cloud"})},
+		{name: "every target has a tier", cfg: pool(Target{Provider: "gpu1", Tier: new(1), Weight: new(2)}, Target{Provider: "gpu2", Tier: new(1), Weight: new(1000)}, Target{Provider: "cloud", Tier: new(2)})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -409,8 +418,13 @@ func TestRouteTiersValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := cfg.Routes[0].Targets; got[0].Tier != 1 || got[0].Weight != 2 || got[1].Tier != 2 || got[1].Weight != 0 {
+	if got := cfg.Routes[0].Targets; *got[0].Tier != 1 || *got[0].Weight != 2 || *got[1].Tier != 2 || got[1].Weight != nil {
 		t.Fatalf("targets %+v", got)
+	}
+	// Written out in the file, 0 is refused rather than read as unset.
+	zero := "providers:\n  - {name: gpu1, type: echo}\nroutes:\n  - {match: m, targets: [{provider: gpu1, weight: 0}]}\n"
+	if _, err := Load(writeFile(t, zero), nil); err == nil || !strings.Contains(err.Error(), `targets[0].weight must be from 1 to 1000`) {
+		t.Fatalf("Load with weight 0: %v", err)
 	}
 }
 
@@ -752,6 +766,10 @@ routes:
     targets:
       - provider: openai
   - match: local
+    params:
+      max_tokens: {default: 1024, max: 4096}
+      temperature: {default: 0.7, min: 0, max: 1.2}
+      reasoning_effort: {default: low, max: medium}
     targets:
       - provider: local
         model: llama3.2
@@ -763,7 +781,11 @@ routes:
 	wantProviders := []Provider{{Name: "openai", Type: "openai", APIKey: "sk-test"}, {Name: "local", Type: "ollama"}}
 	wantRoutes := []Route{
 		{Match: "gpt-*", Targets: []Target{{Provider: "openai"}}},
-		{Match: "local", Targets: []Target{{Provider: "local", Model: "llama3.2"}}},
+		{Match: "local", Params: params.Config{
+			"max_tokens":       {Default: 1024, Max: 4096},
+			"temperature":      {Default: 0.7, Min: 0, Max: 1.2},
+			"reasoning_effort": {Default: "low", Max: "medium"},
+		}, Targets: []Target{{Provider: "local", Model: "llama3.2"}}},
 	}
 	if !reflect.DeepEqual(c.Providers, wantProviders) {
 		t.Fatalf("providers = %+v", c.Providers)

@@ -204,13 +204,16 @@ func TestRouteTiersThroughAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := rc.Routes[0].Targets; got[0].Tier != 1 || got[0].Weight != 2 || got[1].Tier != 2 {
+	if got := rc.Routes[0].Targets; got[0].TierOrZero() != 1 || got[0].WeightOrZero() != 2 || got[1].TierOrZero() != 2 {
 		t.Fatalf("runtime targets %+v", got)
 	}
-	wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "mixed", "targets": []any{
-		map[string]any{"provider": "gpu1", "tier": 1},
-		map[string]any{"provider": "gpu2"},
-	}}), http.StatusBadRequest, "invalid_config", "")
+	for _, targets := range [][]any{
+		{map[string]any{"provider": "gpu1", "tier": 1}, map[string]any{"provider": "gpu2"}},
+		{map[string]any{"provider": "gpu1", "weight": 0}},
+		{map[string]any{"provider": "gpu1", "tier": 0}, map[string]any{"provider": "gpu2", "tier": 0}},
+	} {
+		wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "bad", "targets": targets}), http.StatusBadRequest, "invalid_config", "")
+	}
 }
 
 func TestRouteConcurrencyThroughAPI(t *testing.T) {

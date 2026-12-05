@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/raven-clown/transponder/internal/config"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/secrets"
 	"github.com/raven-clown/transponder/internal/store"
 )
@@ -36,8 +37,9 @@ type providerBody struct {
 type targetBody struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model,omitempty"`
-	Tier     int    `json:"tier,omitempty"`
-	Weight   int    `json:"weight,omitempty"`
+	// Tier and Weight are pointers so a 0 sent is refused rather than read as unset.
+	Tier   *int `json:"tier,omitempty"`
+	Weight *int `json:"weight,omitempty"`
 	// MaxConcurrency is 0 for no cap.
 	MaxConcurrency int `json:"max_concurrency,omitempty"`
 }
@@ -51,16 +53,17 @@ func (t targetBody) config() config.Target {
 }
 
 type routeBody struct {
-	Match   string       `json:"match"`
-	Allow   []string     `json:"allow,omitempty"`
-	Targets []targetBody `json:"targets"`
+	Match   string        `json:"match"`
+	Allow   []string      `json:"allow,omitempty"`
+	Params  params.Config `json:"params,omitempty"`
+	Targets []targetBody  `json:"targets"`
 	// QueueTimeout is a Go duration such as "20s", empty for none.
 	QueueTimeout string `json:"queue_timeout,omitempty"`
 }
 
 // routeOf is the stored body of a route from the file.
 func routeOf(r config.Route) routeBody {
-	b := routeBody{Match: r.Match, Allow: r.Allow}
+	b := routeBody{Match: r.Match, Allow: r.Allow, Params: r.Params}
 	if r.QueueTimeout > 0 {
 		b.QueueTimeout = r.QueueTimeout.String()
 	}
@@ -72,7 +75,7 @@ func routeOf(r config.Route) routeBody {
 
 // config is the route a stored body describes.
 func (b routeBody) config() (config.Route, error) {
-	r := config.Route{Match: b.Match, Allow: b.Allow}
+	r := config.Route{Match: b.Match, Allow: b.Allow, Params: b.Params}
 	if b.QueueTimeout != "" {
 		d, err := time.ParseDuration(b.QueueTimeout)
 		if err != nil {

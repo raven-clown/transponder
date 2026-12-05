@@ -23,6 +23,7 @@ import (
 	"github.com/raven-clown/transponder/internal/auth"
 	"github.com/raven-clown/transponder/internal/config"
 	"github.com/raven-clown/transponder/internal/limits"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/pricing"
 	"github.com/raven-clown/transponder/internal/provider/echo"
 	"github.com/raven-clown/transponder/internal/provider/registry"
@@ -458,13 +459,17 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 		if err != nil {
 			return nil, fmt.Errorf("route %q: %w", r.Match, err)
 		}
-		rt := router.Route{Match: r.Match, Access: access, QueueTimeout: r.QueueTimeout}
+		policy, err := params.Compile(r.Params)
+		if err != nil {
+			return nil, fmt.Errorf("route %q: %w", r.Match, err)
+		}
+		rt := router.Route{Match: r.Match, Access: access, Params: policy, QueueTimeout: r.QueueTimeout}
 		for _, t := range r.Targets {
 			target, ok := providers[t.Provider]
 			if !ok {
 				return nil, fmt.Errorf("route %q uses provider %q, which is not declared", r.Match, t.Provider)
 			}
-			target.Model, target.Tier, target.Weight, target.MaxConcurrency = t.Model, t.Tier, t.Weight, t.MaxConcurrency
+			target.Model, target.Tier, target.Weight, target.MaxConcurrency = t.Model, t.TierOrZero(), t.WeightOrZero(), t.MaxConcurrency
 			rt.Targets = append(rt.Targets, target)
 		}
 		routes = append(routes, rt)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/raven-clown/transponder/internal/auth"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/provider"
 )
 
@@ -36,10 +37,11 @@ type Target struct {
 }
 
 // Route sends models matching Match, an exact name or a glob, to its targets in order, for the
-// callers Access lets in.
+// callers Access lets in, with Params set on each call's body.
 type Route struct {
 	Match   string
 	Access  Access
+	Params  *params.Policy
 	Targets []Target
 	// QueueTimeout is how long a call waits for a slot when every target it has left is full.
 	QueueTimeout time.Duration
@@ -59,10 +61,12 @@ type Resolved struct {
 	MaxConcurrency  int
 }
 
-// Plan is the targets to try for one call, in order, and who may make the call.
+// Plan is the targets to try for one call, in order, who may make the call and the route's
+// params, nil when it sets none.
 type Plan struct {
 	Route   string
 	Access  Access
+	Params  *params.Policy
 	Targets []Resolved
 	// QueueTimeout is the route's wait for a slot when every target left is full.
 	QueueTimeout time.Duration
@@ -102,6 +106,9 @@ func (h *health) idle() bool {
 type healthTable struct {
 	mu sync.Mutex
 	m  map[targetKey]*health
+	// sweepAt is the size that starts the next sweep, 0 for maxHealth, and sweeps counts them
+	// for tests.
+	sweepAt, sweeps int
 }
 
 // Router holds the routes in priority order and remembers which targets keep failing.
@@ -198,13 +205,27 @@ func (r *Router) settings() (failures int, cooldown time.Duration, now time.Time
 
 // Plan returns the targets of the first route matching model: by tier, lowest first, and
 // inside a tier the least busy for its weight first. Targets in cooldown come last, so they
-// are only tried once the others have failed.
+// are only tried once the others have failed. It is a look at the order and counts nothing;
+// a call uses Claim.
 func (r *Router) Plan(model string) (Plan, error) {
+	p, _, err := r.plan(model, false)
+	return p, err
+}
+
+// Claim plans a call as Plan does and counts it as running on the plan's first target at once,
+// under the same lock as the order, so calls planned at the same moment spread out instead of
+// all seeing the same counts. end gives the count back; the first attempt on that target takes
+// it over instead of calling Begin. It may be called more than once.
+func (r *Router) Claim(model string) (Plan, func(), error) {
+	return r.plan(model, true)
+}
+
+func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 	for i, rt := range r.routes {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
 		}
-		p := Plan{Route: rt.Match, Access: rt.Access, Targets: make([]Resolved, 0, len(rt.Targets)), QueueTimeout: rt.QueueTimeout}
+		p := Plan{Route: rt.Match, Access: rt.Access, Params: rt.Params, Targets: make([]Resolved, 0, len(rt.Targets)), QueueTimeout: rt.QueueTimeout}
 		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved
 		var loadBuf [8]int
@@ -235,14 +256,20 @@ func (r *Router) Plan(model string) (Plan, error) {
 				loads = append(loads, n)
 			}
 		}
-		r.health.mu.Unlock()
 		if pooled {
 			r.leastBusy(p.Targets, loads)
 		}
 		p.Targets = append(p.Targets, cooling...)
-		return p, nil
+		end := func() {}
+		if claim {
+			key := healthKey(p.Targets[0])
+			r.health.entry(key, now).inflight++
+			end = r.health.ender(key)
+		}
+		r.health.mu.Unlock()
+		return p, end, nil
 	}
-	return Plan{}, ErrNoRoute
+	return Plan{}, nil, ErrNoRoute
 }
 
 // leastBusy sorts each tier of targets, which come sorted by tier, by (in flight + 1) / weight,
@@ -330,13 +357,16 @@ func (tab *healthTable) entry(key targetKey, now time.Time) *health {
 	}
 	// A target that keeps the caller's model has one entry per model name, so the table is
 	// swept before it can grow without end. Targets in cooldown or with attempts running are
-	// kept.
-	if len(tab.m) >= maxHealth {
+	// kept. The next sweep waits until the table has doubled from what this one kept, so a
+	// table that is mostly in use is not scanned on every new name.
+	if len(tab.m) >= max(maxHealth, tab.sweepAt) {
+		tab.sweeps++
 		for k, e := range tab.m {
 			if !now.Before(e.until) && e.inflight <= 0 && e.slots <= 0 && len(e.waiters) == 0 {
 				delete(tab.m, k)
 			}
 		}
+		tab.sweepAt = 2 * len(tab.m)
 	}
 	h = &health{}
 	tab.m[key] = h
@@ -353,21 +383,23 @@ func (r *Router) Begin(t Resolved) (end func()) {
 	tab.mu.Lock()
 	tab.entry(key, now).inflight++
 	tab.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			tab.mu.Lock()
-			defer tab.mu.Unlock()
-			h := tab.m[key]
-			if h == nil {
-				return
-			}
-			h.inflight--
-			if h.idle() {
-				delete(tab.m, key)
-			}
-		})
-	}
+	return tab.ender(key)
+}
+
+// ender returns the function that takes one running attempt off key, once.
+func (tab *healthTable) ender(key targetKey) func() {
+	return sync.OnceFunc(func() {
+		tab.mu.Lock()
+		defer tab.mu.Unlock()
+		h := tab.m[key]
+		if h == nil {
+			return
+		}
+		h.inflight--
+		if h.idle() {
+			delete(tab.m, key)
+		}
+	})
 }
 
 // Upstream is one provider and model this replica has seen, with the attempts running on it.

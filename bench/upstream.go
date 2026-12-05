@@ -40,13 +40,15 @@ const (
 	completionTokens = 256
 )
 
-// upstream answers OpenAI chat completions, plain and streamed, and embeddings with bodies
-// built once at start.
+// upstream answers OpenAI chat completions and Responses API calls, plain and streamed, and
+// embeddings with bodies built once at start.
 type upstream struct {
-	cfg    upstreamConfig
-	chat   []byte
-	events [][]byte
-	vector string
+	cfg            upstreamConfig
+	chat           []byte
+	events         [][]byte
+	response       []byte
+	responseEvents [][]byte
+	vector         string
 }
 
 func newUpstream(cfg upstreamConfig) (*upstream, error) {
@@ -96,6 +98,9 @@ func newUpstream(cfg upstreamConfig) (*upstream, error) {
 		return nil, err
 	}
 	u.events = append(u.events, []byte("data: [DONE]\n\n"))
+	if err := u.buildResponses(text, step); err != nil {
+		return nil, err
+	}
 	vector := make([]string, cfg.Dims)
 	for i := range vector {
 		vector[i] = strconv.FormatFloat(float64(i%97)/97-0.5, 'f', 6, 64)
@@ -104,9 +109,70 @@ func newUpstream(cfg upstreamConfig) (*upstream, error) {
 	return u, nil
 }
 
+// buildResponses makes the Responses API answers in the shapes of
+// internal/server/testdata/responses: the same text and usage as chat, and a stream that carries
+// the text in the same number of deltas between the events OpenAI sends around them.
+func (u *upstream) buildResponses(text string, step int) error {
+	const (
+		id   = "resp_bench"
+		item = "msg_bench"
+	)
+	usage := map[string]any{
+		"input_tokens": promptTokens, "input_tokens_details": map[string]int{"cached_tokens": 0},
+		"output_tokens": completionTokens, "output_tokens_details": map[string]int{"reasoning_tokens": 0},
+		"total_tokens": promptTokens + completionTokens,
+	}
+	part := func(text string) map[string]any {
+		return map[string]any{"type": "output_text", "text": text, "annotations": []any{}}
+	}
+	message := func(status string, content []any) map[string]any {
+		return map[string]any{"id": item, "type": "message", "status": status, "role": "assistant", "content": content}
+	}
+	response := func(status string, output []any, usage any) map[string]any {
+		return map[string]any{
+			"id": id, "object": "response", "created_at": 1700000000, "status": status, "model": "bench",
+			"output": output, "usage": usage,
+		}
+	}
+	done := message("completed", []any{part(text)})
+	var err error
+	if u.response, err = json.Marshal(response("completed", []any{done}, usage)); err != nil {
+		return err
+	}
+	// The first error stops the stream from growing and is returned at the end.
+	event := func(typ string, fields map[string]any) {
+		if err != nil {
+			return
+		}
+		fields["type"] = typ
+		fields["sequence_number"] = len(u.responseEvents)
+		var b []byte
+		if b, err = json.Marshal(fields); err == nil {
+			u.responseEvents = append(u.responseEvents, []byte("event: "+typ+"\ndata: "+string(b)+"\n\n"))
+		}
+	}
+	at := func(fields map[string]any) map[string]any {
+		fields["item_id"], fields["output_index"], fields["content_index"] = item, 0, 0
+		return fields
+	}
+	event("response.created", map[string]any{"response": response("in_progress", []any{}, nil)})
+	event("response.in_progress", map[string]any{"response": response("in_progress", []any{}, nil)})
+	event("response.output_item.added", map[string]any{"output_index": 0, "item": message("in_progress", []any{})})
+	event("response.content_part.added", at(map[string]any{"part": part("")}))
+	for i := 0; i < len(text); i += step {
+		event("response.output_text.delta", at(map[string]any{"delta": text[i:min(i+step, len(text))]}))
+	}
+	event("response.output_text.done", at(map[string]any{"text": text}))
+	event("response.content_part.done", at(map[string]any{"part": part(text)}))
+	event("response.output_item.done", map[string]any{"output_index": 0, "item": done})
+	event("response.completed", map[string]any{"response": response("completed", []any{done}, usage)})
+	return err
+}
+
 func (u *upstream) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", u.chatHandler)
+	mux.HandleFunc("POST /v1/responses", u.responsesHandler)
 	mux.HandleFunc("POST /v1/embeddings", u.embeddingsHandler)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return mux
@@ -144,19 +210,29 @@ func decode(w http.ResponseWriter, r *http.Request) (benchRequest, bool) {
 }
 
 func (u *upstream) chatHandler(w http.ResponseWriter, r *http.Request) {
+	u.answer(w, r, u.chat, u.events)
+}
+
+func (u *upstream) responsesHandler(w http.ResponseWriter, r *http.Request) {
+	u.answer(w, r, u.response, u.responseEvents)
+}
+
+// answer writes body, or events at the stream interval when the call asks for a stream, after
+// the latency.
+func (u *upstream) answer(w http.ResponseWriter, r *http.Request, body []byte, events [][]byte) {
 	req, ok := decode(w, r)
 	if !ok || !wait(r.Context(), u.cfg.Latency) {
 		return
 	}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(u.chat)
+		_, _ = w.Write(body)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	rc := http.NewResponseController(w)
-	for i, e := range u.events {
+	for i, e := range events {
 		if i > 0 && !wait(r.Context(), u.cfg.Interval) {
 			return
 		}

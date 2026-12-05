@@ -23,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/raven-clown/transponder/internal/limits"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/router"
 )
@@ -249,8 +250,10 @@ type Route struct {
 	Match string `yaml:"match"`
 	// Allow lists who may use the route: user:<id>, team:<name>, key:<name> or role:<role>.
 	// Empty lets every authenticated caller in.
-	Allow   []string `yaml:"allow"`
-	Targets []Target `yaml:"targets"`
+	Allow []string `yaml:"allow"`
+	// Params sets defaults and bounds for sampling and length fields of the route's calls.
+	Params  params.Config `yaml:"params"`
+	Targets []Target      `yaml:"targets"`
 	// QueueTimeout is how long a call waits for a slot when every target is at its
 	// max_concurrency. Zero answers 429 at once.
 	QueueTimeout time.Duration `yaml:"queue_timeout"`
@@ -260,14 +263,32 @@ type Route struct {
 type Target struct {
 	Provider string `yaml:"provider"`
 	Model    string `yaml:"model"`
-	// Tier groups targets, lowest first; inside a tier the least busy goes first. Zero is
-	// unset: with no tier on any target of a route, the targets are tried in the order listed.
-	Tier int `yaml:"tier"`
-	// Weight is a target's share of its tier, from 1 to 1000. Zero is 1.
-	Weight int `yaml:"weight"`
+	// Tier groups targets, lowest first; inside a tier the least busy goes first. With no
+	// tier on any target of a route, the targets are tried in the order listed. A pointer, so
+	// a 0 written out is refused rather than read as unset.
+	Tier *int `yaml:"tier"`
+	// Weight is a target's share of the calls running at once in its tier, from 1 to 1000.
+	// Unset is 1.
+	Weight *int `yaml:"weight"`
 	// MaxConcurrency caps the attempts running on the target at once on this replica. Zero
 	// is no cap.
 	MaxConcurrency int `yaml:"max_concurrency"`
+}
+
+// TierOrZero is the target's tier, 0 when unset.
+func (t Target) TierOrZero() int {
+	if t.Tier == nil {
+		return 0
+	}
+	return *t.Tier
+}
+
+// WeightOrZero is the target's weight, 0 when unset.
+func (t Target) WeightOrZero() int {
+	if t.Weight == nil {
+		return 0
+	}
+	return *t.Weight
 }
 
 // maxWeight keeps the cross products of the least-busy order far from overflow.
@@ -277,18 +298,26 @@ const maxWeight = 1000
 func checkTiers(r Route) error {
 	tiers := 0
 	for i, t := range r.Targets {
-		if t.Tier < 0 {
+		if t.Tier != nil && *t.Tier < 1 {
 			return fmt.Errorf("config: route %q: targets[%d].tier must be 1 or more", r.Match, i)
 		}
-		if t.Weight < 0 || t.Weight > maxWeight {
+		if t.Weight != nil && (*t.Weight < 1 || *t.Weight > maxWeight) {
 			return fmt.Errorf("config: route %q: targets[%d].weight must be from 1 to %d", r.Match, i, maxWeight)
 		}
-		if t.Tier > 0 {
+		if t.Tier != nil {
 			tiers++
 		}
 	}
 	if tiers > 0 && tiers < len(r.Targets) {
 		return fmt.Errorf("config: route %q: set tier on every target or on none", r.Match)
+	}
+	if tiers == 0 {
+		// Without tiers every target is a tier of its own, where a weight would do nothing.
+		for i, t := range r.Targets {
+			if t.Weight != nil {
+				return fmt.Errorf("config: route %q: targets[%d].weight needs tier on every target of the route", r.Match, i)
+			}
+		}
 	}
 	return nil
 }
@@ -661,6 +690,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			return fmt.Errorf("config: route %q has no targets", r.Match)
 		}
 		if _, err := router.ParseAccess(r.Allow); err != nil {
+			return fmt.Errorf("config: route %q: %w", r.Match, err)
+		}
+		if _, err := params.Compile(r.Params); err != nil {
 			return fmt.Errorf("config: route %q: %w", r.Match, err)
 		}
 		for _, t := range r.Targets {

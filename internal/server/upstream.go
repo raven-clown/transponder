@@ -131,6 +131,11 @@ func (g *gateway) run(c *call, attempt func() error) {
 	for i, t := range c.plan.Targets {
 		release, ok, _ := c.router.Take(ctx, t)
 		if !ok {
+			if i == 0 {
+				// The call was counted on its first target when it was planned; it is not
+				// running there.
+				c.unclaim()
+			}
 			full, fullAt = append(full, t), append(fullAt, i)
 			g.fellBack(c, i, "busy")
 			continue
@@ -192,10 +197,7 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	ctx := c.r.Context()
 	g.use(c, t, i)
 	try := g.try(c, i)
-	end := g.running(c, t)
-	err := attempt()
-	end()
-	release()
+	err := g.attemptOn(c, i, t, attempt, release)
 	if err == nil {
 		try.answered()
 		// A stream that broke after its first byte cannot fall back, but it still counts
@@ -261,10 +263,27 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 	return answered, false
 }
 
-// running counts an attempt on t as running, for the least-busy order and the in-flight
-// gauge, until the returned function is called.
-func (g *gateway) running(c *call, t router.Resolved) func() {
-	end := c.router.Begin(t)
+// attemptOn runs attempt on t, target i of the plan, counted as running for the least-busy
+// order and the in-flight gauge, and holding the slot release gives back, until it returns
+// or panics; net/http recovers a panic such as http.ErrAbortHandler, and a count or slot left
+// behind would make the target look busy for good.
+func (g *gateway) attemptOn(c *call, i int, t router.Resolved, attempt func() error, release func()) error {
+	defer release()
+	end := g.running(c, i, t)
+	defer end()
+	return attempt()
+}
+
+// running counts an attempt on t, target i of the plan, as running until the returned
+// function is called. The first target's count was taken when the call was planned, and the
+// attempt takes it over.
+func (g *gateway) running(c *call, i int, t router.Resolved) func() {
+	var end func()
+	if i == 0 && c.claimed != nil {
+		end, c.claimed = c.claimed, nil
+	} else {
+		end = c.router.Begin(t)
+	}
 	m := g.d.Metrics
 	if m == nil {
 		return end

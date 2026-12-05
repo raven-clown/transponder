@@ -34,6 +34,19 @@ status() {
   curl -s -o /dev/null -w '%{http_code}' "$@"
 }
 
+# traced_with_usage <operation> succeeds when Jaeger has a trace of that operation whose
+# spans carry tokens and cost.
+traced_with_usage() {
+  local traces
+  traces=$(curl -fsS -G "$jaeger/api/v3/traces" \
+    --data-urlencode "query.service_name=transponder" \
+    --data-urlencode "query.operation_name=$1" \
+    --data-urlencode "query.start_time_min=2000-01-01T00:00:00Z" \
+    --data-urlencode "query.start_time_max=2100-01-01T00:00:00Z" \
+    --data-urlencode "query.search_depth=20") || return 1
+  grep -q '"gen_ai.usage.output_tokens"' <<<"$traces" && grep -q '"transponder.cost_usd"' <<<"$traces"
+}
+
 wait_for 60 "Prometheus has answered requests" above_zero 'sum(transponder_requests_total{code="200"})'
 wait_for 60 "Prometheus has Responses API calls" above_zero 'sum(transponder_requests_total{endpoint="responses"})'
 wait_for 30 "Prometheus has request durations" above_zero 'sum(transponder_request_duration_seconds_count)'
@@ -43,6 +56,7 @@ wait_for 30 "Prometheus has provider latency" above_zero 'sum(transponder_upstre
 wait_for 120 "Prometheus has fallbacks" above_zero 'sum(transponder_fallbacks_total)'
 wait_for 120 "Prometheus has calls over a rate" above_zero 'sum(transponder_limited_total{reason="rate_limited"})'
 wait_for 180 "Prometheus has calls over a budget" above_zero 'sum(transponder_limited_total{reason="budget_exceeded"})'
+wait_for 120 "Prometheus has calls refused by a route" above_zero 'sum(transponder_requests_total{code="403"})'
 
 [ "$(status "$gateway/metrics")" = 401 ] || { echo "FAILED: /metrics on the gateway's port answers without a key" >&2; exit 1; }
 echo "ok: /metrics on the gateway's port needs a key"
@@ -53,5 +67,6 @@ echo "ok: promtool accepts the gateway's metrics"
 
 wait_for 30 "Grafana has the dashboard" curl -fsS "$grafana/api/dashboards/uid/transponder"
 wait_for 60 "Jaeger has traces from transponder" bash -c "curl -fsS '$jaeger/api/v3/services' | grep -q '\"transponder\"'"
+wait_for 60 "Jaeger has Responses API calls with tokens and cost" traced_with_usage "POST /v1/responses"
 
 echo "the demo works"
