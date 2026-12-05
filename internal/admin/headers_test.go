@@ -201,6 +201,28 @@ func TestProviderHeadersAfterOlderVersionRotate(t *testing.T) {
 	}
 }
 
+// A replica with the wrong secrets_key must not start: only a header lost while the same
+// provider's key still opens, as after an older version's rotate, makes just that provider
+// unusable.
+func TestProviderHeadersWrongKeyFailsTheLoad(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.create(t, "/providers", map[string]any{"name": "proxy", "type": "vllm", "base_url": "https://proxy.example/v1",
+		"headers": map[string]string{"X-Proxy-Key": "proxy-secret-5555"}})
+	other, _ := secrets.New(bytes.Repeat([]byte{7}, 32))
+	if _, err := Runtime(ctx, e.db, other, e.file); !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "proxy" header "X-Proxy-Key"`) {
+		t.Fatalf("Runtime with an unrelated key and a header-only provider = %v; want the load to fail naming the header", err)
+	}
+	e.create(t, "/providers", map[string]any{"name": "cf", "type": "cloudflare", "base_url": "https://gw.example/compat",
+		"api_key": "sk-1234567", "headers": map[string]string{"cf-aig-authorization": gatewayToken}})
+	if err := e.db.DeleteConfigItem(ctx, store.DefaultOrg, "providers", "proxy", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Runtime(ctx, e.db, other, e.file); !errors.Is(err, secrets.ErrWrongKey) || !strings.Contains(err.Error(), `provider "cf" api_key`) {
+		t.Fatalf("Runtime with an unrelated key = %v; want the load to fail on the api_key", err)
+	}
+}
+
 // The last four characters of a short header value are most of it, and the body goes to
 // viewers and into every audit diff.
 func TestHeaderLast4(t *testing.T) {

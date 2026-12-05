@@ -667,7 +667,7 @@ To change `secrets_key`, keep the old one readable while the stored keys are sea
 2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key and header value again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads. Once headers are stored through the admin API, do not rotate with a version without provider headers: it seals only the keys, and the header values are lost with the old key.
 3. Remove `previous_secrets_key`.
 
-A replica whose key opens none of the stored provider keys keeps serving the config it has and reports the failed reload in `/admin/v1/status`; at start it exits with an error that names the provider. A stored header value that opens with no key, as after a rotate by an older version, makes only its provider unusable: the rest of the config serves, every call to that provider fails over to the route's next target, and the log names the provider and the header. Drop the lost values with `"headers": null` and set them again.
+A replica whose key opens none of the stored provider keys keeps serving the config it has and reports the failed reload in `/admin/v1/status`; at start it exits with an error that names the provider. A stored header value that opens with no key while its provider's `api_key` does, as after a rotate by an older version, makes only its provider unusable: the rest of the config serves, every call to that provider fails over to the route's next target, and the log names the provider and the header. Drop the lost values with `"headers": null` and set them again.
 
 </details>
 

@@ -71,8 +71,8 @@ const wrongKeyHint = "; if secrets_key changed, set previous_secrets_key to the 
 const wrongKeyHeaderHint = wrongKeyHint + " with a version that has provider headers, or, without the old key, " +
 	`PATCH the provider with "headers": null and set the headers again`
 
-// lostHeaderError is a header value that opens with no key, as after a rotate by a version
-// that sealed only the keys. Runtime makes only that provider unusable instead of failing the
+// lostHeaderError is a header value that opens with no key while the provider's key does, as
+// after a rotate by a version that sealed only the keys. Runtime makes only that provider unusable instead of failing the
 // whole config, since the value cannot come back without the old key.
 type lostHeaderError struct{ error }
 
@@ -101,7 +101,9 @@ func openProvider(box *secrets.Box, it store.ConfigItem) (string, map[string]str
 		v, err := box.Open(sealed, headerContext(it.ID, name))
 		if err != nil {
 			err = wrap(fmt.Sprintf("header %q", name), wrongKeyHeaderHint, err)
-			if errors.Is(err, secrets.ErrWrongKey) {
+			// Only a key that opened while its header did not is an older version's rotate.
+			// Without one, a wrong secrets_key looks the same, and must stop the load.
+			if errors.Is(err, secrets.ErrWrongKey) && sp.APIKey != "" {
 				err = lostHeaderError{err}
 			}
 			return "", nil, err
