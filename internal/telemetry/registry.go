@@ -97,6 +97,15 @@ func (v *Vec) Set(n float64, values ...string) {
 	v.get(values).value.Store(math.Float64bits(n))
 }
 
+// Delete removes the series with the given label values, for a gauge whose subject is gone.
+func (v *Vec) Delete(values ...string) {
+	var key [maxLabels]string
+	copy(key[:], values)
+	v.mu.Lock()
+	delete(v.series, key)
+	v.mu.Unlock()
+}
+
 // Observe adds one observation to a histogram.
 func (v *Vec) Observe(n float64, values ...string) {
 	s := v.get(values)

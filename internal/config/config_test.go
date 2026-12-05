@@ -430,6 +430,36 @@ func TestRouteTiersValidate(t *testing.T) {
 	}
 }
 
+func TestHealthCheckValidate(t *testing.T) {
+	tests := []struct {
+		name string
+		hc   string
+		want string
+	}{
+		{name: "interval below a second", hc: "{interval: 500ms}", want: `provider "gpu1": health_check.interval must be at least 1s`},
+		{name: "no interval", hc: "{path: /models}", want: `provider "gpu1": health_check.interval`},
+		{name: "path without a slash", hc: "{interval: 10s, path: models}", want: `provider "gpu1": health_check.path must start with /`},
+		{name: "interval only", hc: "{interval: 10s}"},
+		{name: "interval and path", hc: "{interval: 1s, path: /health}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := "providers:\n  - {name: gpu1, type: vllm, base_url: 'http://gpu1:8000/v1', health_check: " + tt.hc + "}\n" +
+				"routes:\n  - {match: m, targets: [{provider: gpu1}]}\n"
+			cfg, err := Load(writeFile(t, body), nil)
+			if tt.want == "" {
+				if err != nil || cfg.Providers[0].HealthCheck == nil {
+					t.Fatalf("Load: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %v does not contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadAcceptsACatchAllRouteLast(t *testing.T) {
 	body := "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: gpt-4o, targets: [{provider: e}]}\n  - {match: 'claude-*', targets: [{provider: e}]}\n  - {match: '*', targets: [{provider: e}]}\n"
 	if _, err := Load(writeFile(t, body), nil); err != nil {

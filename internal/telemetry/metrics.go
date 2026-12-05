@@ -28,6 +28,7 @@ type Metrics struct {
 	cost        *Vec
 	upstream    *Vec
 	upInflight  *Vec
+	upstreamUp  *Vec
 	fallbacks   *Vec
 	unpriced    *Vec
 	reloads     *Vec
@@ -64,6 +65,9 @@ func NewMetrics(version string) *Metrics {
 		upInflight: r.Gauge("transponder_upstream_inflight",
 			"Attempts running on a provider and model on this replica, from their start to the end of the answer or stream.",
 			"provider", "model"),
+		upstreamUp: r.Gauge("transponder_upstream_up",
+			"1 while a provider's health checks pass and 0 once two in a row have failed, for providers with a health check only.",
+			"provider"),
 		fallbacks: r.Counter("transponder_fallbacks_total",
 			"Times a call moved on to the next target of its route, by the providers left and tried next and why.",
 			"route", "from", "to", "reason"),
@@ -225,6 +229,26 @@ func (m *Metrics) UpstreamInflight(provider, model string, delta int) {
 		return
 	}
 	m.upInflight.Add(float64(delta), provider, model)
+}
+
+// UpstreamUp sets whether a probed provider is up.
+func (m *Metrics) UpstreamUp(provider string, up bool) {
+	if m == nil {
+		return
+	}
+	v := 0.0
+	if up {
+		v = 1
+	}
+	m.upstreamUp.Set(v, provider)
+}
+
+// UpstreamUnprobed removes the up series of a provider that is no longer probed.
+func (m *Metrics) UpstreamUnprobed(provider string) {
+	if m == nil {
+		return
+	}
+	m.upstreamUp.Delete(provider)
 }
 
 // Fallback counts a call that left the provider from for the provider to.

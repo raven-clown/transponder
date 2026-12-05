@@ -21,6 +21,18 @@ type upstreamJSON struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	InFlight int    `json:"in_flight"`
+	// The rest is set for a provider with a health check only.
+	Up          *bool   `json:"up,omitempty"`
+	CheckedAt   *string `json:"checked_at,omitempty"`
+	LastFailure string  `json:"last_failure,omitempty"`
+}
+
+func upstreamOf(u router.Upstream) upstreamJSON {
+	out := upstreamJSON{Provider: u.Provider, Model: u.Model, InFlight: u.InFlight}
+	if h := u.Health; h != nil {
+		out.Up, out.CheckedAt, out.LastFailure = &h.Up, optTime(h.CheckedAt), h.LastFailure
+	}
+	return out
 }
 
 type oidcStatusJSON struct {
@@ -72,7 +84,7 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		for _, u := range rt.Upstreams() {
-			out.Upstreams = append(out.Upstreams, upstreamJSON{Provider: u.Provider, Model: u.Model, InFlight: u.InFlight})
+			out.Upstreams = append(out.Upstreams, upstreamOf(u))
 		}
 	}
 	if h.d.OIDC != nil {

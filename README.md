@@ -474,6 +474,8 @@ routes:
 
 Set `tier` on every target of a route or on none. `GET /admin/v1/routes/resolve?model=qwen3-32b` shows the order a call would try now. See [configuration](docs/configuration.md#routes).
 
+A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. Two failed probes in a row put its targets last in every route until a probe passes, so calls stop reaching a dead server before they wait on it. See [configuration](docs/configuration.md#providers).
+
 ### Images
 
 Chat requests can carry images on both endpoints: `image_url` parts on `/v1/chat/completions`, as a URL or a `data:image/...;base64,` URL, and image blocks on `/v1/messages`, as a `url` or `base64` source. Text and images reach the provider in the order they were sent.
@@ -795,6 +797,7 @@ ops_listen_addr: ":9464"
 | `transponder_cost_usd_total` | `provider`, `model` | Cost in US dollars. |
 | `transponder_upstream_duration_seconds` | `provider`, `model` | Histogram of the time one attempt on a provider took. |
 | `transponder_upstream_inflight` | `provider`, `model` | Attempts running on a target on this replica, from their start to the end of the answer or stream. |
+| `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once two in a row have failed. Only providers with a `health_check` have a series. |
 | `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves to the next target of a route. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported` or `error`. |
 | `transponder_unpriced_requests_total` | | Calls on a model that has no price. |
 | `transponder_config_reloads_total` | `result` | Reloads of the runtime config: `ok` for a new version swapped in, `failed` for one that could not be read or loaded, counted on every check while it stays that way. |

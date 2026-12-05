@@ -943,7 +943,7 @@ components:
               until: { type: string, format: date-time, description: When the cooldown ends and the target is tried in its configured order again. }
         upstreams:
           type: array
-          description: The targets this replica has calls running on or a failure on record, one entry per provider and model, sorted by both. Like cooldowns, it is this replica's view.
+          description: The targets this replica has calls running on or a failure on record, one entry per provider and model, and every provider with a health check, sorted by provider and model. A probed provider with no such target is listed once with an empty model. Like cooldowns, it is this replica's view.
           items:
             type: object
             additionalProperties: false
@@ -952,6 +952,9 @@ components:
               provider: { type: string }
               model: { type: string, description: The model sent upstream. }
               in_flight: { type: integer, description: "Calls running now, to the end of the answer or stream: on a call's first target from when it was planned, on a later one from the start of that attempt." }
+              up: { type: boolean, description: "Whether the provider's health checks pass. Present for a provider with a health check only." }
+              checked_at: { type: string, format: date-time, description: When the latest probe ended. Absent before the first. }
+              last_failure: { type: string, enum: [connect, timeout, status_5xx], description: "Why the latest probe failed. Absent once a probe has passed since. It never holds the provider's error text." }
         oidc:
           type: object
           description: The identity provider's signing keys as this replica last read them. Absent when OIDC is off. Each replica fetches its own keys.
@@ -1056,11 +1059,25 @@ components:
           properties:
             set: { type: boolean }
             last4: { type: string }
+        health_check: { $ref: "#/components/schemas/HealthCheck" }
         version: { type: integer }
         source: { type: string, enum: [api, file] }
         managed_by_file: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    HealthCheck:
+      type: object
+      additionalProperties: false
+      required: [interval]
+      description: |
+        Each replica sends `GET {base_url}{path}` every interval, with no credentials and a
+        timeout of the interval or 10s, whichever is shorter. An answer below 500 passes. Two
+        failures in a row mark the provider down, which puts its targets last in every route,
+        and one pass marks it up. Without a health check the provider is not probed.
+      properties:
+        interval: { type: string, description: "A duration of at least 1s, such as 10s." }
+        path: { type: string, description: "Starts with /. Left out means /models." }
 
     ProviderCreate:
       type: object
@@ -1071,6 +1088,7 @@ components:
         type: { type: string }
         base_url: { type: string }
         api_key: { type: string, description: Sealed with secrets_key before it is stored. }
+        health_check: { $ref: "#/components/schemas/HealthCheck" }
 
     ProviderPatch:
       type: object
@@ -1079,6 +1097,11 @@ components:
         type: { type: string }
         base_url: { type: string }
         api_key: { type: [string, "null"], description: A new key, or null to remove it. }
+        health_check:
+          description: A new health check, or null to stop probing.
+          anyOf:
+            - $ref: "#/components/schemas/HealthCheck"
+            - type: "null"
 
     Target:
       type: object

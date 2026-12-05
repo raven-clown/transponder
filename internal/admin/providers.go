@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/secrets"
@@ -19,10 +20,11 @@ type secretJSON struct {
 }
 
 type providerJSON struct {
-	Name    string     `json:"name"`
-	Type    string     `json:"type"`
-	BaseURL string     `json:"base_url"`
-	APIKey  secretJSON `json:"api_key"`
+	Name        string           `json:"name"`
+	Type        string           `json:"type"`
+	BaseURL     string           `json:"base_url"`
+	APIKey      secretJSON       `json:"api_key"`
+	HealthCheck *healthCheckBody `json:"health_check,omitempty"`
 	metaJSON
 }
 
@@ -39,25 +41,29 @@ func viewProvider(it store.ConfigItem) (any, error) {
 		return nil, err
 	}
 	return providerJSON{
-		Name:     it.ID,
-		Type:     b.Type,
-		BaseURL:  b.BaseURL,
-		APIKey:   secretJSON{Set: b.KeySet || b.KeyLast4 != "", Last4: b.KeyLast4},
-		metaJSON: metaOf(it),
+		Name:        it.ID,
+		Type:        b.Type,
+		BaseURL:     b.BaseURL,
+		APIKey:      secretJSON{Set: b.KeySet || b.KeyLast4 != "", Last4: b.KeyLast4},
+		HealthCheck: b.HealthCheck,
+		metaJSON:    metaOf(it),
 	}, nil
 }
 
 type providerCreate struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
+	Name        string           `json:"name"`
+	Type        string           `json:"type"`
+	BaseURL     string           `json:"base_url"`
+	APIKey      string           `json:"api_key"`
+	HealthCheck *healthCheckBody `json:"health_check"`
 }
 
 type providerPatch struct {
 	Type    *string         `json:"type"`
 	BaseURL *string         `json:"base_url"`
 	APIKey  json.RawMessage `json:"api_key"`
+	// HealthCheck is null to stop probing, and left out to keep the current one.
+	HealthCheck json.RawMessage `json:"health_check"`
 }
 
 func (h *handler) providerSpec() *itemSpec {
@@ -73,7 +79,7 @@ func (h *handler) providerSpec() *itemSpec {
 				return store.ConfigItem{}, invalid("name", "name must be 1 to 64 letters, digits, dots, dashes or underscores")
 			}
 			it := store.ConfigItem{ID: body.Name}
-			b := providerItem{providerBody: providerBody{Type: body.Type, BaseURL: body.BaseURL}}
+			b := providerItem{providerBody: providerBody{Type: body.Type, BaseURL: body.BaseURL, HealthCheck: body.HealthCheck}}
 			if err := h.setProviderKey(&it, &b, body.APIKey); err != nil {
 				return it, err
 			}
@@ -107,6 +113,13 @@ func (h *handler) providerSpec() *itemSpec {
 				if err := h.setProviderKey(it, &b, deref(key)); err != nil {
 					return err
 				}
+			}
+			if body.HealthCheck != nil {
+				var hc *healthCheckBody
+				if err := json.Unmarshal(body.HealthCheck, &hc); err != nil {
+					return invalid("health_check", "health_check must be an object with interval and path, or null to stop probing")
+				}
+				b.HealthCheck = hc
 			}
 			return putProvider(it, b)
 		},
@@ -155,6 +168,16 @@ func putProvider(it *store.ConfigItem, b providerItem) error {
 		if u, err := url.Parse(b.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return invalid("base_url", "base_url must be an http or https URL")
 		}
+	}
+	if hc := b.HealthCheck; hc != nil {
+		d, err := time.ParseDuration(hc.Interval)
+		if err != nil || d < time.Second {
+			return invalid("health_check.interval", "health_check.interval must be a duration of at least 1s, such as 10s")
+		}
+		if hc.Path != "" && !strings.HasPrefix(hc.Path, "/") {
+			return invalid("health_check.path", "health_check.path must start with /")
+		}
+		hc.Interval = d.String()
 	}
 	raw, err := json.Marshal(b)
 	it.Body = raw

@@ -99,6 +99,27 @@ Each item of `providers` is one backend. The [provider table](../README.md#provi
 | `providers[].type` | none, needed | file only | The provider type, such as `openai`, `anthropic`, `gemini` or `ollama`. |
 | `providers[].base_url` | the type's own | file only | Where the API is. Needed for `cloudflare`. |
 | `providers[].api_key` | none | file only | The key sent to the provider. Use `${VAR}` to keep it out of the file. |
+| `providers[].health_check.interval` | no health check | file only | How often each replica probes the provider, at least `1s`. A probe is `GET {base_url}{path}` with no key, and gives up after the interval or 10s, whichever is shorter. |
+| `providers[].health_check.path` | `/models` | file only | The path probed, starting with `/`, joined to `base_url` (or the type's default). |
+
+A probe passes on any answer below 500, so an API that refuses a probe without a key is still up. Two failed probes in a row (no answer, a timeout or a 5xx) mark the provider down, and its targets go last in every route until one probe passes. A provider starts up, so a gateway that starts before its servers does not refuse the first calls. `transponder_upstream_up{provider}` is 1 or 0 for each probed provider, and `GET /admin/v1/status` shows the last probe in `upstreams`.
+
+```yaml
+providers:
+  - name: gpu1
+    type: vllm
+    base_url: "http://10.0.0.11:8000/v1"
+    health_check: {interval: 10s}
+  - name: local
+    type: ollama
+    base_url: "http://10.0.0.12:11434"
+    health_check: {interval: 5s, path: /api/tags}
+routes:
+  - match: qwen3-32b
+    targets:
+      - {provider: gpu1, tier: 1}
+      - {provider: local, model: "qwen3:32b", tier: 1}
+```
 
 ## Routes
 

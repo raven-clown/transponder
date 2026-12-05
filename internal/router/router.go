@@ -111,6 +111,7 @@ type Router struct {
 	cool   atomic.Pointer[cooldownSettings]
 	health *healthTable
 	intn   func(n int) int
+	prober *Prober
 }
 
 type cooldownSettings struct {
@@ -169,6 +170,10 @@ func tiered(targets []Target) ([]Target, bool) {
 // before r serves.
 func (r *Router) SetRand(intn func(n int) int) { r.intn = intn }
 
+// SetProber makes plans put the targets of providers p finds down last, as targets in
+// cooldown are. Call it before r serves.
+func (r *Router) SetProber(p *Prober) { r.prober = p }
+
 // SetCooldown changes how many failures in a row put a target last, and for how long.
 func (r *Router) SetCooldown(failures int, d time.Duration, now func() time.Time) {
 	r.cool.Store(&cooldownSettings{failures: failures, cooldown: d, now: now})
@@ -190,9 +195,9 @@ func (r *Router) settings() (failures int, cooldown time.Duration, now time.Time
 }
 
 // Plan returns the targets of the first route matching model: by tier, lowest first, and
-// inside a tier the least busy for its weight first. Targets in cooldown come last, so they
-// are only tried once the others have failed. It is a look at the order and counts nothing;
-// a call uses Claim.
+// inside a tier the least busy for its weight first. Targets in cooldown, and those whose
+// provider a health check finds down, come last, so they are only tried once the others have
+// failed. It is a look at the order and counts nothing; a call uses Claim.
 func (r *Router) Plan(model string) (Plan, error) {
 	p, _, err := r.plan(model, false)
 	return p, err
@@ -207,6 +212,7 @@ func (r *Router) Claim(model string) (Plan, func(), error) {
 }
 
 func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
+	probed := r.prober != nil && r.prober.anyDown()
 	for i, rt := range r.routes {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
@@ -228,7 +234,7 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 				ModelFromCaller: t.Model == "" && wildcard, Tier: t.Tier, Weight: t.Weight,
 			}
 			h, ok := r.health.m[healthKey(res)]
-			if ok && now.Before(h.until) {
+			if (ok && now.Before(h.until)) || (probed && !r.prober.Up(res.Provider.Name())) {
 				cooling = append(cooling, res)
 				continue
 			}
@@ -397,18 +403,36 @@ type Upstream struct {
 	Provider string
 	Model    string
 	InFlight int
+	// Health is what the health checks of the provider found, nil when it is not probed.
+	Health *ProbeState
 }
 
-// Upstreams returns the targets with attempts running or a failure on record, sorted by
-// provider and model. It is a copy.
+// Upstreams returns the targets with attempts running or a failure on record, and every
+// probed provider, sorted by provider and model. A probed provider with neither is listed
+// once with an empty model. It is a copy.
 func (r *Router) Upstreams() []Upstream {
+	var states map[string]ProbeState
+	if r.prober != nil {
+		states = r.prober.states()
+	}
 	tab := r.health
 	tab.mu.Lock()
-	out := make([]Upstream, 0, len(tab.m))
+	out := make([]Upstream, 0, len(tab.m)+len(states))
+	seen := map[string]bool{}
 	for k, h := range tab.m {
-		out = append(out, Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight})
+		u := Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight}
+		if st, ok := states[k.provider]; ok {
+			u.Health = &st
+		}
+		seen[k.provider] = true
+		out = append(out, u)
 	}
 	tab.mu.Unlock()
+	for name, st := range states {
+		if !seen[name] {
+			out = append(out, Upstream{Provider: name, Health: &st})
+		}
+	}
 	slices.SortFunc(out, func(a, b Upstream) int {
 		if c := strings.Compare(a.Provider, b.Provider); c != 0 {
 			return c
