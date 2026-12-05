@@ -30,8 +30,13 @@ routes:
   - match: embed
     targets:
       - {provider: steady, model: text-embedding-3-small}
+  # Only the key "alice" may use this route. The demo sends "bob" here too, who gets 403.
+  - match: private
+    allow: ["key:alice"]
+    targets:
+      - {provider: steady, model: gpt-4o-mini}
 
-# The key "batch" may make 10 calls a minute. The demo sends it about 36, so most get 429
+# The key "batch" may make 10 calls a minute. The demo sends it about 31, so most get 429
 # once the first few have gone through.
 profiles:
   - name: batch

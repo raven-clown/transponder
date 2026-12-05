@@ -6,8 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- The load suite in `bench/` measures `POST /v1/responses`, plain and streamed, with Go benchmarks of its usage readers, and `docs/benchmarks.md` has the numbers. At 500 calls a second a plain call adds what a chat call adds, and a streamed one what a chat stream adds, within noise. `bench run -skip` leaves out scenarios, such as the Responses API ones for v0.2.4 (#191).
 - `params` on routes, in the file and in `/admin/v1/routes`, sets defaults and bounds for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, such as `max_tokens: {default: 1024, max: 4096}`. A field the caller leaves out gets its default and a value out of bounds is set to the bound, on Chat Completions, Responses and Messages, in every spelling of the field. Params apply before limits, so a default `max_tokens` is what limits reserve and a lower `llm.max_output_tokens` still wins. A route without params passes the body on untouched. A bad `params` does not load and an admin write with one is 400 `invalid_config` (#250).
 - `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
+- The demo shows access per route: the route `private` allows only the key `alice`, the traffic sends `bob` there too, and the dashboard's requests by status code show the 403s (#176).
 
 ### Changed
 
@@ -15,7 +17,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- The load suite in `bench/` takes off the time its fake provider really spends on a stream, worked out from the events it sends, when it reports the latency the gateway added to `chat stream` and `messages stream, translated`. With `-interval` above zero those rows were one interval off, and further off when `-size` is not a multiple of `-chunks`, since the provider then sends fewer text chunks than `-chunks`. The default `-interval 0` and the published numbers are not affected.
+- The load suite in `bench/` takes off the time its fake provider really spends on a stream, worked out from the events it sends, when it reports the latency the gateway added to `chat stream`, `messages stream, translated` and `responses stream`. With `-interval` above zero the chat and messages rows were one interval off, and every stream row was further off when `-size` is not a multiple of `-chunks`, since the provider then sends fewer text chunks than `-chunks`. The default `-interval 0` and the published numbers are not affected.
 
 ## [0.3.4] - 2026-11-29
 
