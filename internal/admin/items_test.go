@@ -250,6 +250,45 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestRouteParams(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.create(t, "/providers", map[string]any{"name": "e", "type": "echo"})
+	bounds := map[string]any{"max_tokens": map[string]any{"default": 1024, "max": 4096}, "reasoning_effort": map[string]any{"default": "low"}}
+	route := e.create(t, "/routes", map[string]any{"match": "m", "targets": []map[string]any{{"provider": "e"}}, "params": bounds})
+	got, _ := route["params"].(map[string]any)
+	if mt, _ := got["max_tokens"].(map[string]any); mt["default"] != float64(1024) || mt["max"] != float64(4096) || mt["min"] != nil {
+		t.Fatalf("params %v", route["params"])
+	}
+	rc, err := Runtime(ctx, e.db, e.box, nil)
+	if err != nil || rc.Routes[0].Params["reasoning_effort"].Default != "low" {
+		t.Fatalf("runtime %+v, %v", rc, err)
+	}
+
+	for name, bad := range map[string]map[string]any{
+		"unknown field": {"seed": map[string]any{"default": 1}},
+		"min above max": {"temperature": map[string]any{"min": 1.5, "max": 1.2}},
+		"bad effort":    {"reasoning_effort": map[string]any{"max": "extreme"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "x-" + name, "targets": []map[string]any{{"provider": "e"}}, "params": bad}),
+				http.StatusBadRequest, "invalid_config", "")
+		})
+	}
+	wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "y", "targets": []map[string]any{{"provider": "e"}}, "params": map[string]any{"top_p": map[string]any{"maximum": 1}}}),
+		http.StatusBadRequest, "invalid", "maximum")
+
+	id := route["id"].(string)
+	body := decodeBody(t, e.do(auth.RoleAdmin, http.MethodPatch, "/routes/"+id, map[string]any{"params": map[string]any{"temperature": map[string]any{"min": 0, "max": 1}}}))
+	if p := body["params"].(map[string]any); p["max_tokens"] != nil || p["temperature"].(map[string]any)["min"] != float64(0) {
+		t.Fatalf("patch %v", body)
+	}
+	body = decodeBody(t, e.do(auth.RoleAdmin, http.MethodPatch, "/routes/"+id, map[string]any{"params": map[string]any{}}))
+	if p := body["params"].(map[string]any); len(p) != 0 {
+		t.Fatalf("params not cleared: %v", body)
+	}
+}
+
 func TestBudgets(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

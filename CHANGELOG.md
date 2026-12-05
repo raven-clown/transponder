@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `params` on routes, in the file and in `/admin/v1/routes`, sets defaults and bounds for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, such as `max_tokens: {default: 1024, max: 4096}`. A field the caller leaves out gets its default and a value out of bounds is set to the bound, on Chat Completions, Responses and Messages, in every spelling of the field. Params apply before limits, so a default `max_tokens` is what limits reserve and a lower `llm.max_output_tokens` still wins. A route without params passes the body on untouched. A bad `params` does not load and an admin write with one is 400 `invalid_config` (#250).
 - `make test-postgres` runs the whole test suite with the Postgres tests on, against a throwaway `postgres:17-alpine` container with the same image as CI on a free port (or `PG_PORT`), and removes the container when the tests end, fail or are interrupted. It needs Docker, and on Windows it runs from Git Bash or WSL (#194).
 
 ### Changed

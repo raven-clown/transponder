@@ -1031,10 +1031,34 @@ components:
         provider: { type: string }
         model: { type: string, description: The model sent upstream. Empty keeps the requested one. }
 
+    ParamBound:
+      type: object
+      additionalProperties: false
+      description: A default, set when the caller sends none, and bounds a caller's value is moved inside.
+      properties:
+        default: { oneOf: [{ type: number }, { type: string }] }
+        min: { oneOf: [{ type: number }, { type: string }] }
+        max: { oneOf: [{ type: number }, { type: string }] }
+
+    RouteParams:
+      type: object
+      additionalProperties: false
+      description: >-
+        Defaults and bounds for the sampling and length fields of the route's calls. `max_tokens`
+        takes whole numbers of 1 or more and no `min`; `top_k` takes whole numbers;
+        `reasoning_effort` takes `minimal`, `low`, `medium` or `high` and no `min`. A `min` above
+        its `max`, or a `default` outside them, is refused with `invalid_config`.
+      properties:
+        max_tokens: { $ref: "#/components/schemas/ParamBound" }
+        temperature: { $ref: "#/components/schemas/ParamBound" }
+        top_p: { $ref: "#/components/schemas/ParamBound" }
+        top_k: { $ref: "#/components/schemas/ParamBound" }
+        reasoning_effort: { $ref: "#/components/schemas/ParamBound" }
+
     Route:
       type: object
       additionalProperties: false
-      required: [id, position, match, allow, targets, version, source, managed_by_file, created_at, updated_at]
+      required: [id, position, match, allow, params, targets, version, source, managed_by_file, created_at, updated_at]
       properties:
         id: { type: string }
         position: { type: integer, description: Routes are tried by position, lowest first, and the first match wins. }
@@ -1043,6 +1067,7 @@ components:
           type: array
           description: "Who may call it: `user:<id>`, `team:<name>`, `key:<name>` or `role:<role>`. Empty lets everyone in."
           items: { type: string }
+        params: { $ref: "#/components/schemas/RouteParams" }
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
@@ -1061,6 +1086,7 @@ components:
         allow:
           type: array
           items: { type: string }
+        params: { $ref: "#/components/schemas/RouteParams" }
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }
@@ -1074,6 +1100,7 @@ components:
         allow:
           type: array
           items: { type: string }
+        params: { $ref: "#/components/schemas/RouteParams" }
         targets:
           type: array
           items: { $ref: "#/components/schemas/Target" }

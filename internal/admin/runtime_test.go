@@ -12,6 +12,7 @@ import (
 
 	"github.com/raven-clown/transponder/internal/auth"
 	"github.com/raven-clown/transponder/internal/config"
+	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/store"
 )
 
@@ -23,7 +24,7 @@ func fileConfig() *config.Bootstrap {
 		},
 		Routes: []config.Route{
 			{Match: "gpt-*", Allow: []string{"team:ml"}, Targets: []config.Target{{Provider: "oa"}}},
-			{Match: "*", Targets: []config.Target{{Provider: "local", Model: "llama3"}}},
+			{Match: "*", Params: params.Config{"max_tokens": {Default: 1024}}, Targets: []config.Target{{Provider: "local", Model: "llama3"}}},
 		},
 		Budgets:         []config.BudgetConfig{{Subject: "user:*", Period: "monthly", LimitUSD: 20}},
 		Profiles:        []config.ProfileConfig{{Name: "std", Limits: map[string]any{"llm.max_output_tokens": 2048}}},
@@ -76,6 +77,9 @@ func TestSyncFile(t *testing.T) {
 	}
 	if lc, err := rc.LimitsConfig(); err != nil || lc.Profiles[0].MaxOutputTokens != 2048 {
 		t.Fatalf("limits %+v, %v", lc, err)
+	}
+	if got := rc.Routes[1].Params["max_tokens"].Default; got != float64(1024) || rc.Routes[0].Params != nil {
+		t.Fatalf("route params %v and %v", rc.Routes[1].Params, rc.Routes[0].Params)
 	}
 
 	// The API shows them as read-only.

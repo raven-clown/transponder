@@ -150,7 +150,7 @@ flowchart TB
 ```
 
 1. A caller sends an OpenAI or Anthropic request with an API key or an OIDC token. transponder knows the user, their teams and their role.
-2. The first route whose `match` fits the model is chosen, if the caller is on its `allow` list.
+2. The first route whose `match` fits the model is chosen, if the caller is on its `allow` list, and its `params` set defaults and bounds on fields such as `max_tokens` and `temperature`.
 3. The limiter reserves the call's estimated tokens and cost against every budget and limit that applies, or refuses it with 402 or 429.
 4. The route's targets are tried in order. A target that is down, rate limited or out of credit hands the call to the next one, until output reaches the caller. When the caller and the target speak the same API, the body goes through with only the model changed; otherwise it is translated.
 5. The real usage is priced, sent back in `X-Usage-*` headers, settled against the limits, and recorded for the user, team, key and project.
@@ -163,6 +163,7 @@ flowchart TB
 - Routes by model name with wildcards, first match wins, each with an ordered list of targets. [Fallback](#fallback)
 - Falls back on errors, timeouts, rate limits and content a target cannot take, and never after output has reached the caller. [Fallback](#fallback)
 - Puts a target that keeps failing last for a while, and says which target answered in `X-Transponder-*` headers. [Fallback](#fallback)
+- Defaults and bounds per route for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, so callers get sensible settings without asking. [Route params](docs/configuration.md#route-params)
 
 **Providers and APIs**
 - 18 provider types, plus any OpenAI-compatible server. [Providers](#providers)
@@ -474,7 +475,7 @@ Every caller of a route shares the provider account, so nothing is stored there:
 
 - The request goes to a target that speaks the OpenAI API (`openai` and the OpenAI-compatible provider types) as it came, with `model` changed to the target's model and `store` set to `false`, and the answer comes back as the provider sent it, streamed or not. Tools, reasoning, structured output and whatever else the provider supports work without transponder knowing about them.
 - Anthropic, Gemini and `echo` targets are skipped, since this API is not translated yet. So is a server that has no `/responses` endpoint and answers 404, 405 or 501. When no target of the route can serve the call, the caller gets a 400 `unsupported` that says why.
-- Usage is read from the final body, or from the `response.completed`, `response.incomplete` or `response.failed` event of a stream, with cached input and reasoning tokens counted apart. The `X-Usage-*` headers (trailers on a stream), usage records, budgets, limits, `allow` on routes and fallback work as they do for chat. `llm.max_output_tokens` in a profile lowers `max_output_tokens`, the one field besides `model` and `store` that transponder may change.
+- Usage is read from the final body, or from the `response.completed`, `response.incomplete` or `response.failed` event of a stream, with cached input and reasoning tokens counted apart. The `X-Usage-*` headers (trailers on a stream), usage records, budgets, limits, `allow` on routes and fallback work as they do for chat. Besides `model` and `store`, transponder changes only what the route's [`params`](docs/configuration.md#route-params) set (`max_output_tokens`, `temperature`, `top_p` and `reasoning.effort`) and `max_output_tokens` when a profile's `llm.max_output_tokens` lowers it.
 - `background: true` is refused with a 400, and `GET`, `DELETE` and `cancel` on `/v1/responses/{id}` are not served. The result of a background response, and its usage, would have to be fetched later, which the gateway cannot do.
 
 </details>
