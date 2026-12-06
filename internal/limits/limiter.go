@@ -449,18 +449,22 @@ type RuleStatus struct {
 	Reset   time.Time
 }
 
-// Status reports every token allowance and budget that applies to c.
-func (l *Limiter) Status(ctx context.Context, c Caller) []RuleStatus {
+// Status reports every token allowance and budget that applies to c. It fails when a counter
+// cannot be read, rather than report it as unused.
+func (l *Limiter) Status(ctx context.Context, c Caller) ([]RuleStatus, error) {
 	now := l.now()
 	p, hasProfile := l.Profile(c)
 	var out []RuleStatus
 	for _, ch := range l.checks(c, p, hasProfile) {
-		used, _ := l.store.Used(ctx, ch.key, ch.window, now)
+		used, err := l.store.Used(ctx, ch.key, ch.window, now)
+		if err != nil {
+			return nil, err
+		}
 		kind := "tokens"
 		if ch.usd {
 			kind = "budget"
 		}
 		out = append(out, RuleStatus{Kind: kind, Subject: ch.subject, Window: ch.window, Limit: ch.limit, Used: used, Reset: ch.window.Reset(now)})
 	}
-	return out
+	return out, nil
 }

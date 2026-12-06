@@ -28,7 +28,13 @@ func (g *gateway) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	rules := []wireRule{}
 	if c.limiter != nil {
-		for _, s := range c.limiter.Status(r.Context(), c.caller) {
+		status, err := c.limiter.Status(r.Context(), c.caller)
+		if err != nil {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusServiceUnavailable, "server_error", "overloaded", "", "the limits cannot be checked right now; retry shortly")
+			return
+		}
+		for _, s := range status {
 			rule := wireRule{Type: s.Kind, Subject: s.Subject, Period: s.Window.String(), ResetsAt: s.Reset.Format(time.RFC3339)}
 			left := max(s.Limit-s.Used, 0)
 			if s.Kind == "budget" {

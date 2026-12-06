@@ -428,6 +428,20 @@ func TestCapStripsVariantsOfBothFields(t *testing.T) {
 	}
 }
 
+// While the counters cannot be read under deny, /v1/usage answers as a call does, instead of
+// showing the whole budget as left.
+func TestUsageWhenTheStoreFails(t *testing.T) {
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 1e9}}}
+	e := setupLimitedStore(t, echoRoutes(echo.New("echo")), cfg, &limits.Failover{Shared: downStore{}, Local: limits.NewMemoryStore(), Deny: true})
+	res, err := e.doPath(http.MethodGet, "/v1/usage", e.auth(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.status != http.StatusServiceUnavailable || errorCode(t, res) != "overloaded" || res.header.Get("Retry-After") != "1" {
+		t.Fatalf("status %d, headers %v: %s", res.status, res.header, res.body)
+	}
+}
+
 func TestUsageEndpoint(t *testing.T) {
 	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":1000,"completion_tokens":500}}`)
