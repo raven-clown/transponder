@@ -27,6 +27,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- `X-Transponder-Fallbacks` and the usage record's `fallbacks` count the moves a call made between targets, the same ones `transponder_fallbacks_total` counts. They gave the place in the route of the target that answered, which was too low for a queued call that went back to an earlier target after a later one failed, and too high for a call that left a full target for one that could not take the request and then got 429 `upstream_busy` (#276).
 - The load suite in `bench/` takes off the time its fake provider really spends on a stream, worked out from the events it sends, when it reports the latency the gateway added to `chat stream`, `messages stream, translated` and `responses stream`. With `-interval` above zero the chat and messages rows were one interval off, and every stream row was further off when `-size` is not a multiple of `-chunks`, since the provider then sends fewer text chunks than `-chunks`. The default `-interval 0` and the published numbers are not affected.
 
 ## [0.3.4] - 2026-11-29

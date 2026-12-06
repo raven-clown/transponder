@@ -145,7 +145,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 				if i == 0 {
 					c.unclaim()
 				}
-				g.use(c, t, i)
+				g.use(c, t, s.moved)
 				g.skip(&s, i, t, g.try(c, i), &attemptError{err: err, input: true})
 				continue
 			}
@@ -181,7 +181,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 	case s.upstream != nil:
 		// An outage outranks a target that could not take the request or was full, and the
 		// answer names the target that had it, not one that was skipped after it.
-		g.use(c, s.failedTarget, s.failedAt)
+		g.use(c, s.failedTarget, s.moved)
 		if s.rateLimited {
 			g.rateLimited(c, timeLeft(g.d.Now(), s.retryBy))
 			return
@@ -199,7 +199,6 @@ func (g *gateway) run(c *call, attempt func() error) {
 type runState struct {
 	upstream, input *attemptError
 	failedTarget    router.Resolved
-	failedAt        int
 	// rateLimited says every attempt so far was answered with 429 or 529, and retryBy is the
 	// earliest deadline any of them gave. The time spent on the other attempts comes off the
 	// wait the caller is told about, since a Retry-After is a deadline, not a delay to restart.
@@ -212,6 +211,9 @@ type runState struct {
 	// left holds the targets the call left since its last attempt, counted as fallbacks only
 	// once it lands on another.
 	left []leave
+	// moved counts the fallbacks counted so far. A queued call can go back to an earlier
+	// target, so the plan index of the target it ends on is not the count.
+	moved int
 	// refused holds the provider types that could not take the request, so the call does not
 	// wait for a full target of one of them. Only the adapter's refusals count, found before
 	// anything is sent, since another target of the type would refuse too; a server's own,
@@ -230,7 +232,7 @@ type leave struct {
 // tried.
 func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt func() error, release func()) (answered, stop bool) {
 	ctx := c.r.Context()
-	g.use(c, t, i)
+	g.use(c, t, s.fallbacksAt(i))
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)
 	if err == nil {
@@ -253,12 +255,13 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	}
 	// A refused target never took the call, so the moves wait for the target that does.
 	if ae.input {
+		g.use(c, t, s.moved)
 		g.skip(s, i, t, try, ae)
 		return false, false
 	}
 	g.landed(c, s, i)
 	try.failed(ae.err)
-	s.upstream, s.failedTarget, s.failedAt = ae, t, i
+	s.upstream, s.failedTarget = ae, t
 	if at, ok := rateLimitWait(ae.err); ok {
 		s.retryBy = earliestRetry(s.retryBy, at)
 	} else {
