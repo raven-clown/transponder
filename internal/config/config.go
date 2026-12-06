@@ -313,8 +313,8 @@ type Target struct {
 	// Weight is a target's share of the calls running at once in its tier, from 1 to 1000.
 	// Unset is 1.
 	Weight *int `yaml:"weight"`
-	// MaxConcurrency caps the attempts running on the target at once on this replica. Zero
-	// is no cap.
+	// MaxConcurrency caps the attempts running on the target at once: across the replicas
+	// when the limit counters are shared, and on each one otherwise. Zero is no cap.
 	MaxConcurrency int `yaml:"max_concurrency"`
 }
 
