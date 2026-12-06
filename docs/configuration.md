@@ -115,8 +115,8 @@ providers:
     health_check: {interval: 10s}
   - name: local
     type: ollama
-    base_url: "http://10.0.0.12:11434"
-    health_check: {interval: 5s, path: /api/tags}
+    base_url: "http://10.0.0.12:11434/v1"
+    health_check: {interval: 5s}
 routes:
   - match: qwen3-32b
     targets:
