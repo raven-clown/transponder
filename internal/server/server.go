@@ -226,7 +226,7 @@ func (g *gateway) applyParams(c *call) {
 	g.d.Logger.DebugContext(c.r.Context(), "route params", "route", c.plan.Route, "changed", changed)
 }
 
-// use makes t the target being tried, after fallbacks earlier targets failed.
+// use makes t the target being tried, after the call moved between targets fallbacks times.
 func (g *gateway) use(c *call, t router.Resolved, fallbacks int) {
 	c.resolved = t
 	c.rec.Provider = t.Provider.Name()
