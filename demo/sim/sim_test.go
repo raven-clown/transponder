@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -273,6 +275,21 @@ func TestUpstreamRefusals(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz: status %d", rec.Code)
+	}
+}
+
+// The gateway's health checks probe GET /v1/models, as on a vLLM server.
+func TestUpstreamModels(t *testing.T) {
+	rec := httptest.NewRecorder()
+	quick(0).handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/models", nil))
+	var out struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Object != "list" || len(out.Data) == 0 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 }
 
@@ -578,6 +595,81 @@ func TestDemoPrivateRoute(t *testing.T) {
 	}
 }
 
+// The route local-pool is what the README, the dashboard and check.sh describe: two servers
+// of one tier with caps and health checks, a capped cloud in the next tier and a queue, and a
+// burst in the traffic bigger than every slot of the route, so some of its calls wait.
+func TestDemoPool(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "transponder.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cfg.Routes, func(r config.Route) bool { return r.Match == "local-pool" })
+	if i < 0 {
+		t.Fatal("transponder.yaml has no route local-pool")
+	}
+	route := cfg.Routes[i]
+	if route.QueueTimeout != 5*time.Second {
+		t.Errorf("local-pool waits %s for a slot, want 5s", route.QueueTimeout)
+	}
+	providers := map[string]config.Provider{}
+	for _, p := range cfg.Providers {
+		providers[p.Name] = p
+	}
+	compose, err := os.ReadFile(filepath.Join("..", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type target struct {
+		tier, weight, cap int
+		probed            bool
+	}
+	want := map[string]target{
+		"gpu-fast": {tier: 1, weight: 2, cap: 4, probed: true},
+		"gpu-slow": {tier: 1, weight: 1, cap: 2, probed: true},
+		"steady":   {tier: 2, cap: 2},
+	}
+	slots := 0
+	for _, tg := range route.Targets {
+		p := providers[tg.Provider]
+		got := target{
+			tier: tg.TierOrZero(), weight: tg.WeightOrZero(), cap: tg.MaxConcurrency,
+			probed: p.HealthCheck != nil && p.HealthCheck.Interval == 2*time.Second,
+		}
+		if got != want[tg.Provider] {
+			t.Errorf("target %s: %+v, want %+v", tg.Provider, got, want[tg.Provider])
+		}
+		delete(want, tg.Provider)
+		slots += tg.MaxConcurrency
+		if got.probed {
+			u, err := url.Parse(p.BaseURL)
+			if err != nil || !strings.Contains(string(compose), "\n  "+u.Hostname()+":\n") {
+				t.Errorf("provider %s points at %q, which is not a service of docker-compose.yml", p.Name, p.BaseURL)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("local-pool has no target on %v", want)
+	}
+	burst := 0
+	for _, s := range scenarios {
+		if s.model == "local-pool" {
+			burst = max(burst, s.burst)
+		}
+	}
+	if burst <= slots {
+		t.Errorf("the largest burst to local-pool is %d calls, no more than its %d slots, so none would wait", burst, slots)
+	}
+	script, err := os.ReadFile(filepath.Join("..", "check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"docker compose stop gpu-slow", "upstream_up gpu-slow 0", "docker compose start gpu-slow"} {
+		if !strings.Contains(string(script), s) {
+			t.Errorf("check.sh does not contain %q", s)
+		}
+	}
+}
+
 // The replicas demo runs on the Postgres CI tests the store against.
 func TestReplicasUseThePostgresOfCI(t *testing.T) {
 	image := regexp.MustCompile(`postgres:\S+@sha256:[0-9a-f]+`)
@@ -653,6 +745,7 @@ func TestDashboardQueriesExistingMetrics(t *testing.T) {
 	for _, want := range []string{
 		"transponder_requests_total", "transponder_request_duration_seconds", "transponder_inflight_requests",
 		"transponder_tokens_total", "transponder_cost_usd_total", "transponder_fallbacks_total", "transponder_limited_total",
+		"transponder_upstream_inflight", "transponder_upstream_up", "transponder_queued_requests", "transponder_queue_wait_seconds",
 	} {
 		if !used[want] {
 			t.Errorf("no panel shows %s", want)
@@ -825,6 +918,45 @@ func TestTrafficWaitsForTheGateway(t *testing.T) {
 	tr.send(context.Background(), scenarios[0], scenarios[0].body(0))
 	if tr.counts[0] != 1 {
 		t.Fatalf("counts %v, want one call with no answer", tr.counts)
+	}
+}
+
+// A burst sends all its calls at once, as many as there are free slots for.
+func TestTrafficBurst(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	defer srv.Close()
+	tr := &traffic{bases: []string{srv.URL}, client: srv.Client()}
+	one := scenario{name: "one", key: "k", path: "/v1/chat/completions", model: "m"}
+	burst := one
+	burst.burst = 5
+	const size = 10
+	for _, tt := range []struct {
+		name       string
+		s          scenario
+		free, want int
+	}{
+		{name: "one call", s: one, free: size, want: 1},
+		{name: "a burst", s: burst, free: size, want: 5},
+		{name: "a burst with three free slots", s: burst, free: 3, want: 3},
+		{name: "no free slot", s: one, free: 0, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls.Store(0)
+			slots := make(chan struct{}, size)
+			for range size - tt.free {
+				slots <- struct{}{}
+			}
+			var wg sync.WaitGroup
+			tr.launch(context.Background(), tt.s, 0.5, slots, &wg)
+			wg.Wait()
+			if got := int(calls.Load()); got != tt.want {
+				t.Errorf("%d calls, want %d", got, tt.want)
+			}
+			if len(slots) != size-tt.free {
+				t.Errorf("%d slots taken after the calls, want %d", len(slots), size-tt.free)
+			}
+		})
 	}
 }
 
