@@ -467,7 +467,12 @@ func (l *Limiter) Status(ctx context.Context, c Caller) ([]RuleStatus, error) {
 		if ch.usd {
 			kind = "budget"
 		}
-		out = append(out, RuleStatus{Kind: kind, Subject: ch.subject, Window: ch.window, Limit: ch.limit, Used: used, Reset: ch.window.Reset(now)})
+		limit := ch.limit
+		// Counting locally, this replica lets a caller spend only its share of the limit.
+		if f, ok := l.store.(*Failover); ok && f.down.Load() {
+			limit = f.share(limit)
+		}
+		out = append(out, RuleStatus{Kind: kind, Subject: ch.subject, Window: ch.window, Limit: limit, Used: used, Reset: ch.window.Reset(now)})
 	}
 	return out, nil
 }
