@@ -162,6 +162,24 @@ func TestSlotsAcrossReload(t *testing.T) {
 	take(t, next, p.Targets[0])
 }
 
+// The cap is shown while the target holds slots or calls wait for one. After that it may be
+// one a reload has since removed, so it is not shown.
+func TestUpstreamsCapAfterReload(t *testing.T) {
+	old, targets := capped(t, 2)
+	release := take(t, old, targets[0])
+	// A failure keeps the entry once its slot is given back.
+	old.Report(targets[0], false)
+	if got := old.Upstreams(); len(got) != 1 || got[0].MaxConcurrency != 2 {
+		t.Fatalf("upstreams with a slot taken: %+v", got)
+	}
+	release()
+	next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1")}}}})
+	next.KeepHealth(old)
+	if got := next.Upstreams(); len(got) != 1 || got[0].MaxConcurrency != 0 || got[0].Queued != 0 {
+		t.Fatalf("upstreams after a reload that removed the cap: %+v", got)
+	}
+}
+
 // recap returns targets with every cap set to n, as a reload that changed the cap would plan
 // them.
 func recap(targets []Resolved, n int) []Resolved {

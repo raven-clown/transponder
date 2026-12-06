@@ -422,8 +422,8 @@ type Upstream struct {
 	Provider string
 	Model    string
 	InFlight int
-	// MaxConcurrency is the target's cap when it has one, and Queued the calls waiting for one
-	// of its slots.
+	// MaxConcurrency is the target's cap while it holds slots or calls wait for one, and
+	// Queued the calls waiting.
 	MaxConcurrency int
 	Queued         int
 	// Health is what the health checks of the provider found, nil when it is not probed.
@@ -443,7 +443,12 @@ func (r *Router) Upstreams() []Upstream {
 	out := make([]Upstream, 0, len(tab.m)+len(states))
 	seen := map[string]bool{}
 	for k, h := range tab.m {
-		u := Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight, MaxConcurrency: h.cap, Queued: len(h.waiters)}
+		u := Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight}
+		// With no slot held and no call waiting, the cap last asked for may be one a reload
+		// has removed.
+		if h.slots > 0 || len(h.waiters) > 0 {
+			u.MaxConcurrency, u.Queued = h.cap, len(h.waiters)
+		}
 		if st, ok := states[k.provider]; ok {
 			u.Health = &st
 		}
