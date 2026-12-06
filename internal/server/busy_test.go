@@ -5,10 +5,13 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
 )
@@ -130,7 +133,7 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	waitQueued(t, e)
 	release()
 	if code := <-done; code != http.StatusOK || up.calls.Load() != 1 {
 		t.Fatalf("status %d, calls %d", code, up.calls.Load())
@@ -141,28 +144,350 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	)
 }
 
-// A queued call gets one attempt: when the target it waited for fails, it is answered with
-// that failure, and no fallback is counted, since there is none.
-func TestQueuedAttemptFails(t *testing.T) {
-	a := countedUpstream(t, status(503, "down"))
-	b := countedUpstream(t, status(200, okChat))
-	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+// A queued call that gets the slot of its first target gave back its planned count while it
+// waited, so its attempt counts itself again: the target looks as busy as it is.
+func TestQueuedAttemptCounted(t *testing.T) {
+	opened, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	up := countedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(opened)
+			<-finish
+		}
+		status(200, okChat)(w, r)
+	})
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
 	routes[0].QueueTimeout = time.Minute
 	r := router.New(routes)
-	releaseA := hold(t, r)
-	p, _ := r.Plan("m")
-	releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
-	defer releaseB()
+	release := hold(t, r)
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
-	releaseA()
-	if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 || b.calls.Load() != 0 {
-		t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+	waitQueued(t, e)
+	release()
+	<-opened
+	if got := r.Upstreams(); len(got) != 1 || got[0].InFlight != 1 {
+		t.Errorf("upstreams while the queued call runs: %+v", got)
 	}
-	if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
-		t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
+	close(finish)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+}
+
+// The request's deadline ends a wait longer than it, with the answer a queue timeout gets.
+func TestQueueEndsAtRequestTimeout(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	defer hold(t, r)()
+	e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 50*time.Millisecond })
+	rec := e.chat(t, ping)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+		t.Fatalf("error code %q", code)
+	}
+}
+
+// A queued call whose attempt fails waits again for the full targets it has not tried, and
+// when none is left it is answered with that failure, with no fallback counted after it.
+func TestQueuedAttemptFails(t *testing.T) {
+	t.Run("waits for the next target", func(t *testing.T) {
+		a := countedUpstream(t, status(503, "down"))
+		b := countedUpstream(t, status(200, okChat))
+		routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+		routes[0].QueueTimeout = time.Minute
+		r := router.New(routes)
+		releaseA := hold(t, r)
+		p, _ := r.Plan("m")
+		releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
+		e := setupMetered(t, nil, withRouter(r))
+		done := make(chan int)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+		releaseA()
+		releaseB()
+		if code := <-done; code != http.StatusOK || a.calls.Load() != 1 || b.calls.Load() != 1 {
+			t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+		}
+	})
+	t.Run("the last one fails", func(t *testing.T) {
+		a := countedUpstream(t, status(503, "down"))
+		routes := route("m", oneSlot(oaTarget("a", "", a)))
+		routes[0].QueueTimeout = time.Minute
+		r := router.New(routes)
+		releaseA := hold(t, r)
+		e := setupMetered(t, nil, withRouter(r))
+		done := make(chan int)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+		releaseA()
+		if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 {
+			t.Fatalf("status %d, calls a %d", code, a.calls.Load())
+		}
+		if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
+			t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
+		}
+	})
+}
+
+// A full target that is failing, in cooldown or found down, frees its slots fastest, since
+// its attempts fail. A queued call must not be fed to it while a healthy target is full too,
+// but once the healthy ones have failed it waits for it, as a plan tries it last.
+func TestQueueSkipsFailingTarget(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		statusA int
+		statusB int
+		callsA  int64
+		callsB  int64
+	}{
+		{name: "the healthy one serves", statusA: 503, statusB: 200, callsA: 0, callsB: 1},
+		{name: "the failing one after the healthy one fails", statusA: 200, statusB: 503, callsA: 1, callsB: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := countedUpstream(t, status(tt.statusA, okChat))
+			b := countedUpstream(t, status(tt.statusB, okChat))
+			routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+			routes[0].QueueTimeout = time.Minute
+			r := router.New(routes)
+			r.SetCooldown(1, time.Minute, time.Now)
+			p, _ := r.Plan("m")
+			r.Report(p.Targets[0], false)
+			p, _ = r.Plan("m")
+			if p.Targets[0].Provider.Name() != "b" {
+				t.Fatalf("a in cooldown was not put last: %s first", p.Targets[0].Provider.Name())
+			}
+			releaseB, _, _ := r.Take(t.Context(), p.Targets[0])
+			releaseA, _, _ := r.Take(t.Context(), p.Targets[1])
+			e := setupMetered(t, nil, withRouter(r))
+			done := make(chan int)
+			go func() { done <- e.chat(t, ping).Code }()
+			waitQueued(t, e)
+			releaseA()
+			releaseB()
+			if code := <-done; code != http.StatusOK || a.calls.Load() != tt.callsA || b.calls.Load() != tt.callsB {
+				t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+			}
+		})
+	}
+}
+
+// A fallback is counted once the call lands on another target, from each target it left on
+// the way to the one that took it. A call that waits on two full targets and gets the first
+// moved nowhere.
+func TestFallbackCountedWhereCallLands(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		statuses []int
+		full     []bool
+		queue    bool
+		// free lists the targets whose slot is given back, in order, once the call is queued.
+		free   []int
+		code   int
+		want   []string
+		absent []string
+	}{
+		{
+			name: "two full targets skipped", statuses: []int{200, 200, 200}, full: []bool{true, true, false}, code: 200,
+			want: []string{
+				`transponder_fallbacks_total{route="m",from="a",to="c",reason="busy"} 1`,
+				`transponder_fallbacks_total{route="m",from="b",to="c",reason="busy"} 1`,
+			},
+			absent: []string{`to="b"`},
+		},
+		{
+			name: "queued and served by the first", statuses: []int{200, 200}, full: []bool{true, true}, queue: true, free: []int{0}, code: 200,
+			absent: []string{`transponder_fallbacks_total{`},
+		},
+		{
+			name: "queued and served by the second", statuses: []int{200, 200}, full: []bool{true, true}, queue: true, free: []int{1}, code: 200,
+			want: []string{`transponder_fallbacks_total{route="m",from="a",to="b",reason="busy"} 1`},
+		},
+		{
+			name: "queued, failed and served by the other", statuses: []int{503, 200}, full: []bool{true, true}, queue: true, free: []int{0, 1}, code: 200,
+			want:   []string{`transponder_fallbacks_total{route="m",from="a",to="b",reason="server_error"} 1`},
+			absent: []string{`reason="busy"`},
+		},
+		{
+			name: "failed with only a full target after it", statuses: []int{503, 200}, full: []bool{false, true}, code: 502,
+			absent: []string{`transponder_fallbacks_total{`},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var targets []router.Target
+			for k, code := range tt.statuses {
+				target := oaTarget(string(rune('a'+k)), "", countedUpstream(t, status(code, okChat)))
+				if tt.full[k] {
+					target = oneSlot(target)
+				}
+				targets = append(targets, target)
+			}
+			routes := route("m", targets...)
+			if tt.queue {
+				routes[0].QueueTimeout = time.Minute
+			}
+			r := router.New(routes)
+			p, err := r.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			releases := map[int]func(){}
+			for k, full := range tt.full {
+				if !full {
+					continue
+				}
+				release, ok, _ := r.Take(t.Context(), p.Targets[k])
+				if !ok {
+					t.Fatalf("Take %d refused", k)
+				}
+				releases[k] = release
+				defer release()
+			}
+			e := setupMetered(t, nil, withRouter(r))
+			done := make(chan int)
+			go func() { done <- e.chat(t, ping).Code }()
+			if tt.queue {
+				waitQueued(t, e)
+			}
+			for _, k := range tt.free {
+				releases[k]()
+			}
+			if code := <-done; code != tt.code {
+				t.Fatalf("status %d", code)
+			}
+			got := e.scrape(t)
+			wantMetrics(t, got, tt.want...)
+			for _, s := range tt.absent {
+				if strings.Contains(got, s) {
+					t.Errorf("metrics hold %s:\n%s", s, got)
+				}
+			}
+		})
+	}
+}
+
+// A call does not wait for a full target that could never take its request: one the endpoint
+// cannot reach at all, or one of a kind that has already refused it. It is refused at once, as
+// it would be with no cap.
+func TestQueueSkipsTargetThatCannotTake(t *testing.T) {
+	gem := func(name string, up *counted) router.Target {
+		return router.Target{Provider: gemini.New(name, up.srv.URL, "k", up.srv.Client()), Type: "gemini", Model: "gemini-2.5-flash"}
+	}
+	for _, tt := range []struct {
+		name, path, body string
+		targets          func(up *counted) []router.Target
+		// full is the target held at its cap.
+		full int
+	}{
+		{
+			name: "responses to a target that does not speak them", path: "/v1/responses", body: `{"model":"m","input":"hi"}`,
+			targets: func(up *counted) []router.Target { return []router.Target{oneSlot(anTarget("", up))} },
+		},
+		{
+			name: "an image a target of the same kind refused", path: "/v1/chat/completions", body: openaiImage,
+			targets: func(up *counted) []router.Target {
+				return []router.Target{gem("gem1", up), oneSlot(gem("gem2", up))}
+			},
+			full: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			up := countedUpstream(t, status(200, okChat))
+			routes := route("m", tt.targets(up)...)
+			routes[0].QueueTimeout = time.Minute
+			r := router.New(routes)
+			p, err := r.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, ok, _ := r.Take(t.Context(), p.Targets[tt.full])
+			if !ok {
+				t.Fatal("Take refused")
+			}
+			defer release()
+			e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 5*time.Second })
+			rec := e.call(http.MethodPost, tt.path, e.keys["member"], tt.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if up.calls.Load() != 0 {
+				t.Fatalf("the upstream was called %d times", up.calls.Load())
+			}
+		})
+	}
+}
+
+// A server's own refusal belongs to that server, so a full target of the same type is still
+// waited for: one server without /v1/responses does not turn the call into a 400.
+func TestServerRefusalKeepsSameTypeInQueue(t *testing.T) {
+	a := countedUpstream(t, status(404, `{"error":{"message":"not found"}}`))
+	b := countedUpstream(t, status(200, `{"id":"r","object":"response","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	routes := route("m", oaTarget("a", "", a), oneSlot(oaTarget("b", "", b)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	p, _ := r.Plan("m")
+	release, _, _ := r.Take(t.Context(), p.Targets[1])
+	defer release()
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan *httptest.ResponseRecorder)
+	go func() {
+		done <- e.call(http.MethodPost, "/v1/responses", e.keys["member"], `{"model":"m","input":"hi"}`)
+	}()
+	waitQueued(t, e)
+	release()
+	if rec := <-done; rec.Code != http.StatusOK || a.calls.Load() != 1 || b.calls.Load() != 1 {
+		t.Fatalf("status %d, calls a %d b %d: %s", rec.Code, a.calls.Load(), b.calls.Load(), rec.Body)
+	}
+}
+
+// A target whose adapter refuses the request inside the attempt never took the call, so the
+// moves count into the target after it that did.
+func TestAdapterRefusalIsNoLanding(t *testing.T) {
+	a := countedUpstream(t, status(200, okChat))
+	gm := countedUpstream(t, status(200, okGenerate))
+	c := countedUpstream(t, status(200, okChat))
+	r := router.New(route("m", oneSlot(oaTarget("a", "", a)), gmTarget(gm), oaTarget("c", "", c)))
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	rec := e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage)
+	if rec.Code != http.StatusOK || c.calls.Load() != 1 || gm.calls.Load() != 0 {
+		t.Fatalf("status %d, calls c %d, gemini %d: %s", rec.Code, c.calls.Load(), gm.calls.Load(), rec.Body)
+	}
+	got := e.scrape(t)
+	wantMetrics(t, got,
+		`transponder_fallbacks_total{route="m",from="a",to="c",reason="busy"} 1`,
+		`transponder_fallbacks_total{route="m",from="gem",to="c",reason="unsupported"} 1`,
+	)
+	if strings.Contains(got, `to="gem"`) {
+		t.Fatalf("a move into the refusing target was counted:\n%s", got)
+	}
+}
+
+// A target refused before its attempt was never run, so the call moved nowhere when it is
+// served by the full target ahead of it.
+func TestRefusedTargetCountsNoFallback(t *testing.T) {
+	oa := countedUpstream(t, status(200, `{"id":"r","object":"response","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	an := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", oa)), anTarget("", an))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	release := hold(t, r)
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan *httptest.ResponseRecorder)
+	go func() {
+		done <- e.call(http.MethodPost, "/v1/responses", e.keys["member"], `{"model":"m","input":"hi"}`)
+	}()
+	waitQueued(t, e)
+	release()
+	if rec := <-done; rec.Code != http.StatusOK || oa.calls.Load() != 1 || an.calls.Load() != 0 {
+		t.Fatalf("status %d, calls a %d, anthropic %d: %s", rec.Code, oa.calls.Load(), an.calls.Load(), rec.Body)
+	}
+	if got := e.scrape(t); strings.Contains(got, "transponder_fallbacks_total{") {
+		t.Fatalf("a fallback was counted:\n%s", got)
 	}
 }
 
@@ -271,9 +596,10 @@ func TestSlotReleasedOnEveryExit(t *testing.T) {
 	}
 }
 
-// waitForMetric polls the metrics until line is there.
-func waitForMetric(t *testing.T, e *metered, line string) {
+// waitQueued polls the metrics until one call is queued on route m.
+func waitQueued(t *testing.T, e *metered) {
 	t.Helper()
+	const line = `transponder_queued_requests{route="m"} 1`
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(e.scrape(t), line+"\n") {
 		if time.Now().After(deadline) {

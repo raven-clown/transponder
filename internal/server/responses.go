@@ -10,6 +10,7 @@ import (
 	"github.com/raven-clown/transponder/internal/dialect/openai"
 	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/provider"
+	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/schema"
 	"github.com/raven-clown/transponder/internal/sse"
 )
@@ -59,11 +60,20 @@ func (g *gateway) responses(w http.ResponseWriter, r *http.Request) {
 	if out, _ := c.ticket.Caps(); out > 0 {
 		c.body = capResponses(c.body, out)
 	}
+	notNative := func() error {
+		return failed(provider.CannotCarry(&schema.ContentError{Reason: "the Responses API is only passed through to providers that speak the OpenAI API"}), false)
+	}
+	c.refuses = func(t router.Resolved) error {
+		if _, native := nativeOf(t.Provider, "openai"); native {
+			return nil
+		}
+		return notNative()
+	}
 	g.run(c, func() error {
 		n, native := nativeTarget(c, "openai")
 		switch {
 		case !native:
-			return failed(provider.CannotCarry(&schema.ContentError{Reason: "the Responses API is only passed through to providers that speak the OpenAI API"}), false)
+			return notNative()
 		case peek.Stream:
 			return g.responsesStream(c, n)
 		default:
@@ -109,7 +119,7 @@ func responsesFailed(err error) error {
 	switch pe.Status {
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		reason := fmt.Sprintf("its /responses endpoint answered %d: %s", pe.Status, upstreamMessage(pe.Body))
-		return failed(provider.CannotCarry(&schema.ContentError{Reason: reason}), false)
+		return &attemptError{err: provider.CannotCarry(&schema.ContentError{Reason: reason}), input: true, server: true}
 	}
 	return failed(err, true)
 }

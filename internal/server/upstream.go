@@ -20,10 +20,15 @@ import (
 
 // nativeTarget returns the target as a Native adapter when it speaks the caller's dialect.
 func nativeTarget(c *call, dialect string) (provider.Native, bool) {
-	if c.resolved.Provider.Dialect() != dialect {
+	return nativeOf(c.resolved.Provider, dialect)
+}
+
+// nativeOf returns p as a provider the body can be passed to unchanged, if it speaks dialect.
+func nativeOf(p provider.Provider, dialect string) (provider.Native, bool) {
+	if p.Dialect() != dialect {
 		return nil, false
 	}
-	n, ok := c.resolved.Provider.(provider.Native)
+	n, ok := p.(provider.Native)
 	return n, ok
 }
 
@@ -34,6 +39,9 @@ type attemptError struct {
 	same bool
 	// input means the target cannot take this request; nothing was sent to it.
 	input bool
+	// server means the input refusal came from the server, not the adapter, so another server
+	// of the same type may still take the request.
+	server bool
 }
 
 func (e *attemptError) Error() string { return e.err.Error() }
@@ -129,6 +137,19 @@ func (g *gateway) run(c *call, attempt func() error) {
 	var full []router.Resolved
 	var fullAt []int
 	for i, t := range c.plan.Targets {
+		if c.refuses != nil {
+			// Known before a slot is taken, so a full target that could never take the
+			// request is not waited for.
+			if err := c.refuses(t); err != nil {
+				// No attempt runs, so the call lands nowhere and gives back any claim here.
+				if i == 0 {
+					c.unclaim()
+				}
+				g.use(c, t, i)
+				g.skip(&s, i, t, g.try(c, i), &attemptError{err: err, input: true})
+				continue
+			}
+		}
 		release, ok, _ := c.router.Take(ctx, t)
 		if !ok {
 			if i == 0 {
@@ -137,7 +158,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 				c.unclaim()
 			}
 			full, fullAt = append(full, t), append(fullAt, i)
-			g.fellBack(c, i, "busy")
+			s.left = append(s.left, leave{i, "busy"})
 			continue
 		}
 		answered, stop := g.tryOn(c, &s, i, t, attempt, release)
@@ -188,6 +209,20 @@ type runState struct {
 	busy bool
 	// last says the attempt running is the call's last, so a failure moves on to nothing.
 	last bool
+	// left holds the targets the call left since its last attempt, counted as fallbacks only
+	// once it lands on another.
+	left []leave
+	// refused holds the provider types that could not take the request, so the call does not
+	// wait for a full target of one of them. Only the adapter's refusals count, found before
+	// anything is sent, since another target of the type would refuse too; a server's own,
+	// such as a 404 from /responses, belongs to that server.
+	refused []string
+}
+
+// leave is target at of the plan, left for reason.
+type leave struct {
+	at     int
+	reason string
 }
 
 // tryOn runs one attempt on t, target i of the plan, holding a slot on it that release
@@ -199,6 +234,7 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)
 	if err == nil {
+		g.landed(c, s, i)
 		try.answered()
 		// A stream that broke after its first byte cannot fall back, but it still counts
 		// against the target, unless it broke because the caller left. One that stalled
@@ -215,15 +251,12 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	if !errors.As(err, &ae) {
 		ae = &attemptError{err: err}
 	}
+	// A refused target never took the call, so the moves wait for the target that does.
 	if ae.input {
-		s.input = ae
-		// A target that could not take the request never answered, so the caller is not
-		// told that every provider is rate limiting when one of them was skipped.
-		s.rateLimited = false
-		try.skipped()
-		g.fellBack(c, i, "unsupported")
+		g.skip(s, i, t, try, ae)
 		return false, false
 	}
+	g.landed(c, s, i)
 	try.failed(ae.err)
 	s.upstream, s.failedTarget, s.failedAt = ae, t, i
 	if at, ok := rateLimitWait(ae.err); ok {
@@ -241,26 +274,84 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	if i < len(c.plan.Targets)-1 {
 		g.d.Logger.WarnContext(ctx, "falling back", "route", c.plan.Route, "provider", c.rec.Provider, "model", t.Model, "err", ae.err)
 	}
-	g.fellBack(c, i, fallbackReason(ae.err))
+	s.left = append(s.left, leave{i, fallbackReason(ae.err)})
 	return false, false
 }
 
+// skip records that t, target i of the plan, could not take the request.
+func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemptError) {
+	s.input = ae
+	// A target that could not take the request never answered, so the caller is not told
+	// that every provider is rate limiting when one of them was skipped.
+	s.rateLimited = false
+	tr.skipped()
+	s.left = append(s.left, leave{i, "unsupported"})
+	if !ae.server {
+		s.refused = append(s.refused, t.Type)
+	}
+}
+
 // queue waits up to the route's queue_timeout for a slot on any of the full targets and runs
-// the attempt on the first to free one. busy says no slot came in time.
+// the attempt on the first to free one. An attempt that fails sends the call back to wait for
+// the targets it has not tried, in the time left. busy says no slot came in time.
 func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []int, attempt func() error) (answered, busy bool) {
 	m, route := g.d.Metrics, c.plan.Route
-	began := g.d.Now()
-	m.Queued(route, 1)
-	t, release, err := c.router.Wait(c.r.Context(), full, c.plan.QueueTimeout)
-	m.Queued(route, -1)
-	if err != nil {
-		return false, true
+	until := g.d.Now().Add(c.plan.QueueTimeout)
+	for {
+		full, fullAt = canTake(s, full, fullAt)
+		if len(full) == 0 {
+			return false, false
+		}
+		began := g.d.Now()
+		m.Queued(route, 1)
+		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
+		m.Queued(route, -1)
+		if err != nil {
+			return false, true
+		}
+		m.QueueWait(route, g.d.Now().Sub(began))
+		k := slices.IndexFunc(full, func(f router.Resolved) bool { return f.Provider == t.Provider && f.Model == t.Model })
+		i := fullAt[k]
+		full, fullAt = slices.Delete(full, k, k+1), slices.Delete(fullAt, k, k+1)
+		s.last = len(full) == 0
+		answered, stop := g.tryOn(c, s, i, t, attempt, release)
+		if answered || stop {
+			return answered, false
+		}
 	}
-	m.QueueWait(route, g.d.Now().Sub(began))
-	i := fullAt[slices.IndexFunc(full, func(f router.Resolved) bool { return f.Provider == t.Provider && f.Model == t.Model })]
-	s.last = true
-	answered, _ = g.tryOn(c, s, i, t, attempt, release)
-	return answered, false
+}
+
+// canTake leaves out the full targets of a provider type that has refused the request: the
+// same adapter would refuse it again, so waiting for one would end in a 429 for a request
+// no retry can serve.
+func canTake(s *runState, full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
+	if len(s.refused) == 0 {
+		return full, fullAt
+	}
+	var keep []router.Resolved
+	var keepAt []int
+	for k, t := range full {
+		if !slices.Contains(s.refused, t.Type) {
+			keep, keepAt = append(keep, t), append(keepAt, fullAt[k])
+		}
+	}
+	return keep, keepAt
+}
+
+// healthyFirst leaves out the full targets in cooldown or found down while any other is full:
+// their attempts fail fast, so they free slots first, and a queued call would be fed to them.
+// Once the healthy ones are used up they are waited for, as a plan tries them last.
+func healthyFirst(full []router.Resolved) []router.Resolved {
+	var keep []router.Resolved
+	for _, t := range full {
+		if !t.Failing {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) == 0 {
+		return full
+	}
+	return keep
 }
 
 // attemptOn runs attempt on t, target i of the plan, counted as running for the least-busy
