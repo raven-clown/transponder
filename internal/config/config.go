@@ -681,11 +681,16 @@ func checkDuplicateLimits(budgets []BudgetConfig, bindings []BindingConfig) erro
 }
 
 // checkRoutesReachable refuses a file route that no call can reach: routes are tried in order
-// and the first match wins, so a route with the same match as an earlier one, or any route
-// after "*", never gets a call. Routes made through the admin API keep their own positions,
-// so this is checked for the file only.
+// and the first match wins, so a route with the same match as an earlier one, a model name an
+// earlier pattern matches, or any route after "*", never gets a call. Routes made through the
+// admin API keep their own positions, so this is checked for the file only.
 func checkRoutesReachable(routes []Route) error {
+	type pattern struct {
+		at int
+		re *regexp.Regexp
+	}
 	first := make(map[string]int, len(routes))
+	var patterns []pattern
 	catchAll := -1
 	for i, r := range routes {
 		if catchAll >= 0 {
@@ -697,6 +702,17 @@ func checkRoutesReachable(routes []Route) error {
 		first[r.Match] = i
 		if r.Match == "*" {
 			catchAll = i
+		}
+		if strings.ContainsAny(r.Match, "*?") {
+			patterns = append(patterns, pattern{at: i, re: matchPattern(r.Match)})
+			continue
+		}
+		// One pattern covering another would need more than one name to tell, so only a
+		// model name is checked.
+		for _, p := range patterns {
+			if p.re.MatchString(r.Match) {
+				return fmt.Errorf("config: routes[%d] %q can never match: routes[%d] %q matches it and comes first; put routes[%d] before routes[%d]", i, r.Match, p.at, routes[p.at].Match, i, p.at)
+			}
 		}
 	}
 	return nil
