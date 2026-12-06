@@ -439,6 +439,25 @@ func TestBuildRouterProvidersWithoutRoutes(t *testing.T) {
 	}
 }
 
+func TestBuildRouterAttemptTimeout(t *testing.T) {
+	cold := 3 * time.Minute
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "local", Type: "ollama", AttemptTimeout: &cold}, {Name: "cloud", Type: "openai", APIKey: "k"}},
+		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "local"}, {Provider: "cloud"}}}},
+	}
+	r, err := buildRouter(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Targets[0].AttemptTimeout != cold || p.Targets[1].AttemptTimeout != 0 {
+		t.Fatalf("attempt timeouts %s and %s", p.Targets[0].AttemptTimeout, p.Targets[1].AttemptTimeout)
+	}
+}
+
 func TestBuildRouterOllamaDefault(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Providers: []config.Provider{{Name: "local", Type: "ollama"}},

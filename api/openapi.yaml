@@ -1072,6 +1072,9 @@ components:
               set: { type: boolean }
               last4: { type: string, description: The last four characters of the value, left out when it is shorter than 12, where they would be most of it. }
         health_check: { $ref: "#/components/schemas/HealthCheck" }
+        attempt_timeout:
+          type: string
+          description: The provider's own attempt timeout, in Go's spelling such as `3m0s`. Left out when the provider uses `settings.attempt_timeout`.
         version: { type: integer }
         source: { type: string, enum: [api, file] }
         managed_by_file: { type: boolean }
@@ -1111,6 +1114,7 @@ components:
             x-api-key, anthropic-version, Content-Type, Accept-Encoding or a trace header; a value may not
             hold a line break. A version without provider headers sends none of them but still reads api_key.
           additionalProperties: { type: string }
+        attempt_timeout: { $ref: "#/components/schemas/AttemptTimeout" }
 
     ProviderPatch:
       type: object
@@ -1133,6 +1137,16 @@ components:
             headers sent are the only ones kept, so a stored value never follows the provider to a new host
             unless whoever moves it sends it again.
           additionalProperties: { type: [string, "null"] }
+        attempt_timeout: { $ref: "#/components/schemas/AttemptTimeout" }
+
+    AttemptTimeout:
+      type: [string, "null"]
+      description: >-
+        How long a stream from this provider may take to send its first event before the next target
+        is tried, as a Go duration such as `90s`, overriding `settings.attempt_timeout`. It must be above
+        `0s`; null uses `settings.attempt_timeout`. Written in any spelling Go reads, it is stored and
+        shown in Go's own, so `180s` reads back as `3m0s`. `settings.request_timeout` still bounds the
+        whole call.
 
     Target:
       type: object
