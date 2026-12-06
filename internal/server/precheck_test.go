@@ -50,6 +50,30 @@ func TestFullTargetThatWouldRefuseIsNotWaitedFor(t *testing.T) {
 	}
 }
 
+// A call that left a full target for a full one whose adapter would refuse it moved nowhere,
+// so the busy answer counts no fallback.
+func TestPrecheckRefusalCountsNoFallback(t *testing.T) {
+	a := countedUpstream(t, status(200, okChat))
+	gm := countedUpstream(t, status(200, okGenerate))
+	r := router.New(route("m", oneSlot(oaTarget("a", "", a)), oneSlot(gmTarget(gm))))
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range p.Targets {
+		release, ok, _ := r.Take(t.Context(), target)
+		if !ok {
+			t.Fatal("Take refused")
+		}
+		defer release()
+	}
+	e := setupMetered(t, nil, withRouter(r))
+	rec := e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("X-Transponder-Fallbacks") != "0" {
+		t.Fatalf("status %d, headers %v: %s", rec.Code, rec.Header(), rec.Body)
+	}
+}
+
 // Gemini's refusal of a model name belongs to that model, so a full Gemini target with another
 // model is still waited for.
 func TestModelRefusalKeepsOtherModelsInQueue(t *testing.T) {

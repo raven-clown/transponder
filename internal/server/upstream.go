@@ -160,7 +160,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 			// A full target whose adapter would refuse the request is passed over now, not
 			// waited for, and neither are full targets of its type and model.
 			if ae := precheck(c, t); ae != nil {
-				g.use(c, t, i)
+				g.use(c, t, s.moved)
 				g.skip(&s, i, t, g.try(c, i), ae)
 				continue
 			}
