@@ -59,7 +59,7 @@ transponder --config-test --config transponder.yaml
 |---|---|---|---|
 | `listen_addr` | `:8080` | `TRANSPONDER_LISTEN_ADDR` | Address of the gateway and the admin API. |
 | `ops_listen_addr` | none | `TRANSPONDER_OPS_LISTEN_ADDR` | A second address that also serves `/healthz`, `/readyz` and `/metrics`, where `/metrics` needs no key. Keep it inside your network. |
-| `settings.shutdown_delay` | `0s` | `TRANSPONDER_SETTINGS__SHUTDOWN_DELAY` | After a stop signal, how long `/readyz` answers 503 `{"status":"draining"}` on both ports while calls are still served, before the listener closes and open calls get 10 seconds to finish. Set it a little above how long your load balancer takes to drop an unready replica, such as `5s`. A second Ctrl+C stops at once. |
+| `settings.shutdown_delay` | `0s` | `TRANSPONDER_SETTINGS__SHUTDOWN_DELAY` | After a stop signal, how long `/readyz` answers 503 `{"status":"draining"}` on both ports while calls are still served, before the listener closes and open calls get `settings.shutdown_timeout` (default `10s`) to finish. Set it a little above how long your load balancer takes to drop an unready replica, such as `5s`. In Kubernetes, keep `shutdown_delay` plus `shutdown_timeout` under `terminationGracePeriodSeconds`, with a few seconds to spare. A second Ctrl+C stops at once. |
 | `bootstrap_admin_key` | `true` | `TRANSPONDER_BOOTSTRAP_ADMIN_KEY` | When the store has no usable admin key, start makes one and prints it once to stderr. With `false`, start makes none and logs one warning, shown at every `log_level` but `error`, saying to run `transponder keys create` with the gateway's config and naming the store, so no admin secret reaches a log pipeline. No key is printed either way when `auth.oidc.role_mapping` names an `admin`. |
 | `log_level` | `info` | `TRANSPONDER_LOG_LEVEL` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `update_check` | `false` | `TRANSPONDER_UPDATE_CHECK` | At start and once a day, logs one `update available` line when a newer release is out. Off by default. |
@@ -213,7 +213,7 @@ routes:
 | `settings.request_timeout` | `10m` | `TRANSPONDER_SETTINGS__REQUEST_TIMEOUT` | The longest a whole call may take, streams and fallbacks included. |
 | `settings.cooldown_failures` | `3` | `TRANSPONDER_SETTINGS__COOLDOWN_FAILURES` | Failures in a row after which a target is tried last in its routes. |
 | `settings.cooldown` | `30s` | `TRANSPONDER_SETTINGS__COOLDOWN` | How long such a target stays last. |
-| `settings.shutdown_timeout` | `10s` | `TRANSPONDER_SETTINGS__SHUTDOWN_TIMEOUT` | How long open calls get to finish after a stop signal before they are cut. Set it above the longest stream you want to survive a deploy, such as Kubernetes' `terminationGracePeriodSeconds`. |
+| `settings.shutdown_timeout` | `10s` | `TRANSPONDER_SETTINGS__SHUTDOWN_TIMEOUT` | How long open calls get to finish once the listener closes, after `settings.shutdown_delay`, before they are cut. Set it above the longest stream you want to survive a deploy. In Kubernetes, keep `settings.shutdown_delay` plus this under `terminationGracePeriodSeconds`, with a few seconds to spare for the last usage writes and spans. |
 
 ## Budgets
 

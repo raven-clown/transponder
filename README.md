@@ -644,15 +644,16 @@ curl localhost:8080/admin/v1/audit -H "Authorization: Bearer $ADMIN_KEY"
 
 | Endpoint | What it does |
 |---|---|
-| `GET /status` | Version, uptime, store health, the config version served and whether the last reload failed |
+| `GET /status` | Version, uptime, store health, the config version served and whether the last reload failed. Also, as this replica sees them: `cooldowns`, the targets tried last because they kept failing; `upstreams`, the calls running on each target with calls running or a failure on record, its `max_concurrency` and the calls `queued` for it while it holds slots or has calls waiting, and, for a provider with a health check, whether it is `up`, when it was last probed and why the latest probe failed; and `oidc`, present while OIDC is on, with the issuer, how many signing keys are held, when they were last fetched and the latest fetch error |
 | `GET /keys`, `POST /keys`, `GET/PATCH/DELETE /keys/{name}`, `POST /keys/{name}/rotate` | API keys. A secret is returned once, when the key is made or rotated; the store keeps only its hash. Deleting, disabling, expiring or demoting the last usable admin key is 409 `last_admin`, unless `role_mapping` names an `admin` |
 | `GET/POST /providers`, `GET/PATCH/DELETE /providers/{name}` | Providers. The API key and header values are write-only: reads show `"api_key": {"set": true, "last4": "..."}` and `"headers": {"cf-aig-authorization": {"set": true, "last4": "..."}}`. Deleting one a route still uses is 409 `in_use` with the route ids |
 | `GET/POST /routes`, `GET/PATCH/DELETE /routes/{id}` | Routes, tried by `position`, lowest first. A new route without one goes last |
+| `GET /routes/resolve?model=` | The route a model name matches and its targets, with `provider`, `model`, `tier` and `weight`, in the order this replica would try them now. 404 `no_route` when none matches |
 | `GET/POST /budgets`, `GET/PATCH/DELETE /budgets/{id}` | Budgets: `subject`, `period` (`daily` or `monthly`) and `limit_usd` |
 | `GET/POST /profiles`, `GET/PATCH/DELETE /profiles/{name}` | Limit profiles: `limits` in the shared profile format, the `subjects` bound to it, and whether it is the `default` |
 | `GET /usage?group_by=user\|team\|key\|project\|model\|provider\|route\|day&from=&to=` | Calls, tokens and cost per group, this month by default |
 | `GET /requests` | Single usage records, newest first |
-| `GET /audit?actor=&resource=&from=&to=` | Every write through the API: who, what, when, the request id, and the item before and after |
+| `GET /audit?action=create\|update\|delete\|rotate&actor=&resource=&from=&to=` | Every write through the API: who, what, when, the request id, and the item before and after |
 
 </details>
 
@@ -761,7 +762,7 @@ limits:
 - The schema is created and migrated at start. Replicas that start together take a lock, so each migration runs once.
 - API keys and usage records are shared: a key made on one replica works on all of them, and the first replica to start prints the one-time admin key.
 - Migrations only add tables and columns, and removals come in a later release, so replicas on the old and the new version can run side by side during a rolling update.
-- To drop no calls while a replica stops, set `settings.shutdown_delay` (such as `5s`) a little above how long your load balancer takes to remove an unready replica. On a stop signal `/readyz` then answers 503 `{"status":"draining"}` while calls are still served for that long, and only then does the listener close. `/healthz` stays 200, so the process is not restarted meanwhile. In Kubernetes, keep the delay plus 10 seconds under `terminationGracePeriodSeconds`.
+- To drop no calls while a replica stops, set `settings.shutdown_delay` (such as `5s`) a little above how long your load balancer takes to remove an unready replica. On a stop signal `/readyz` then answers 503 `{"status":"draining"}` while calls are still served for that long, and only then does the listener close. `/healthz` stays 200, so the process is not restarted meanwhile. Open calls then get `settings.shutdown_timeout` (default `10s`) to finish. In Kubernetes, keep `shutdown_delay` plus `shutdown_timeout` under `terminationGracePeriodSeconds`, with a few seconds to spare.
 - Budgets, token allowances, rates and concurrency caps are counted in Postgres, shared by every replica. Each reservation is one atomic statement, so two replicas cannot both take the last of a budget. The first replica to start fills the counters from this month's usage once. This adds a few short queries to each limited call; `limits.store: memory` keeps the counters in each process instead, for a single replica.
 - A change to the runtime config reaches every replica within 2 seconds, without a restart: each replica checks a version number in the database every 2 seconds and, when it moved, loads the whole config again and swaps it in. If the new config does not load, the old one keeps serving and the error is logged. Calls already running finish on the config they started with.
 - A concurrency slot belongs to the replica that took it. If that replica dies, its slots free themselves within 30 seconds.

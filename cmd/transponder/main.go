@@ -311,8 +311,8 @@ type live struct {
 // loadLive loads and validates the whole runtime config. The limiter keeps base's counters, so a
 // reload changes the rules and never resets what callers have used.
 //
-// The providers, routes and limits come from the file for now. The admin API will keep them in
-// the store, and read them here, so every replica picks up its writes.
+// cfg is the config admin.Runtime built from the store (see loadStored), so the providers,
+// routes and limits are the stored ones and every replica picks up writes through the admin API.
 func loadLive(cfg *config.Bootstrap, client *http.Client, limiters *limiterSource) (live, error) {
 	rt, err := buildRouter(cfg, client)
 	if err != nil {
