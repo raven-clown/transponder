@@ -124,6 +124,20 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestPlanCarriesAttemptTimeout(t *testing.T) {
+	r := New([]Route{{Match: "*", Targets: []Target{
+		{Provider: echo.New("local"), AttemptTimeout: 3 * time.Minute},
+		{Provider: echo.New("cloud")},
+	}}})
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Targets[0].AttemptTimeout != 3*time.Minute || p.Targets[1].AttemptTimeout != 0 {
+		t.Fatalf("attempt timeouts %s and %s", p.Targets[0].AttemptTimeout, p.Targets[1].AttemptTimeout)
+	}
+}
+
 // TestSetCooldownWhileServing changes the cooldown while calls plan and report, which the race
 // detector checks now that the settings are read without a lock.
 func TestSetCooldownWhileServing(t *testing.T) {

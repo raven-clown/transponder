@@ -54,7 +54,7 @@ func (g *gateway) chatStreamNative(c *call, n provider.Native, includeUsage bool
 		return badInput(&openai.RequestError{Code: "invalid_json", Message: err.Error()})
 	}
 	body = openai.ShortenToolCallIDs(body)
-	ctx, started, cancel := g.attempt(ctx)
+	ctx, started, cancel := g.attempt(ctx, c)
 	defer cancel()
 	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/chat/completions", Body: body, Header: c.r.Header})
 	if err != nil {
@@ -118,7 +118,7 @@ func (g *gateway) chatStreamCanonical(c *call, includeUsage bool) error {
 	}
 	req.Model = c.resolved.Model
 	req.Stream = true
-	ctx, started, cancel := g.attempt(upstreamContext(c))
+	ctx, started, cancel := g.attempt(upstreamContext(c), c)
 	defer cancel()
 	st, err := c.resolved.Provider.ChatStream(ctx, req)
 	if err != nil {
@@ -193,16 +193,20 @@ func clocked[T any](read func() (T, error), started func() bool) func() (T, erro
 // carries no output.
 func startEvent(ev schema.Event) bool { return ev.Type == schema.EventStart }
 
-// attempt returns a context that is cancelled when the first event takes longer than the
-// attempt timeout. started stops the clock and reports whether the event came in time.
-// Calls that are not streamed have no attempt clock, since their headers arrive only once
-// the whole answer is ready; the request timeout bounds them.
-func (g *gateway) attempt(ctx context.Context) (actx context.Context, started func() bool, cancel context.CancelFunc) {
+// attempt returns a context that is cancelled when the first event from the call's target
+// takes longer than its attempt timeout. started stops the clock and reports whether the
+// event came in time. Calls that are not streamed have no attempt clock, since their headers
+// arrive only once the whole answer is ready; the request timeout bounds them.
+func (g *gateway) attempt(ctx context.Context, c *call) (actx context.Context, started func() bool, cancel context.CancelFunc) {
 	actx, cancel = context.WithCancel(ctx)
-	if g.d.AttemptTimeout <= 0 {
+	limit := c.resolved.AttemptTimeout
+	if limit <= 0 {
+		limit = g.d.AttemptTimeout
+	}
+	if limit <= 0 {
 		return actx, func() bool { return true }, cancel
 	}
-	timer := time.AfterFunc(g.d.AttemptTimeout, cancel)
+	timer := time.AfterFunc(limit, cancel)
 	return actx, timer.Stop, cancel
 }
 

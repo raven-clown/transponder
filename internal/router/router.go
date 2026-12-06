@@ -34,6 +34,9 @@ type Target struct {
 	Weight int
 	// MaxConcurrency caps the attempts running on the target. Zero is no cap.
 	MaxConcurrency int
+	// AttemptTimeout is the provider's own wait for the first event of a stream. Zero leaves
+	// it to the gateway's.
+	AttemptTimeout time.Duration
 }
 
 // Route sends models matching Match, an exact name or a glob, to its targets in order, for the
@@ -59,6 +62,7 @@ type Resolved struct {
 	ModelFromCaller bool
 	Tier, Weight    int
 	MaxConcurrency  int
+	AttemptTimeout  time.Duration
 	// Failing is set when the plan put the target last for being in cooldown or found down
 	// by a health check.
 	Failing bool
@@ -337,7 +341,7 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 			res := Resolved{
 				Route: rt.Match, Provider: t.Provider, Type: t.Type, Free: t.Free, Model: up,
 				ModelFromCaller: t.Model == "" && wildcard, Tier: t.Tier, Weight: t.Weight,
-				MaxConcurrency: t.MaxConcurrency,
+				MaxConcurrency: t.MaxConcurrency, AttemptTimeout: t.AttemptTimeout,
 			}
 			h, ok := r.health.m[healthKey(res)]
 			if (ok && now.Before(h.until)) || (probed && !r.prober.Up(res.Provider.Name())) {

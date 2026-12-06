@@ -100,6 +100,7 @@ Each item of `providers` is one backend. The [provider table](../README.md#provi
 | `providers[].base_url` | the type's own | file only | Where the API is. Needed for `cloudflare`. |
 | `providers[].api_key` | none | file only | The key sent to the provider. Use `${VAR}` to keep it out of the file. With a `base_url` on plain `http`, as for a local server, it goes over the wire in the clear. |
 | `providers[].headers` | none | file only | Headers sent on every call to the provider, as a map of name to value, such as `cf-aig-authorization: Bearer ${CF_AIG_TOKEN}` for an authenticated Cloudflare AI Gateway or `X-Title` for OpenRouter. They travel with `api_key`, so a secret one belongs behind `https` too. A call that already carries a header of the same name, such as an `anthropic-beta` the caller sent, keeps its own. A header transponder or Go's HTTP client sets itself (`Authorization`, `x-api-key`, `x-goog-api-key`, `anthropic-version`, `Content-Type`, `Content-Length`, `Transfer-Encoding`, `Accept-Encoding`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`, `TE`, `Trailer`, `Upgrade`, `Host`, `X-Request-Id`, `traceparent`, `tracestate`), a name that is not an HTTP token, or a value with a line break is refused at load. A version without `providers[].headers` sends no headers set through the admin API, but still reads the provider's key. |
+| `providers[].attempt_timeout` | `settings.attempt_timeout` | file only | How long a stream from this provider may take to send its first event before the next target is tried, such as `3m` for a local server that loads a large model on its first call, or `15s` for a cloud API you would rather skip than wait on. `settings.request_timeout` still bounds the whole call. `0s` or below is refused at load, naming the provider. A version without it uses `settings.attempt_timeout` for every provider. |
 | `providers[].health_check.interval` | no health check | file only | How often each replica probes the provider, at least `1s`. A probe is `GET {base_url}{path}` with no key and none of `headers`, and gives up after the interval or 10s, whichever is shorter. |
 | `providers[].health_check.path` | `/models` | file only | The path probed, starting with `/`, joined to `base_url` (or the type's default). |
 
@@ -208,7 +209,7 @@ routes:
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
-| `settings.attempt_timeout` | `1m` | `TRANSPONDER_SETTINGS__ATTEMPT_TIMEOUT` | How long one target may take to start answering a stream before the next is tried. |
+| `settings.attempt_timeout` | `1m` | `TRANSPONDER_SETTINGS__ATTEMPT_TIMEOUT` | How long one target may take to start answering a stream before the next is tried, unless its provider sets `providers[].attempt_timeout`. |
 | `settings.request_timeout` | `10m` | `TRANSPONDER_SETTINGS__REQUEST_TIMEOUT` | The longest a whole call may take, streams and fallbacks included. |
 | `settings.cooldown_failures` | `3` | `TRANSPONDER_SETTINGS__COOLDOWN_FAILURES` | Failures in a row after which a target is tried last in its routes. |
 | `settings.cooldown` | `30s` | `TRANSPONDER_SETTINGS__COOLDOWN` | How long such a target stays last. |
@@ -315,6 +316,7 @@ providers:
   - name: local
     type: ollama
     base_url: http://ollama.internal:11434/v1
+    attempt_timeout: 3m
   - name: gateway
     type: cloudflare
     base_url: https://gateway.ai.cloudflare.com/v1/acme/main/compat
