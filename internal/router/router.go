@@ -226,11 +226,11 @@ func (r *Router) KeepHealth(prev *Router) {
 	tab := r.health
 	tab.newest.Store(r)
 	// Calls queued under an old cap get the room the new one makes now, not when a slot
-	// comes back, which a long stream may hold for minutes.
+	// comes back, which a long stream may hold for minutes, and status shows the new cap.
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	for key, h := range tab.m {
-		if len(h.waiters) == 0 {
+		if len(h.waiters) == 0 && h.slots <= 0 {
 			continue
 		}
 		n, ok := r.capFor(key.provider, key.model)

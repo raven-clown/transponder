@@ -271,6 +271,18 @@ func TestCapFor(t *testing.T) {
 	}
 }
 
+// While slots are held, status shows the cap of the newest config from the reload on, not
+// the one the slots were taken under.
+func TestUpstreamsCapWhileHeldAcrossReload(t *testing.T) {
+	old, targets := capped(t, 2)
+	defer take(t, old, targets[0])()
+	next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1"), MaxConcurrency: 1}}}})
+	next.KeepHealth(old)
+	if got := next.Upstreams(); len(got) != 1 || got[0].MaxConcurrency != 1 {
+		t.Fatalf("upstreams after a reload that lowered the cap: %+v", got)
+	}
+}
+
 // recap returns targets with every cap set to n, as a reload that changed the cap would plan
 // them.
 func recap(targets []Resolved, n int) []Resolved {
