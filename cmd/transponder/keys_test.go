@@ -273,3 +273,95 @@ func TestServeWithoutBootstrapAdminKey(t *testing.T) {
 		t.Fatalf("no hint in the log: %q", stdout.String())
 	}
 }
+
+// TestKeysCreateExpiry checks that --expires-in and --expires-at set the stored expiry, and
+// that a refused combination or time exits 1 and writes nothing.
+func TestKeysCreateExpiry(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "transponder.db")
+	first, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+	cfgPath := filepath.Join(t.TempDir(), "transponder.yaml")
+	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf("store:\n  sqlite: %q\n", path)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openStore(ctx, cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	create := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"keys", "create", "--config", cfgPath}, args...), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+
+	const tolerance = time.Second
+	stored := []struct {
+		name   string
+		args   []string
+		within func(before, after time.Time) (time.Time, time.Time) // the window the expiry must fall in
+	}{
+		{"in", []string{"--name", "ci-in", "--expires-in", "720h"}, func(b, a time.Time) (time.Time, time.Time) {
+			return b.Add(720 * time.Hour).Add(-tolerance), a.Add(720 * time.Hour).Add(tolerance)
+		}},
+		{"at", []string{"--name", "ci-at", "--expires-at", "2099-01-31T00:00:00Z"}, func(_, _ time.Time) (time.Time, time.Time) {
+			want := time.Date(2099, 1, 31, 0, 0, 0, 0, time.UTC)
+			return want.Add(-tolerance), want.Add(tolerance)
+		}},
+		{"none", []string{"--name", "forever"}, nil},
+	}
+	for _, tt := range stored {
+		before := time.Now()
+		if code, out, errOut := create(tt.args...); code != 0 {
+			t.Fatalf("%s: code %d, stdout %q, stderr %q", tt.name, code, out, errOut)
+		}
+		after := time.Now()
+		k, err := db.KeyByName(ctx, store.DefaultOrg, tt.args[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tt.within == nil {
+			if !k.ExpiresAt.IsZero() {
+				t.Errorf("%s: expires %v, want none", tt.name, k.ExpiresAt)
+			}
+			continue
+		}
+		lo, hi := tt.within(before, after)
+		if k.ExpiresAt.Before(lo) || k.ExpiresAt.After(hi) {
+			t.Errorf("%s: expires %v, want between %v and %v", tt.name, k.ExpiresAt, lo, hi)
+		}
+	}
+
+	refused := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"both", []string{"--name", "x", "--expires-in", "720h", "--expires-at", "2099-01-31T00:00:00Z"}, "not both"},
+		{"past time", []string{"--name", "x", "--expires-at", "2001-01-01T00:00:00Z"}, "expires_at is in the past"},
+		{"zero time", []string{"--name", "x", "--expires-at", "0001-01-01T00:00:00Z"}, `--expires-at "0001-01-01T00:00:00Z"`},
+		{"bad time", []string{"--name", "x", "--expires-at", "tomorrow"}, `--expires-at "tomorrow"`},
+		{"negative duration", []string{"--name", "x", "--expires-in", "-1h"}, `--expires-in "-1h"`},
+		{"zero duration", []string{"--name", "x", "--expires-in", "0s"}, `--expires-in "0s"`},
+		{"bad duration", []string{"--name", "x", "--expires-in", "soon"}, `--expires-in "soon"`},
+		{"empty duration", []string{"--name", "x", "--expires-in", ""}, `--expires-in ""`},
+	}
+	for _, tt := range refused {
+		code, out, errOut := create(tt.args...)
+		if code != 1 || out != "" || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%s: code %d, stdout %q, stderr %q; want 1 and %q", tt.name, code, out, errOut, tt.want)
+		}
+	}
+	keys, err := db.ListKeys(ctx, store.DefaultOrg)
+	if err != nil || len(keys) != len(stored) {
+		t.Fatalf("keys %d, %v; a refused create must write nothing", len(keys), err)
+	}
+}

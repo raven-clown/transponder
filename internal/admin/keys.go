@@ -115,8 +115,8 @@ func (h *handler) createKey(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "key", err)
 		return
 	}
-	if now := h.d.Now(); !expires.IsZero() && !expires.After(now) {
-		h.fail(w, r, "key", invalid("expires_at", "expires_at is in the past; a key that has expired cannot be used"))
+	if err := CheckExpiry(expires, h.d.Now()); err != nil {
+		h.fail(w, r, "key", err)
 		return
 	}
 	teams, err := readTeams(body.Teams)
@@ -155,6 +155,15 @@ func (h *handler) createKey(w http.ResponseWriter, r *http.Request) {
 // ValidKeyName reports whether name can name a key: 1 to 64 letters, digits, dots, dashes or
 // underscores.
 func ValidKeyName(name string) bool { return namePattern.MatchString(name) }
+
+// CheckExpiry refuses an expiry that is not after now, for the admin API and transponder keys
+// create alike. The zero time means no expiry and passes.
+func CheckExpiry(expires, now time.Time) error {
+	if !expires.IsZero() && !expires.After(now) {
+		return invalid("expires_at", "expires_at is in the past; a key that has expired cannot be used")
+	}
+	return nil
+}
 
 // CreateKey stores k with an audit record by actor in one config write, as the API does, for
 // a caller outside it such as transponder keys create. A name in use is store.ErrConflict.
