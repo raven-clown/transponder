@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `transponder keys list [--json]` prints each API key's name, role, teams, disabled flag, expiry and last four characters, never a secret. `transponder keys disable --name <name>` and `transponder keys enable --name <name>` switch a key off or on from the command line, with an audit record whose actor is `cli`, without the admin API. They skip the `last_admin` check and warn on stderr when no usable admin key is left (#312).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed

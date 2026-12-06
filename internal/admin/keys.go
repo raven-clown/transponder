@@ -407,3 +407,28 @@ func readTeams(teams []string) ([]string, error) {
 	}
 	return teams, nil
 }
+
+// SetKeyDisabled sets the disabled flag of the key name in org with an audit record by actor,
+// in one config write, for transponder keys disable and enable. Like CreateKey it skips the
+// last_admin check and the reload. A key from the YAML file is refused, as the API refuses it.
+func SetKeyDisabled(ctx context.Context, st Store, org, name string, disabled bool, now time.Time, actor string) (store.APIKey, error) {
+	var updated store.APIKey
+	err := writeAudited(ctx, st, store.AuditRecord{OrgID: org, Time: now, Actor: actor}, change{kind: kindKeys, resource: name, action: actionUpdate,
+		apply: func(ctx context.Context) (any, any, error) {
+			k, err := st.KeyByName(ctx, org, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if k.Source == store.SourceFile {
+				return nil, nil, managedByFile("key " + name)
+			}
+			before := toKeyJSON(k)
+			k.Disabled = disabled
+			k.UpdatedAt = now
+			if updated, err = st.UpdateKey(ctx, k, k.Version); err != nil {
+				return nil, nil, err
+			}
+			return before, toKeyJSON(updated), nil
+		}})
+	return updated, err
+}
