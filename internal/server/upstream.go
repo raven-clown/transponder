@@ -150,6 +150,13 @@ func (g *gateway) run(c *call, attempt func() error) {
 				continue
 			}
 		}
+		if t.Failing && c.plan.QueueTimeout > 0 && slices.ContainsFunc(full, func(f router.Resolved) bool { return !f.Failing }) {
+			// A healthy target is only full, so the call waits for it before it tries one in
+			// cooldown or found down, which the queue falls back to once the healthy ones fail.
+			full, fullAt = append(full, t), append(fullAt, i)
+			s.left = append(s.left, leave{i, "busy"})
+			continue
+		}
 		release, ok, err := c.router.Take(ctx, t)
 		if err != nil {
 			if i == 0 {
