@@ -158,9 +158,14 @@ func New(routes []Route) *Router {
 	r.cool.Store(&cooldownSettings{failures: DefaultCooldownFailures, cooldown: DefaultCooldown, now: time.Now})
 	for i, rt := range routes {
 		for _, t := range rt.Targets {
+			// Config validation refuses two caps for one provider and model; should a
+			// router be built without it, the strictest holds.
 			if t.Model != "" {
-				if _, ok := r.caps[targetKey{t.Provider.Name(), t.Model}]; !ok {
-					r.caps[targetKey{t.Provider.Name(), t.Model}] = t.MaxConcurrency
+				key := targetKey{t.Provider.Name(), t.Model}
+				if n, ok := r.caps[key]; ok {
+					r.caps[key] = stricter(n, t.MaxConcurrency)
+				} else {
+					r.caps[key] = t.MaxConcurrency
 				}
 			}
 		}
@@ -228,28 +233,42 @@ func (r *Router) capOf(t Resolved) int {
 	if newest == nil || newest == r {
 		return t.MaxConcurrency
 	}
-	return newest.capFor(t)
-}
-
-// capFor returns the cap r gives t's provider and model: that of a target naming the model,
-// or else that of a target sending the caller's model on the first route that matches it.
-func (r *Router) capFor(t Resolved) int {
-	name := t.Provider.Name()
-	if n, ok := r.caps[targetKey{name, t.Model}]; ok {
+	// A target the newest config no longer has keeps the cap it was planned with, so the
+	// calls still running on it stay capped.
+	if n, ok := newest.capFor(t); ok {
 		return n
 	}
+	return t.MaxConcurrency
+}
+
+// capFor returns the cap r gives t's provider and model, and whether r has that target at
+// all: a target naming the model, or else one sending the caller's model on the route plan
+// would pick for it.
+func (r *Router) capFor(t Resolved) (int, bool) {
+	name := t.Provider.Name()
+	if n, ok := r.caps[targetKey{name, t.Model}]; ok {
+		return n, true
+	}
 	for i, g := range r.globs {
-		if !g.MatchString(t.Model) {
+		if len(r.routes[i].Targets) == 0 || !g.MatchString(t.Model) {
 			continue
 		}
 		for _, rt := range r.routes[i].Targets {
 			if rt.Model == "" && rt.Provider.Name() == name {
-				return rt.MaxConcurrency
+				return rt.MaxConcurrency, true
 			}
 		}
-		return 0
+		return 0, false
 	}
-	return 0
+	return 0, false
+}
+
+// stricter returns the stricter of two caps, where 0 is no cap.
+func stricter(a, b int) int {
+	if a <= 0 || b > 0 && b < a {
+		return b
+	}
+	return a
 }
 
 func (r *Router) settings() (failures int, cooldown time.Duration, now time.Time) {
