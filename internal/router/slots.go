@@ -319,7 +319,8 @@ func (r *Router) ticker(d time.Duration) (<-chan time.Time, func()) {
 }
 
 // held records a slot of t taken in the shared store, for the status page, and returns its
-// release, which gives it back to the store and wakes the calls queued here for t.
+// release, which gives it back to the store without waiting and then wakes the calls queued
+// here for t.
 func (r *Router) held(t Resolved, n int, release func()) func() {
 	_, _, now := r.settings()
 	tab, key := r.health, healthKey(t)
@@ -329,20 +330,26 @@ func (r *Router) held(t Resolved, n int, release func()) func() {
 	h.slots++
 	tab.mu.Unlock()
 	return sync.OnceFunc(func() {
-		release()
 		tab.mu.Lock()
-		defer tab.mu.Unlock()
-		h := tab.m[key]
-		if h == nil {
-			return
+		if h := tab.m[key]; h != nil {
+			h.slots--
+			if h.idle() {
+				delete(tab.m, key)
+			}
 		}
-		h.slots--
-		for _, w := range h.pollers {
-			w.wake()
-		}
-		if h.idle() {
-			delete(tab.m, key)
-		}
+		tab.mu.Unlock()
+		// The release runs before the answer ends, so the store's round trip runs apart.
+		// The calls queued here ask again once the store has the slot back.
+		go func() {
+			release()
+			tab.mu.Lock()
+			defer tab.mu.Unlock()
+			if h := tab.m[key]; h != nil {
+				for _, w := range h.pollers {
+					w.wake()
+				}
+			}
+		}()
 	})
 }
 
