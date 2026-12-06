@@ -36,6 +36,17 @@ type providerBody struct {
 	// values are in secret_headers, or in the file. Only the headers named here are sent.
 	Headers     map[string]string `json:"headers,omitempty"`
 	HealthCheck *healthCheckBody  `json:"health_check,omitempty"`
+	// AttemptTimeout is a Go duration such as "3m0s", empty to use settings.attempt_timeout.
+	AttemptTimeout string `json:"attempt_timeout,omitempty"`
+}
+
+// providerOf is the stored body of a provider from the file.
+func providerOf(p config.Provider) providerItem {
+	b := providerItem{providerBody: providerBody{Type: p.Type, BaseURL: p.BaseURL, KeyLast4: last4(p.APIKey), Headers: headerLast4(p.Headers), HealthCheck: healthCheckOf(p.HealthCheck)}, KeySet: p.APIKey != ""}
+	if p.AttemptTimeout != nil {
+		b.AttemptTimeout = p.AttemptTimeout.String()
+	}
+	return b
 }
 
 // headerLast4 is what the body keeps of a provider's headers.
@@ -185,8 +196,7 @@ func fileItems(cfg *config.Bootstrap) (map[string][]store.ConfigItem, error) {
 		return nil
 	}
 	for _, p := range cfg.Providers {
-		b := providerItem{providerBody: providerBody{Type: p.Type, BaseURL: p.BaseURL, KeyLast4: last4(p.APIKey), Headers: headerLast4(p.Headers), HealthCheck: healthCheckOf(p.HealthCheck)}, KeySet: p.APIKey != ""}
-		if err := add(kindProviders, p.Name, 0, b); err != nil {
+		if err := add(kindProviders, p.Name, 0, providerOf(p)); err != nil {
 			return nil, err
 		}
 	}
@@ -361,6 +371,13 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 			return nil, fmt.Errorf("provider %q: %w", it.ID, err)
 		}
 		p := config.Provider{Name: it.ID, Type: b.Type, BaseURL: b.BaseURL, HealthCheck: b.HealthCheck.config()}
+		if b.AttemptTimeout != "" {
+			d, err := time.ParseDuration(b.AttemptTimeout)
+			if err != nil {
+				return nil, fmt.Errorf("provider %q: %w", it.ID, err)
+			}
+			p.AttemptTimeout = &d
+		}
 		switch {
 		case it.Source == store.SourceFile:
 			p.APIKey, p.Headers = fileProviders[it.ID].APIKey, fileProviders[it.ID].Headers

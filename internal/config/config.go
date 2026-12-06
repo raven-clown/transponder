@@ -255,6 +255,9 @@ type Provider struct {
 	APIKey  string `yaml:"api_key"`
 	// Headers are sent on every call to the provider, such as a gateway's own token.
 	Headers map[string]string `yaml:"headers"`
+	// AttemptTimeout overrides settings.attempt_timeout for this provider, such as a local
+	// model that is slow to load. A pointer, so a 0 written out is refused rather than unset.
+	AttemptTimeout *time.Duration `yaml:"attempt_timeout"`
 	// Unusable is set by the runtime config when a stored header value opens with no key while
 	// the provider's key does, so
 	// every call to this provider fails with it while the rest of the config keeps serving.
@@ -822,6 +825,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 		}
 		if err := provider.CheckHeaders(p.Headers); err != nil {
 			return fmt.Errorf("config: provider %q: %w", p.Name, err)
+		}
+		if p.AttemptTimeout != nil && *p.AttemptTimeout <= 0 {
+			return fmt.Errorf("config: provider %q: attempt_timeout must be above 0s, or left out to use settings.attempt_timeout", p.Name)
 		}
 		names[p.Name] = true
 	}

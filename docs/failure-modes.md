@@ -45,11 +45,12 @@ A probe gives up after its interval or 10 seconds, whichever is shorter, and cou
 
 ## Upstream slow
 
-`settings.attempt_timeout` (default 1m) bounds how long one target may take to send its response headers, or its first event when streaming. A target past it is skipped as above, with the reason `timeout`. Once the answer has started, a slow body is not cut by the attempt timeout. `settings.request_timeout` (default 10m) bounds the whole call, streaming included, and stops fallback when it runs out. There is no timeout between two events of a stream, since a reasoning model can be silent for minutes: a stream that stalls after its first output runs until `request_timeout`, ends with an error event, and counts as a failure toward the target's cooldown.
+`settings.attempt_timeout` (default 1m) bounds how long one target may take to send its response headers, or its first event when streaming. A target past it is skipped as above, with the reason `timeout`. A provider with `providers[].attempt_timeout` set runs on that value instead, so a slow-starting local model and a fast cloud API can share a route. Once the answer has started, a slow body is not cut by the attempt timeout. `settings.request_timeout` (default 10m) bounds the whole call, streaming included, and stops fallback when it runs out. There is no timeout between two events of a stream, since a reasoning model can be silent for minutes: a stream that stalls after its first output runs until `request_timeout`, ends with an error event, and counts as a failure toward the target's cooldown.
 
 | Behaviour | Test |
 |---|---|
 | Attempt timeout before the first event | `TestAttemptTimeoutBeforeFirstEvent` in `internal/server/timeout_test.go` |
+| Each target runs on its provider's attempt timeout, else the global one | `TestAttemptTimeoutPerTarget` in `internal/server/timeout_test.go` |
 | A slow answer that has started is not cut | `TestAttemptTimeoutSparesSlowAnswers` in `internal/server/timeout_test.go` |
 | Request timeout, streamed and not | `TestRequestTimeout`, `TestRequestTimeoutNonStreaming` in `internal/server/timeout_test.go` |
 | The request deadline stops fallback | `TestRequestDeadlineStopsFallback` in `internal/server/fallback_test.go` |

@@ -221,7 +221,7 @@ type runState struct {
 	retryBy     time.Time
 	// busy says the call waited for a slot and none came.
 	busy bool
-	// slotErr is the shared slot store's failure, which ends the call.
+	// slotErr is the shared slot store's failure, the answer if no other target serves.
 	slotErr error
 	// last says the attempt running is the call's last, so a failure moves on to nothing.
 	last bool
