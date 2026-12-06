@@ -177,6 +177,30 @@ func TestZeroBudgetBlocks(t *testing.T) {
 	mustAdmit(t, l, bob, Estimate{CostNUSD: 1e8})
 }
 
+// A spent budget refuses calls that cost nothing too, such as calls to a self-hosted target.
+// docs/self-hosting.md, README.md and docs/configuration.md say so; change them with this (#287).
+func TestSpentBudgetRefusesFreeCalls(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit int64
+		spend int64
+	}{
+		{name: "budget used up", limit: 1e9, spend: 1e9},
+		{name: "budget of 0", limit: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := limiter(t, Config{Budgets: []Budget{{Subject: "user:*", Window: Month, LimitNUSD: tt.limit}}})
+			if tt.spend > 0 {
+				mustAdmit(t, l, alice, Estimate{CostNUSD: tt.spend})
+			}
+			if _, d := l.Admit(ctx, alice, Estimate{CostNUSD: 0}); d == nil || d.Code != "budget_exceeded" {
+				t.Fatalf("a free call under a spent budget: %+v", d)
+			}
+		})
+	}
+}
+
 func TestDeniedRollsBack(t *testing.T) {
 	l := limiter(t, Config{
 		DefaultProfile: "p",
