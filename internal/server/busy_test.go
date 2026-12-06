@@ -609,24 +609,30 @@ func (d *downSlots) Acquire(context.Context, string, int64) (bool, func(), error
 }
 
 // When the shared slot store fails and on_store_error is deny, the call is refused as
-// overloaded, the answer a limit the store cannot check gets, and no provider is called.
+// overloaded, the answer a limit the store cannot check gets, and no provider is called. A
+// target with no cap needs no slot, so it still serves the call, as a call no limit applies
+// to is served under deny.
 func TestSlotStoreDown(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		refusals int64
 		queue    time.Duration
+		// bCap is the cap of the second target, -1 for none in the route.
+		bCap   int
+		served bool
 	}{
-		// The call does not move on to b: the store is down for every capped target, and
-		// deny refuses calls while it is.
-		{"on take", 0, 0},
-		{"while queued", 1, time.Minute},
+		{"on take, with an uncapped target after", 0, 0, 0, true},
+		{"on take, with only capped targets", 0, 0, 1, false},
+		{"while queued", 1, time.Minute, -1, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := countedUpstream(t, status(200, okChat))
 			b := countedUpstream(t, status(200, okChat))
 			targets := []router.Target{oneSlot(oaTarget("a", "", a))}
-			if tt.refusals == 0 {
-				targets = append(targets, oaTarget("b", "", b))
+			if tt.bCap >= 0 {
+				tb := oaTarget("b", "", b)
+				tb.MaxConcurrency = tt.bCap
+				targets = append(targets, tb)
 			}
 			routes := route("m", targets...)
 			routes[0].QueueTimeout = tt.queue
@@ -636,6 +642,12 @@ func TestSlotStoreDown(t *testing.T) {
 			r.SetSlotStore(store)
 			e := setupMetered(t, nil, withRouter(r))
 			rec := e.chat(t, ping)
+			if tt.served {
+				if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "b" || a.calls.Load() != 0 {
+					t.Fatalf("status %d from %q, calls on a %d: %s", rec.Code, rec.Header().Get("X-Transponder-Provider"), a.calls.Load(), rec.Body)
+				}
+				return
+			}
 			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
 				t.Fatalf("status %d, Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
 			}

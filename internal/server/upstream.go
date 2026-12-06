@@ -152,13 +152,14 @@ func (g *gateway) run(c *call, attempt func() error) {
 		}
 		release, ok, err := c.router.Take(ctx, t)
 		if err != nil {
-			// The shared slot store failed under on_store_error: deny, and it would fail
-			// the next capped target too.
+			// The shared slot store failed under on_store_error: deny. A target with no
+			// cap needs no slot, so the call moves on to look for one.
 			if i == 0 {
 				c.unclaim()
 			}
-			s.slotErr, full = err, nil
-			break
+			s.slotErr = err
+			s.left = append(s.left, leave{i, "error"})
+			continue
 		}
 		if !ok {
 			if i == 0 {
@@ -187,7 +188,9 @@ func (g *gateway) run(c *call, attempt func() error) {
 		s.busy = busy
 	}
 	switch {
-	case s.slotErr != nil:
+	case s.slotErr != nil && s.upstream == nil:
+		// Ahead of busy: a full target that could take the call later cannot while the
+		// store is down.
 		g.overloaded(c, s.slotErr)
 	case s.upstream != nil:
 		// An outage outranks a target that could not take the request or was full, and the
