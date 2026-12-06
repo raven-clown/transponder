@@ -132,7 +132,7 @@ func (g *gateway) messagesStreamNative(c *call, n provider.Native) error {
 	if err != nil {
 		return badInput(err)
 	}
-	ctx, started, cancel := g.attempt(c.r.Context())
+	ctx, started, cancel := g.attempt(c.r.Context(), c)
 	defer cancel()
 	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/messages", Body: body, Header: c.r.Header})
 	if err != nil {
@@ -200,7 +200,7 @@ func (g *gateway) messagesStreamTranslated(c *call) error {
 	}
 	req.Model = c.resolved.Model
 	req.Stream = true
-	ctx, started, cancel := g.attempt(upstreamContext(c))
+	ctx, started, cancel := g.attempt(upstreamContext(c), c)
 	defer cancel()
 	st, err := c.resolved.Provider.ChatStream(ctx, req)
 	if err != nil {
