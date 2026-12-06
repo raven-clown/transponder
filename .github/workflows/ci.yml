@@ -42,10 +42,11 @@ jobs:
               - "!LICENSE"
               - "!.github/ISSUE_TEMPLATE/**"
               - "!.github/CODEOWNERS"
-            # Tests read these two, so a change to them runs the tests.
+            # Tests read these, so a change to them runs the tests.
             tested-docs:
               - "README.md"
               - "docs/configuration.md"
+              - "docs/self-hosting.md"
             # Files whose behavior can differ on macOS or Windows: paths, file modes, the SQLite
             # file, process memory and signals.
             os:

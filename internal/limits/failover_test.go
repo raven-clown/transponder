@@ -260,9 +260,15 @@ func TestStatusWhenTheStoreFails(t *testing.T) {
 	if st, err := deny.Status(ctx, alice); !errors.Is(err, ErrStore) || st != nil {
 		t.Fatalf("deny: %+v, %v", st, err)
 	}
-	counted := New(cfg, &Failover{Shared: shared, Local: local}, func() time.Time { return t0 })
-	if st, err := counted.Status(ctx, alice); err != nil || len(st) != 1 || st[0].Used != 7 {
+	// Counting locally, a replica lets a caller spend only its share of the limit, so that is
+	// the limit shown.
+	counted := New(cfg, &Failover{Shared: shared, Local: local, Replicas: func() int64 { return 4 }}, func() time.Time { return t0 })
+	if st, err := counted.Status(ctx, alice); err != nil || len(st) != 1 || st[0].Used != 7 || st[0].Limit != 1e9/4 {
 		t.Fatalf("local: %+v, %v", st, err)
+	}
+	shared.down = false
+	if st, err := counted.Status(ctx, alice); err != nil || len(st) != 1 || st[0].Limit != 1e9 {
+		t.Fatalf("store back: %+v, %v", st, err)
 	}
 }
 

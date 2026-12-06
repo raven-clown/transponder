@@ -79,8 +79,8 @@ Every change comes with tests. A pull request without them is only merged when t
 
 A pull request runs only what its files need, and every required check still reports:
 
-- A pull request that changes only Markdown, `docs/`, `LICENSE` or the issue templates skips the Go jobs, and they report green within a minute. `README.md` and `docs/configuration.md` are the exception: tests read them, so a change to them runs the tests.
-- `test (macos-latest)` and `test (windows-latest)` run when a pull request touches a file whose behavior can differ by OS: a `_windows.go` or `_unix.go` file, `cmd/`, `bench/`, `internal/config`, `internal/secrets`, the SQLite store, `go.mod`, `go.sum` or a workflow. Otherwise they pass without running. Push to main and the nightly run always test on all three.
+- A pull request that changes only Markdown, `docs/`, `LICENSE` or the issue templates skips the Go jobs, and they report green within a minute. `README.md`, `docs/configuration.md` and `docs/self-hosting.md` are the exception: tests read them, so a change to them runs the tests.
+- `test (macos-latest)` and `test (windows-latest)` run when a pull request touches a file whose behavior can differ by OS: a `_windows.go`, `_darwin.go`, `_unix.go`, `_linux.go` or `_other.go` file, `cmd/`, `bench/`, `internal/config`, `internal/secrets`, the SQLite store, `go.mod`, `go.sum` or a workflow. Otherwise they pass without running. Push to main and the nightly run always test on all three.
 - `release dry run` builds only the linux/amd64 binary and image on a pull request. Push to main and the nightly run build every target and archive, and run the linux/arm64 image under QEMU.
 
 Workflows from a fork wait for a maintainer to approve them before they run. Dependabot opens weekly pull requests for Go modules and GitHub Actions, and they go through the same checks.

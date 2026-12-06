@@ -2,7 +2,7 @@
 
 Every setting transponder reads, with its default and its environment variable. The tables are checked against the code by `TestConfigReference` in `internal/config`, so a key that is added, renamed or given a new default fails the build until this page says so.
 
-For a guided start, read the [README](../README.md) first. This page is the lookup.
+For a guided start, read the [README](../README.md) first, and for a pool of your own GPU servers, the [self-hosting guide](self-hosting.md). This page is the lookup.
 
 ## Contents
 
@@ -126,6 +126,8 @@ routes:
 ```
 
 ## Routes
+
+[docs/self-hosting.md](self-hosting.md) walks through tiers, caps, the queue, health checks and params for a pool of your own servers.
 
 Routes are tried in order and the first whose `match` fits the requested model wins. A route's targets are tried in order until one answers. A file whose route can never match, because an earlier route has the same `match`, is `*`, or is a pattern that matches its model name (`gpt-*` before `gpt-4o`), does not load, so give each set of callers its own model name, put a model name before a pattern that matches it, and put `*` last.
 

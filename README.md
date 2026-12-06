@@ -183,6 +183,7 @@ flowchart TB
 - Routes by model name with wildcards, first match wins, each with an ordered list of targets. [Fallback](#fallback)
 - Falls back on errors, timeouts, rate limits and content a target cannot take, and never after output has reached the caller. [Fallback](#fallback)
 - Puts a target that keeps failing last for a while, and says which target answered in `X-Transponder-*` headers. [Fallback](#fallback)
+- Pools of your own GPU servers: one model spread across vLLM, Ollama or llama.cpp servers by tier, weight and load, a cap and a queue in front of each server, health checks that drop a dead one, and a cloud model as the last tier. [Self-hosting guide](docs/self-hosting.md)
 - Defaults and bounds per route for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, so callers get sensible settings without asking. [Route params](docs/configuration.md#route-params)
 
 **Providers and APIs**
@@ -265,6 +266,7 @@ Missing one? A provider that speaks the OpenAI API is a twenty-line package and 
 | Audit log of admin changes | Free | Enterprise | Enterprise |
 | Admin API | Free, described in OpenAPI | Free, with a web UI | |
 | Circuit breaker for failing providers | Free (cooldown) | | Enterprise |
+| Load-aware routing across your own servers | Free (tiers, weights, caps, a queue and health checks) | | Enterprise (adaptive routing) |
 
 The latency rows come from two different setups and methods, so they show the order of magnitude, not a winner: transponder's from [docs/benchmarks.md](docs/benchmarks.md), the time to the last byte minus a fake provider's fixed delay; LiteLLM's from its [benchmarks page](https://docs.litellm.ai/docs/benchmarks), the overhead it reports in a response header, against a mock endpoint. Other sources: LiteLLM's [production guide](https://docs.litellm.ai/docs/proxy/prod), [enterprise page](https://docs.litellm.ai/docs/enterprise) and [JWT auth docs](https://docs.litellm.ai/docs/proxy/token_auth); bifrost's [enterprise overview](https://github.com/maximhq/bifrost/blob/main/docs/enterprise/overview.mdx) and [budget docs](https://github.com/maximhq/bifrost/blob/main/docs/features/governance/budget-and-limits.mdx). Read in November 2026. Blank cells are ones we have not checked; corrections are welcome.
 
@@ -479,6 +481,8 @@ Set `tier` on every target of a route or on none. `GET /admin/v1/routes/resolve?
 A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. Two failed probes in a row put its targets last in every route until a probe passes, so calls stop reaching a dead server before they wait on it. See [configuration](docs/configuration.md#providers).
 
 `max_concurrency` on a target caps the attempts running on it at once, so a server gets no more calls than it batches well. With the limit counters in Postgres (`limits.store: sql`, the default with `store.postgres`) the replicas share the cap; with SQLite or `limits.store: memory` each replica counts its own. A call that finds it full moves on to the next target. With `queue_timeout: 20s` on the route, a call that finds every target full waits up to 20 seconds for a slot; with none in time, or with no `queue_timeout`, it gets 429 `upstream_busy` with `Retry-After: 1`. Give a provider and model the same cap on every route that names it. See [configuration](docs/configuration.md#routes).
+
+[docs/self-hosting.md](docs/self-hosting.md) puts these together for a pool of your own servers, with caps, a queue, route params, keys for each person and two replicas.
 
 The [demo](demo/README.md#a-pool-of-two-servers) runs such a pool of two fake servers with `max_concurrency`, a queue and health checks, and its dashboard shows the calls running on each server, the calls waiting for a slot and the servers that are down:
 
@@ -767,7 +771,7 @@ limits:
 - Budgets, token allowances, rates, concurrency caps and the slots of targets with `max_concurrency` are counted in Postgres, shared by every replica. Each reservation is one atomic statement, so two replicas cannot both take the last of a budget. The first replica to start fills the counters from this month's usage once. This adds a few short queries to each limited call; `limits.store: memory` keeps the counters in each process instead, for a single replica.
 - A change to the runtime config reaches every replica within 2 seconds, without a restart: each replica checks a version number in the database every 2 seconds and, when it moved, loads the whole config again and swaps it in. If the new config does not load, the old one keeps serving and the error is logged. Calls already running finish on the config they started with.
 - A concurrency slot belongs to the replica that took it. If that replica dies, its slots free themselves within 30 seconds.
-- If Postgres cannot be reached, `limits.on_store_error: local` (the default) counts in each replica with its share of every limit, the limit divided by the number of replicas seen in the last 30 seconds. `deny` answers 503 `overloaded` with `Retry-After: 1` instead.
+- If Postgres cannot be reached, `limits.on_store_error: local` (the default) counts in each replica with its share of every limit, the limit divided by the number of replicas seen in the last 30 seconds, and `GET /v1/usage` shows that share and the local count. `deny` answers 503 `overloaded` with `Retry-After: 1` instead.
 - A call with an API key needs the key looked up in the store, so while the store cannot be read, key callers get 503 `store_unavailable` with `Retry-After: 5` on every endpoint and the admin API. Callers with an OIDC token are checked without the store and keep being served.
 
 </details>
@@ -867,6 +871,7 @@ Set `update_check: true` (or `TRANSPONDER_UPDATE_CHECK=true`) and transponder ch
 | Page | What is in it |
 |---|---|
 | [docs/configuration.md](docs/configuration.md) | Every config key with its default and environment variable, checked against the code by a test |
+| [docs/self-hosting.md](docs/self-hosting.md) | Serving your own models from several GPU servers, with a cloud fallback, caps, health checks and keys for each person |
 | [docs/architecture.md](docs/architecture.md) | How the code is built and why, and how to add a provider or a dialect |
 | [docs/benchmarks.md](docs/benchmarks.md) | How fast it is, against v0.2.4, and how to measure it yourself |
 | [docs/failure-modes.md](docs/failure-modes.md) | What happens when a provider, the store, the caller or the config goes wrong, each with its test |
@@ -897,7 +902,7 @@ Released:
 - **v0.2.4** fallback with a cooldown, `GET /v1/usage`
 - **v0.3.0** OIDC and roles, access per route, the admin API with an audit log, Postgres and several replicas, metrics, tracing, the demo, images, the Responses API, and the speed work above
 
-Next: translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
+Next: **v0.4.0**, pools of self-hosted GPU servers ([guide](docs/self-hosting.md)); then translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
 
 ## How to help
 
