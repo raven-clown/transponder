@@ -96,7 +96,8 @@ func (o OIDC) Enabled() bool { return o.Issuer != "" }
 // validate checks the OIDC settings that can be checked without reaching the issuer.
 func (o OIDC) validate() error {
 	if !o.Enabled() {
-		if o.Audience != "" || o.JWKSURL != "" || o.RolesClaim != "" || len(o.RoleMapping) > 0 {
+		if o.Audience != "" || o.JWKSURL != "" || o.RolesClaim != "" || len(o.RoleMapping) > 0 ||
+			o.UserClaim != "" || o.TeamsClaim != "" || o.ClockSkew != 0 {
 			return errors.New("config: auth.oidc is set but auth.oidc.issuer is empty")
 		}
 		return nil
