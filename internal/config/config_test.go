@@ -50,6 +50,19 @@ func TestLoadSettings(t *testing.T) {
 	}
 }
 
+func TestLoadProviderAttemptTimeout(t *testing.T) {
+	c, err := Load(writeFile(t, "providers:\n  - {name: ollama, type: echo, attempt_timeout: 3m}\n  - {name: cloud, type: echo}\nroutes:\n  - {match: '*', targets: [{provider: ollama}, {provider: cloud}]}\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Providers[0].AttemptTimeout; got == nil || *got != 3*time.Minute {
+		t.Fatalf("ollama attempt_timeout %v", got)
+	}
+	if got := c.Providers[1].AttemptTimeout; got != nil {
+		t.Fatalf("cloud attempt_timeout %v, want unset", *got)
+	}
+}
+
 func TestLoadShutdownDelay(t *testing.T) {
 	tests := []struct {
 		name string
@@ -300,6 +313,9 @@ func TestLoadRejects(t *testing.T) {
 		{name: "negative cooldown", body: "settings:\n  cooldown: -1s\n", want: "cooldown"},
 		{name: "negative cooldown failures", body: "settings:\n  cooldown_failures: -1\n", want: "cooldown_failures"},
 		{name: "negative attempt timeout", body: "settings:\n  attempt_timeout: -1s\n", want: "attempt_timeout"},
+		{name: "provider attempt timeout of zero", body: "providers:\n  - {name: ollama, type: echo, attempt_timeout: 0s}\nroutes:\n  - {match: '*', targets: [{provider: ollama}]}\n", want: `provider "ollama": attempt_timeout must be above 0s`},
+		{name: "negative provider attempt timeout", body: "providers:\n  - {name: ollama, type: echo, attempt_timeout: -5s}\nroutes:\n  - {match: '*', targets: [{provider: ollama}]}\n", want: `provider "ollama": attempt_timeout must be above 0s`},
+		{name: "provider attempt timeout not a duration", body: "providers:\n  - {name: ollama, type: echo, attempt_timeout: soon}\nroutes:\n  - {match: '*', targets: [{provider: ollama}]}\n", want: "`soon`"},
 		{name: "negative shutdown delay", body: "settings:\n  shutdown_delay: -1s\n", want: "settings.shutdown_delay -1s must be positive"},
 		{name: "negative shutdown timeout", body: "settings:\n  shutdown_timeout: -1s\n", want: "shutdown_timeout"},
 		{name: "request timeout not a duration", body: "settings:\n  request_timeout: soon\n", want: "`soon`"},
