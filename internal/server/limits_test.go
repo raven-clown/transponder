@@ -110,7 +110,8 @@ func TestLimitStoreDown(t *testing.T) {
 	if res := local.post(t, ping); res.status != http.StatusOK {
 		t.Fatalf("local: status %d: %s", res.status, res.body)
 	}
-	if res, err := local.doPath(http.MethodGet, "/v1/usage", local.auth(), ""); err != nil || res.status != http.StatusOK {
+	res, err = local.doPath(http.MethodGet, "/v1/usage", local.auth(), "")
+	if err != nil || res.status != http.StatusOK || !strings.Contains(string(res.body), `"subject":"user:alice","period":"monthly","limit_usd":"1.000000"`) {
 		t.Fatalf("local usage: status %d: %s %v", res.status, res.body, err)
 	}
 }

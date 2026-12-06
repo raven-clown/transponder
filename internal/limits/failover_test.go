@@ -130,7 +130,11 @@ func TestStatusStoreDown(t *testing.T) {
 	cfg := Config{Budgets: []Budget{{Subject: "user:*", Window: Month, LimitNUSD: 10e9}}}
 	for _, deny := range []bool{true, false} {
 		shared := &brokenStore{MemoryStore: NewMemoryStore()}
-		l := New(cfg, &Failover{Shared: shared, Local: NewMemoryStore(), Deny: deny}, func() time.Time { return t0 })
+		f := &Failover{Shared: shared, Local: NewMemoryStore(), Deny: deny, Replicas: func() int64 { return 4 }}
+		l := New(cfg, f, func() time.Time { return t0 })
+		if st, d := l.Status(ctx, alice); d != nil || len(st) != 1 || st[0].Limit != 10e9 {
+			t.Fatalf("store up: status %+v, denied %+v", st, d)
+		}
 		mustAdmit(t, l, alice, Estimate{InputTokens: 10, CostNUSD: 7}).Settle(10, 5)
 		shared.down = true
 		st, d := l.Status(ctx, alice)
@@ -140,8 +144,9 @@ func TestStatusStoreDown(t *testing.T) {
 			}
 			continue
 		}
-		// Counting locally, the replica shows what it counts now, which starts empty.
-		if d != nil || len(st) != 1 || st[0].Used != 0 {
+		// Counting locally, the replica shows what it counts now, which starts empty, against
+		// the share of the limit it enforces.
+		if d != nil || len(st) != 1 || st[0].Used != 0 || st[0].Limit != 10e9/4 {
 			t.Fatalf("local: status %+v, denied %+v", st, d)
 		}
 	}
