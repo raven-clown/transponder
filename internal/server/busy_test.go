@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/raven-clown/transponder/internal/auth"
 	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
@@ -662,10 +663,16 @@ func TestSlotStoreDown(t *testing.T) {
 		// bCap is the cap of the second target, -1 for none in the route.
 		bCap   int
 		served bool
+		// path and body default to a non-streamed chat call.
+		path, body string
 	}{
-		{"on take, with an uncapped target after", 0, 0, 0, true},
-		{"on take, with only capped targets", 0, 0, 1, false},
-		{"while queued", 1, time.Minute, -1, false},
+		{"on take, with an uncapped target after", 0, 0, 0, true, "", ""},
+		{"on take, with only capped targets", 0, 0, 1, false, "", ""},
+		{"while queued", 1, time.Minute, -1, false, "", ""},
+		// The answer is decided before any attempt, so a stream gets it as JSON, not events.
+		{"streamed chat", 0, 0, 1, false, "/v1/chat/completions", chatStreamPing},
+		{"streamed chat while queued", 1, time.Minute, -1, false, "/v1/chat/completions", chatStreamPing},
+		{"streamed messages", 0, 0, 1, false, "/v1/messages", messagesStreamPing},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := countedUpstream(t, status(200, okChat))
@@ -683,7 +690,12 @@ func TestSlotStoreDown(t *testing.T) {
 			store.refusals.Store(tt.refusals)
 			r.SetSlotStore(store)
 			e := setupMetered(t, nil, withRouter(r))
-			rec := e.chat(t, ping)
+			var rec *httptest.ResponseRecorder
+			if tt.path == "" {
+				rec = e.chat(t, ping)
+			} else {
+				rec = e.call(http.MethodPost, tt.path, e.keys[auth.RoleMember], tt.body)
+			}
 			if tt.served {
 				if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "b" || a.calls.Load() != 0 {
 					t.Fatalf("status %d from %q, calls on a %d: %s", rec.Code, rec.Header().Get("X-Transponder-Provider"), a.calls.Load(), rec.Body)
@@ -693,6 +705,10 @@ func TestSlotStoreDown(t *testing.T) {
 			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
 				t.Fatalf("status %d, Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
 			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Fatalf("content type %q: %s", ct, rec.Body)
+			}
+			// Both dialects carry the code, as the limiter's answer for a store it cannot reach does.
 			if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "overloaded" {
 				t.Fatalf("error code %q: %s", code, rec.Body)
 			}
@@ -731,6 +747,8 @@ func TestSlotTakeOutlivesRequest(t *testing.T) {
 		t.Fatal("a call that ran out of time was counted as a store outage")
 	}
 }
+
+const chatStreamPing = `{"model":"m","stream":true,"messages":[{"role":"user","content":"ping"}]}`
 
 // hangSlots refuses the first ask, so the call queues, and then works until the ask's context
 // ends, as a store blocked on a lock does.
