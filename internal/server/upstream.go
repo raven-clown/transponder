@@ -152,11 +152,17 @@ func (g *gateway) run(c *call, attempt func() error) {
 		}
 		release, ok, err := c.router.Take(ctx, t)
 		if err != nil {
-			// The shared slot store failed under on_store_error: deny. A target with no
-			// cap needs no slot, so the call moves on to look for one.
 			if i == 0 {
 				c.unclaim()
 			}
+			if ctx.Err() != nil {
+				// The call ran out of time or its caller left while asking for a slot;
+				// the store is not down. It ends as a wait past the deadline does.
+				s.busy, full = true, nil
+				break
+			}
+			// The shared slot store failed under on_store_error: deny. A target with no
+			// cap needs no slot, so the call moves on to look for one.
 			s.slotErr = err
 			s.left = append(s.left, leave{i, "error"})
 			continue

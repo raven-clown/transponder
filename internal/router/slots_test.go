@@ -514,6 +514,15 @@ func TestSharedSlots(t *testing.T) {
 				t.Fatalf("Take = %v, %v", ok, err)
 			}
 		}},
+		{"a caller whose context ended gets its error, not the store's", func(t *testing.T) {
+			r, gpu, store, _ := shared(t, 1)
+			store.set(1, errDown)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, ok, err := r.Take(ctx, gpu); ok || !errors.Is(err, context.Canceled) {
+				t.Fatalf("Take = %v, %v", ok, err)
+			}
+		}},
 		{"a store error goes back to the caller of Wait", func(t *testing.T) {
 			r, gpu, store, _ := shared(t, 0)
 			store.set(0, errDown)

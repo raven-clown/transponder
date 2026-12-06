@@ -79,6 +79,9 @@ func (r *Router) Take(ctx context.Context, t Resolved) (release func(), ok bool,
 			return func() {}, true, nil
 		}
 		ok, release, err := r.slotStore.Acquire(ctx, slotKey(t), int64(n))
+		if err != nil && ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
 		if err != nil || !ok {
 			return nil, false, err
 		}

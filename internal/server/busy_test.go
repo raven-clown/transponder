@@ -662,6 +662,34 @@ func TestSlotStoreDown(t *testing.T) {
 	}
 }
 
+// slowSlots is a shared slot store still at work when the call's deadline passes; it gives
+// back the context's error, as limits.Failover does for a call whose context ended.
+type slowSlots struct{}
+
+func (slowSlots) Acquire(ctx context.Context, _ string, _ int64) (bool, func(), error) {
+	<-ctx.Done()
+	return false, func() {}, ctx.Err()
+}
+
+// A call whose own deadline passes while it asks the shared store for a slot ran out of
+// time; the store is not down. It gets the answer a wait that outlasts the request gets.
+func TestSlotTakeOutlivesRequest(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	r := router.New(route("m", oneSlot(oaTarget("a", "", up))))
+	r.SetSlotStore(slowSlots{})
+	e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 50*time.Millisecond })
+	rec := e.chat(t, ping)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+		t.Fatalf("error code %q", code)
+	}
+	if got := e.scrape(t); strings.Contains(got, `reason="overloaded"`) {
+		t.Fatal("a call that ran out of time was counted as a store outage")
+	}
+}
+
 // waitQueued polls the metrics until one call is queued on route m.
 func waitQueued(t *testing.T, e *metered) {
 	t.Helper()
