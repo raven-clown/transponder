@@ -187,7 +187,7 @@ flowchart TB
 - Defaults and bounds per route for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, so callers get sensible settings without asking. [Route params](docs/configuration.md#route-params)
 
 **Providers and APIs**
-- 18 provider types, plus any OpenAI-compatible server. [Providers](#providers)
+- 21 provider types, plus any OpenAI-compatible server. [Providers](#providers)
 - `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models` and `/v1/messages`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
 - Claude Code through `/v1/messages`, unchanged for Anthropic and translated for other targets. [Claude Code](#use-it-with-your-tools)
 
@@ -901,8 +901,9 @@ Released:
 - **v0.2.3** budgets, token limits and request limits
 - **v0.2.4** fallback with a cooldown, `GET /v1/usage`
 - **v0.3.0** OIDC and roles, access per route, the admin API with an audit log, Postgres and several replicas, metrics, tracing, the demo, images, the Responses API, and the speed work above
+- **v0.4.0** pools of self-hosted GPU servers: tiers and weights, health checks, a concurrency cap with a wait queue shared across replicas, and defaults and bounds per route ([guide](docs/self-hosting.md))
 
-Next: **v0.4.0**, pools of self-hosted GPU servers ([guide](docs/self-hosting.md)); then translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
+Next: translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
 
 ## How to help
 
