@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -26,8 +28,19 @@ const pollEvery = 250 * time.Millisecond
 // Without one, each replica counts its own.
 func (r *Router) SetSlotStore(s SlotStore) { r.slotStore = s }
 
-// slotKey is t's key in the shared store.
-func slotKey(t Resolved) string { return "target:" + t.Provider.Name() + "/" + t.Model }
+// maxKeyModel is the longest model name a slot key holds as it is.
+const maxKeyModel = 128
+
+// slotKey is t's key in the shared store. A caller's model name has no length bound, and a
+// key the store's index cannot hold would fail as an outage, so a long name is hashed.
+func slotKey(t Resolved) string {
+	model := t.Model
+	if len(model) > maxKeyModel {
+		sum := sha256.Sum256([]byte(model))
+		model = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	return "target:" + t.Provider.Name() + "/" + model
+}
 
 // waiter is a call queued for a slot on any of several targets. got receives the index of
 // the target whose slot it was handed; served is set, under the table's lock, once it has one

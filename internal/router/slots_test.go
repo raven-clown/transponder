@@ -3,9 +3,12 @@ package router
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -597,6 +600,34 @@ func TestSharedSlots(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, tt.run)
+	}
+}
+
+// A caller's model name has no length bound, and a key past what the store's index takes
+// would fail as an outage, so a long one is hashed: bounded, and still one key per name.
+func TestSlotKey(t *testing.T) {
+	gpu := echo.New("gpu1")
+	long := strings.Repeat("m", maxKeyModel+1)
+	hashed := func(model string) string {
+		sum := sha256.Sum256([]byte(model))
+		return "target:gpu1/sha256:" + hex.EncodeToString(sum[:])
+	}
+	for _, tt := range []struct {
+		name, model, want string
+	}{
+		{"a short name is kept", "qwen3-32b", "target:gpu1/qwen3-32b"},
+		{"a name at the bound is kept", long[:maxKeyModel], "target:gpu1/" + long[:maxKeyModel]},
+		{"a longer name is hashed", long, hashed(long)},
+		{"a huge name is hashed", strings.Repeat("x", 1<<20), hashed(strings.Repeat("x", 1<<20))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := slotKey(Resolved{Provider: gpu, Model: tt.model}); got != tt.want {
+				t.Fatalf("key %.80q (%d bytes), want %.80q", got, len(got), tt.want)
+			}
+		})
+	}
+	if slotKey(Resolved{Provider: gpu, Model: long}) == slotKey(Resolved{Provider: gpu, Model: long + "x"}) {
+		t.Fatal("two long names share a key")
 	}
 }
 
