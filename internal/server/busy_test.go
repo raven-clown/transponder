@@ -59,6 +59,35 @@ func TestBusyTargetSkipped(t *testing.T) {
 	}
 }
 
+// A call planned on a full target gives back the count it took there as soon as it moves on,
+// so while it runs elsewhere the full target does not look busier to the calls planned next.
+func TestBusyTargetGivesBackClaim(t *testing.T) {
+	opened, finish := make(chan struct{}), make(chan struct{})
+	a := countedUpstream(t, status(200, okChat))
+	b := countedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		close(opened)
+		<-finish
+		status(200, okChat)(w, r)
+	})
+	ta, tb := oneSlot(oaTarget("a", "", a)), oaTarget("b", "", b)
+	ta.Tier, ta.Weight, tb.Tier, tb.Weight = 1, 2, 1, 1
+	r := router.New(route("m", ta, tb))
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	<-opened
+	for _, u := range r.Upstreams() {
+		if u.Provider == "a" && u.InFlight != 0 {
+			t.Errorf("the full target still counts %d calls while the call runs on b", u.InFlight)
+		}
+	}
+	close(finish)
+	if code := <-done; code != http.StatusOK || a.calls.Load() != 0 {
+		t.Fatalf("status %d, calls on a %d", code, a.calls.Load())
+	}
+}
+
 func TestBusyAnswer(t *testing.T) {
 	for _, tt := range []struct {
 		name, path, body string
