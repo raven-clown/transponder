@@ -704,7 +704,7 @@ func checkRoutesReachable(routes []Route) error {
 			catchAll = i
 		}
 		if strings.ContainsAny(r.Match, "*?") {
-			patterns = append(patterns, pattern{at: i, re: matchGlob(r.Match)})
+			patterns = append(patterns, pattern{at: i, re: matchPattern(r.Match)})
 			continue
 		}
 		// One pattern covering another would need more than one name to tell, so only a
@@ -716,15 +716,6 @@ func checkRoutesReachable(routes []Route) error {
 		}
 	}
 	return nil
-}
-
-// matchGlob compiles a route match the way router.New does: * is any run of characters, ? is
-// one, and the whole model name must match.
-func matchGlob(match string) *regexp.Regexp {
-	re := regexp.QuoteMeta(match)
-	re = strings.ReplaceAll(re, `\*`, ".*")
-	re = strings.ReplaceAll(re, `\?`, ".")
-	return regexp.MustCompile("^" + re + "$")
 }
 
 // checkListenAddrs checks both listen keys without opening a socket or asking DNS.
