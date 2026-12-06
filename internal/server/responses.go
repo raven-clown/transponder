@@ -119,7 +119,7 @@ func responsesFailed(err error) error {
 	switch pe.Status {
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		reason := fmt.Sprintf("its /responses endpoint answered %d: %s", pe.Status, upstreamMessage(pe.Body))
-		return failed(provider.CannotCarry(&schema.ContentError{Reason: reason}), false)
+		return &attemptError{err: provider.CannotCarry(&schema.ContentError{Reason: reason}), input: true, server: true}
 	}
 	return failed(err, true)
 }

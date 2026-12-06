@@ -421,6 +421,29 @@ func TestQueueSkipsTargetThatCannotTake(t *testing.T) {
 	}
 }
 
+// A server's own refusal belongs to that server, so a full target of the same type is still
+// waited for: one server without /v1/responses does not turn the call into a 400.
+func TestServerRefusalKeepsSameTypeInQueue(t *testing.T) {
+	a := countedUpstream(t, status(404, `{"error":{"message":"not found"}}`))
+	b := countedUpstream(t, status(200, `{"id":"r","object":"response","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	routes := route("m", oaTarget("a", "", a), oneSlot(oaTarget("b", "", b)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	p, _ := r.Plan("m")
+	release, _, _ := r.Take(t.Context(), p.Targets[1])
+	defer release()
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan *httptest.ResponseRecorder)
+	go func() {
+		done <- e.call(http.MethodPost, "/v1/responses", e.keys["member"], `{"model":"m","input":"hi"}`)
+	}()
+	waitQueued(t, e)
+	release()
+	if rec := <-done; rec.Code != http.StatusOK || a.calls.Load() != 1 || b.calls.Load() != 1 {
+		t.Fatalf("status %d, calls a %d b %d: %s", rec.Code, a.calls.Load(), b.calls.Load(), rec.Body)
+	}
+}
+
 // A target refused before its attempt was never run, so the call moved nowhere when it is
 // served by the full target ahead of it.
 func TestRefusedTargetCountsNoFallback(t *testing.T) {

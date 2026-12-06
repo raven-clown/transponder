@@ -39,6 +39,9 @@ type attemptError struct {
 	same bool
 	// input means the target cannot take this request; nothing was sent to it.
 	input bool
+	// server means the input refusal came from the server, not the adapter, so another server
+	// of the same type may still take the request.
+	server bool
 }
 
 func (e *attemptError) Error() string { return e.err.Error() }
@@ -210,9 +213,9 @@ type runState struct {
 	// once it lands on another.
 	left []leave
 	// refused holds the provider types that could not take the request, so the call does not
-	// wait for a full target of one of them. Such a refusal is found before anything is sent,
-	// by the type's adapter, so another target of the type would refuse too; a server's own
-	// refusal is an upstream error and is not counted here.
+	// wait for a full target of one of them. Only the adapter's refusals count, found before
+	// anything is sent, since another target of the type would refuse too; a server's own,
+	// such as a 404 from /responses, belongs to that server.
 	refused []string
 }
 
@@ -281,7 +284,9 @@ func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemp
 	s.rateLimited = false
 	tr.skipped()
 	s.left = append(s.left, leave{i, "unsupported"})
-	s.refused = append(s.refused, t.Type)
+	if !ae.server {
+		s.refused = append(s.refused, t.Type)
+	}
 }
 
 // queue waits up to the route's queue_timeout for a slot on any of the full targets and runs
