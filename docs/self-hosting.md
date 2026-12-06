@@ -64,7 +64,7 @@ How the targets are picked:
 - Lower tiers go first. `cpu1` is in tier 2, so it serves only when every tier-1 server has failed.
 - Inside a tier, the target with the fewest calls running for its weight goes first: the lowest `(calls running + 1) / weight`, ties at random. Set the weight to how much each server can run at once compared with the others. Above, each vLLM server takes about four calls for every one on the Mac.
 - Weight shares out calls that overlap. A call that arrives while nothing is running goes to the heaviest target, so with one call at a time `gpu1` or `gpu2` takes them all.
-- Set `tier` on every target of a route or on none. A route with no tiers tries its targets in the order listed, as before v0.4.0.
+- Set `tier` on every target of a route or on none. A route with no tiers tries its targets in the order listed.
 - A target that keeps failing goes last for a while (three failures in a row, 30 seconds, set by `settings.cooldown_failures` and `settings.cooldown`), and a failed call moves on to the next target, as described in [Fallback](../README.md#fallback).
 - A stream that sends no first event within `settings.attempt_timeout`, 1 minute by default, moves on to the next target. A server that loads the model on its first call, as Ollama does after it unloads an idle one, can take longer: give its provider its own, such as `attempt_timeout: 3m`.
 
@@ -329,7 +329,7 @@ Put both behind one load balancer that checks `/readyz`. What the replicas share
 | | The queue: a call waits on the replica it reached |
 
 - `secrets_key` seals provider keys stored through the admin API. Generate one with `openssl rand -base64 32` and give every replica the same value.
-- `limits.on_store_error: local`, the default, keeps serving when Postgres is unreachable, with each replica counting its share of every budget, allowance and per-caller limit. `deny` answers 503 `overloaded` instead.
+- `limits.on_store_error: local`, the default, keeps the limits working when Postgres is unreachable, with each replica counting its share of every budget, allowance and per-caller limit. `deny` answers 503 `overloaded` instead. Either way, a caller with an API key needs the key looked up in the store, so while Postgres is down every key caller gets 503 `store_unavailable` with `Retry-After: 5`. Only callers who sign in with an OIDC token are still served, so a highly available Postgres matters more than this setting.
 - `settings.shutdown_delay` keeps a stopping replica serving while `/readyz` answers 503, so the load balancer moves callers to the other one first. Set it a little above how long your load balancer takes to notice.
 - Each replica probes each server, so two replicas with `interval: 10s` send a probe about every 5 seconds between them.
 
