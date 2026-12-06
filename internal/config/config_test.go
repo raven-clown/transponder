@@ -307,6 +307,8 @@ func TestLoadRejects(t *testing.T) {
 		{name: "route with the same glob as an earlier one", body: "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: 'claude-*', targets: [{provider: e}]}\n  - {match: gpt-4o, targets: [{provider: e}]}\n  - {match: 'claude-*', targets: [{provider: e}]}\n", want: `routes[2] "claude-*" can never match: routes[0] has the same match and comes first`},
 		{name: "route after a catch-all", body: "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: '*', targets: [{provider: e}]}\n  - {match: gpt-4o, targets: [{provider: e}]}\n", want: `routes[1] "gpt-4o" can never match: routes[0] matches every model and comes first`},
 		{name: "second catch-all", body: "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: '*', targets: [{provider: e}]}\n  - {match: '*', targets: [{provider: e}]}\n", want: `routes[1] "*" can never match: routes[0] matches every model`},
+		{name: "model name after a star pattern that matches it", body: "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: 'gpt-*', targets: [{provider: e}]}\n  - {match: gpt-4o, allow: ['team:a'], targets: [{provider: e}]}\n", want: `config: routes[1] "gpt-4o" can never match: routes[0] "gpt-*" matches it and comes first; put routes[1] before routes[0]`},
+		{name: "model name after a question mark pattern that matches it", body: "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: claude-3, targets: [{provider: e}]}\n  - {match: 'gpt-4?', targets: [{provider: e}]}\n  - {match: gpt-4o, targets: [{provider: e}]}\n", want: `config: routes[2] "gpt-4o" can never match: routes[1] "gpt-4?" matches it and comes first; put routes[2] before routes[1]`},
 		{name: "provider base URL without scheme", body: "providers:\n  - {name: no-scheme, type: openai, base_url: api.openai.com/v1}\nroutes:\n  - {match: '*', targets: [{provider: no-scheme}]}\n", want: `provider "no-scheme": base_url must be an http or https URL`},
 		{name: "provider base URL with unsupported scheme", body: "providers:\n  - {name: ftp-provider, type: openai, base_url: ftp://example.com}\nroutes:\n  - {match: '*', targets: [{provider: ftp-provider}]}\n", want: `provider "ftp-provider": base_url must be an http or https URL`},
 		{name: "provider base URL without host", body: "providers:\n  - {name: no-host, type: openai, base_url: 'https://'}\nroutes:\n  - {match: '*', targets: [{provider: no-host}]}\n", want: `provider "no-host": base_url must be an http or https URL`},
@@ -487,6 +489,27 @@ func TestLoadAcceptsACatchAllRouteLast(t *testing.T) {
 	body := "providers:\n  - {name: e, type: echo}\nroutes:\n  - {match: gpt-4o, targets: [{provider: e}]}\n  - {match: 'claude-*', targets: [{provider: e}]}\n  - {match: '*', targets: [{provider: e}]}\n"
 	if _, err := Load(writeFile(t, body), nil); err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestLoadAcceptsReachableRoutesNextToPatterns(t *testing.T) {
+	tests := []struct {
+		name   string
+		routes string
+	}{
+		{name: "model name before the pattern that matches it", routes: "  - {match: gpt-4o, allow: ['team:a'], targets: [{provider: e}]}\n  - {match: 'gpt-*', targets: [{provider: e}]}\n"},
+		{name: "model name the earlier star pattern does not match", routes: "  - {match: 'gpt-*', targets: [{provider: e}]}\n  - {match: o1-mini, targets: [{provider: e}]}\n"},
+		{name: "model name the earlier question mark pattern does not match", routes: "  - {match: 'gpt-4?', targets: [{provider: e}]}\n  - {match: gpt-4.1, targets: [{provider: e}]}\n"},
+		{name: "dot in a pattern is not a wildcard", routes: "  - {match: 'gpt-4.*', targets: [{provider: e}]}\n  - {match: gpt-4o1, targets: [{provider: e}]}\n"},
+		{name: "pattern after a broader pattern", routes: "  - {match: 'gpt-*', targets: [{provider: e}]}\n  - {match: 'gpt-4*', targets: [{provider: e}]}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := "providers:\n  - {name: e, type: echo}\nroutes:\n" + tt.routes
+			if _, err := Load(writeFile(t, body), nil); err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+		})
 	}
 }
 
