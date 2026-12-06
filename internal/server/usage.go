@@ -31,6 +31,11 @@ func (g *gateway) usage(w http.ResponseWriter, r *http.Request) {
 	rules := []wireRule{}
 	if c.limiter != nil {
 		status, err := c.limiter.Status(r.Context(), c.caller)
+		if err != nil && r.Context().Err() != nil {
+			// The caller hung up; it is recorded as gone, not as a store outage.
+			w.WriteHeader(statusCallerGone)
+			return
+		}
 		if err != nil {
 			w.Header().Set("Retry-After", "1")
 			writeError(w, http.StatusServiceUnavailable, "server_error", "overloaded", "", limits.OverloadedMessage)
