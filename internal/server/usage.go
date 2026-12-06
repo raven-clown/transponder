@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/raven-clown/transponder/internal/limits"
 )
 
 type wireRule struct {
@@ -31,7 +33,7 @@ func (g *gateway) usage(w http.ResponseWriter, r *http.Request) {
 		status, err := c.limiter.Status(r.Context(), c.caller)
 		if err != nil {
 			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusServiceUnavailable, "server_error", "overloaded", "", "the limits cannot be checked right now; retry shortly")
+			writeError(w, http.StatusServiceUnavailable, "server_error", "overloaded", "", limits.OverloadedMessage)
 			return
 		}
 		for _, s := range status {

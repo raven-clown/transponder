@@ -248,10 +248,13 @@ func (t *Ticket) take(ctx context.Context, name, key string, amount int64, r Rat
 	return nil
 }
 
+// OverloadedMessage says the limits cannot be checked, for a refused call and for /v1/usage alike.
+const OverloadedMessage = "the limits cannot be checked right now; retry shortly"
+
 // overloaded is the answer when the limits cannot be checked and on_store_error is deny.
 func overloaded(subj string) *Denied {
 	return &Denied{Status: http.StatusServiceUnavailable, Code: "overloaded", Subject: subj, RetryAfter: time.Second,
-		Message: "the limits cannot be checked right now; retry shortly"}
+		Message: OverloadedMessage}
 }
 
 func (l *Limiter) budgetsFor(c Caller) []Budget {
