@@ -19,11 +19,11 @@ func precheck(c *call, t router.Resolved) *attemptError {
 	var err error
 	switch c.rec.Endpoint {
 	case "chat.completions":
-		err = check(c.body, t, "openai", openai.ParseChatRequest, checkChat)
+		err = check(c, t, "openai", openai.ParseChatRequest, checkChat)
 	case "messages":
-		err = check(c.body, t, "anthropic", anthropic.DecodeRequest, checkChat)
+		err = check(c, t, "anthropic", anthropic.DecodeRequest, checkChat)
 	case "embeddings":
-		err = check(c.body, t, "openai", openai.ParseEmbedRequest, checkEmbed)
+		err = check(c, t, "openai", openai.ParseEmbedRequest, checkEmbed)
 	}
 	var ae *attemptError
 	if errors.As(err, &ae) && ae.input {
@@ -32,33 +32,47 @@ func precheck(c *call, t router.Resolved) *attemptError {
 	return nil
 }
 
-// check reads the request from body with parse, as the attempt on t would when t does not
-// speak dialect, and has run convert it with t's adapter. A body the gateway cannot read into
-// the canonical request is refused by every such target, whatever its adapter.
-func check[R any](body []byte, t router.Resolved, dialect string, parse func([]byte) (R, error), run func(provider.Checker, R, string) error) error {
+// parsed is the canonical request read from a call's body, or the error reading it gave.
+type parsed struct {
+	req any
+	err error
+}
+
+// check reads the request from the body with parse, as the attempt on t would when t does
+// not speak dialect, and has run convert it with t's adapter. The body is read once per call,
+// however many targets are full. A body the gateway cannot read into the canonical request is
+// refused by every such target, whatever its adapter.
+func check[R any](c *call, t router.Resolved, dialect string, parse func([]byte) (R, error), run func(provider.Checker, R, string) error) error {
 	if _, native := nativeOf(t.Provider, dialect); native {
 		return nil
 	}
-	req, err := parse(body)
-	if err != nil {
-		return badInput(err)
+	if c.checked == nil {
+		req, err := parse(c.body)
+		c.checked = &parsed{req: req, err: err}
+	}
+	if c.checked.err != nil {
+		return badInput(c.checked.err)
 	}
 	ck, ok := t.Provider.(provider.Checker)
 	if !ok {
 		return nil
 	}
-	if err := run(ck, req, t.Model); err != nil {
+	if err := run(ck, c.checked.req.(R), t.Model); err != nil {
 		return failed(err, false)
 	}
 	return nil
 }
 
+// checkChat checks req as it goes to model, leaving the shared request as it was.
 func checkChat(ck provider.Checker, req *schema.ChatRequest, model string) error {
-	req.Model = model
-	return ck.CheckChat(req)
+	r := *req
+	r.Model = model
+	return ck.CheckChat(&r)
 }
 
+// checkEmbed checks req as it goes to model, leaving the shared request as it was.
 func checkEmbed(ck provider.Checker, req *schema.EmbedRequest, model string) error {
-	req.Model = model
-	return ck.CheckEmbed(req)
+	r := *req
+	r.Model = model
+	return ck.CheckEmbed(&r)
 }

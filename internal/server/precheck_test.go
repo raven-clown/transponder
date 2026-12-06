@@ -50,6 +50,34 @@ func TestFullTargetThatWouldRefuseIsNotWaitedFor(t *testing.T) {
 	}
 }
 
+// Gemini's refusal of a model name belongs to that model, so a full Gemini target with another
+// model is still waited for.
+func TestModelRefusalKeepsOtherModelsInQueue(t *testing.T) {
+	bad := countedUpstream(t, status(200, okGenerate))
+	good := countedUpstream(t, status(200, okGenerate))
+	badTarget := gmTarget(bad)
+	badTarget.Model = "../files"
+	routes := route("m", badTarget, oneSlot(gmTarget(good)))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, ok, _ := r.Take(t.Context(), p.Targets[1])
+	if !ok {
+		t.Fatal("Take refused")
+	}
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	waitQueued(t, e)
+	release()
+	if code := <-done; code != http.StatusOK || good.calls.Load() != 1 || bad.calls.Load() != 0 {
+		t.Fatalf("status %d, calls bad %d, good %d", code, bad.calls.Load(), good.calls.Load())
+	}
+}
+
 // A full target that can take the request is still waited for, and one of a type that would
 // refuse it is passed over on the way.
 func TestFullTargetThatCanTakeIsWaitedFor(t *testing.T) {

@@ -219,12 +219,17 @@ type runState struct {
 	// left holds the targets the call left since its last attempt, counted as fallbacks only
 	// once it lands on another.
 	left []leave
-	// refused holds the provider types that could not take the request, so the call does not
-	// wait for a full target of one of them. Only the adapter's refusals count, found before
-	// anything is sent, since another target of the type would refuse too; a server's own,
-	// such as a 404 from /responses, belongs to that server.
-	refused []string
+	// refused holds the provider types and models that could not take the request, so the
+	// call does not wait for a full target of one of them. Only the adapter's refusals count,
+	// found before anything is sent, since the same adapter would refuse again; a server's own,
+	// such as a 404 from /responses, belongs to that server. The model is part of it because a
+	// refusal can be about the model name, as Gemini's is; one about the content is found for
+	// a full target of another model by precheck.
+	refused []kind
 }
+
+// kind is a provider type and model, which an adapter refuses or takes a request for alike.
+type kind struct{ typ, model string }
 
 // leave is target at of the plan, left for reason.
 type leave struct {
@@ -294,7 +299,7 @@ func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemp
 	tr.skipped()
 	s.left = append(s.left, leave{i, "unsupported"})
 	if !ae.server {
-		s.refused = append(s.refused, t.Type)
+		s.refused = append(s.refused, kind{t.Type, t.Model})
 	}
 }
 
@@ -328,9 +333,9 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 	}
 }
 
-// canTake leaves out the full targets of a provider type that has refused the request: the
-// same adapter would refuse it again, so waiting for one would end in a 429 for a request
-// no retry can serve.
+// canTake leaves out the full targets of a provider type and model that has refused the
+// request: the same adapter would refuse it again, so waiting for one would end in a 429 for
+// a request no retry can serve.
 func canTake(s *runState, full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
 	if len(s.refused) == 0 {
 		return full, fullAt
@@ -338,7 +343,7 @@ func canTake(s *runState, full []router.Resolved, fullAt []int) ([]router.Resolv
 	var keep []router.Resolved
 	var keepAt []int
 	for k, t := range full {
-		if !slices.Contains(s.refused, t.Type) {
+		if !slices.Contains(s.refused, kind{t.Type, t.Model}) {
 			keep, keepAt = append(keep, t), append(keepAt, fullAt[k])
 		}
 	}
