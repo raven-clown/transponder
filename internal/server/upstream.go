@@ -129,6 +129,14 @@ func (g *gateway) run(c *call, attempt func() error) {
 	var full []router.Resolved
 	var fullAt []int
 	for i, t := range c.plan.Targets {
+		if c.refuses != nil {
+			// Known before a slot is taken, so a full target that could never take the
+			// request is not waited for.
+			if err := c.refuses(t); err != nil {
+				g.tryOn(c, &s, i, t, func() error { return err }, func() {})
+				continue
+			}
+		}
 		release, ok, _ := c.router.Take(ctx, t)
 		if !ok {
 			if i == 0 {
@@ -191,6 +199,9 @@ type runState struct {
 	// left holds the targets the call left since its last attempt, counted as fallbacks only
 	// once it lands on another.
 	left []leave
+	// refused holds the provider types that could not take the request, so the call does not
+	// wait for a full target of one of them.
+	refused []string
 }
 
 // leave is target at of the plan, left for reason.
@@ -232,6 +243,7 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 		s.rateLimited = false
 		try.skipped()
 		s.left = append(s.left, leave{i, "unsupported"})
+		s.refused = append(s.refused, t.Type)
 		return false, false
 	}
 	try.failed(ae.err)
@@ -262,7 +274,11 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 	full, fullAt = healthyFirst(full, fullAt)
 	m, route := g.d.Metrics, c.plan.Route
 	until := g.d.Now().Add(c.plan.QueueTimeout)
-	for len(full) > 0 {
+	for {
+		full, fullAt = canTake(s, full, fullAt)
+		if len(full) == 0 {
+			return false, false
+		}
 		began := g.d.Now()
 		m.Queued(route, 1)
 		t, release, err := c.router.Wait(c.r.Context(), full, until.Sub(began))
@@ -280,7 +296,23 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 			return answered, false
 		}
 	}
-	return false, false
+}
+
+// canTake leaves out the full targets of a provider type that has refused the request: the
+// same adapter would refuse it again, so waiting for one would end in a 429 for a request
+// no retry can serve.
+func canTake(s *runState, full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
+	if len(s.refused) == 0 {
+		return full, fullAt
+	}
+	var keep []router.Resolved
+	var keepAt []int
+	for k, t := range full {
+		if !slices.Contains(s.refused, t.Type) {
+			keep, keepAt = append(keep, t), append(keepAt, fullAt[k])
+		}
+	}
+	return keep, keepAt
 }
 
 // healthyFirst leaves out the full targets in cooldown or found down while any other is full:

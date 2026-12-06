@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
 )
@@ -349,6 +350,57 @@ func TestFallbackCountedWhereCallLands(t *testing.T) {
 				if strings.Contains(got, s) {
 					t.Errorf("metrics hold %s:\n%s", s, got)
 				}
+			}
+		})
+	}
+}
+
+// A call does not wait for a full target that could never take its request: one the endpoint
+// cannot reach at all, or one of a kind that has already refused it. It is refused at once, as
+// it would be with no cap.
+func TestQueueSkipsTargetThatCannotTake(t *testing.T) {
+	gem := func(name string, up *counted) router.Target {
+		return router.Target{Provider: gemini.New(name, up.srv.URL, "k", up.srv.Client()), Type: "gemini", Model: "gemini-2.5-flash"}
+	}
+	for _, tt := range []struct {
+		name, path, body string
+		targets          func(up *counted) []router.Target
+		// full is the target held at its cap.
+		full int
+	}{
+		{
+			name: "responses to a target that does not speak them", path: "/v1/responses", body: `{"model":"m","input":"hi"}`,
+			targets: func(up *counted) []router.Target { return []router.Target{oneSlot(anTarget("", up))} },
+		},
+		{
+			name: "an image a target of the same kind refused", path: "/v1/chat/completions", body: openaiImage,
+			targets: func(up *counted) []router.Target {
+				return []router.Target{gem("gem1", up), oneSlot(gem("gem2", up))}
+			},
+			full: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			up := countedUpstream(t, status(200, okChat))
+			routes := route("m", tt.targets(up)...)
+			routes[0].QueueTimeout = time.Minute
+			r := router.New(routes)
+			p, err := r.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, ok, _ := r.Take(t.Context(), p.Targets[tt.full])
+			if !ok {
+				t.Fatal("Take refused")
+			}
+			defer release()
+			e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 5*time.Second })
+			rec := e.call(http.MethodPost, tt.path, e.keys["member"], tt.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if up.calls.Load() != 0 {
+				t.Fatalf("the upstream was called %d times", up.calls.Load())
 			}
 		})
 	}

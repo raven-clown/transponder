@@ -109,11 +109,12 @@ type call struct {
 	body     []byte
 	rec      store.UsageRecord
 	plan     router.Plan
-	claimed  func()          // gives back the plan's count on its first target until an attempt takes it
-	resolved router.Resolved // the target being tried
-	cut      bool            // the answering target's stream broke after it had started
-	tried    bool            // a provider was asked, so the metrics name it
-	span     *telemetry.Span // the request's span; nil when tracing is off
+	claimed  func()                      // gives back the plan's count on its first target until an attempt takes it
+	resolved router.Resolved             // the target being tried
+	refuses  func(router.Resolved) error // the input error a target would give, known without an attempt; may be nil
+	cut      bool                        // the answering target's stream broke after it had started
+	tried    bool                        // a provider was asked, so the metrics name it
+	span     *telemetry.Span             // the request's span; nil when tracing is off
 	fail     errorFunc
 	id       auth.Identity
 	caller   limits.Caller

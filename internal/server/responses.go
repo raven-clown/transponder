@@ -10,6 +10,7 @@ import (
 	"github.com/raven-clown/transponder/internal/dialect/openai"
 	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/provider"
+	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/schema"
 	"github.com/raven-clown/transponder/internal/sse"
 )
@@ -59,11 +60,17 @@ func (g *gateway) responses(w http.ResponseWriter, r *http.Request) {
 	if out, _ := c.ticket.Caps(); out > 0 {
 		c.body = capResponses(c.body, out)
 	}
+	c.refuses = func(t router.Resolved) error {
+		if _, native := t.Provider.(provider.Native); native && t.Provider.Dialect() == "openai" {
+			return nil
+		}
+		return failed(provider.CannotCarry(&schema.ContentError{Reason: "the Responses API is only passed through to providers that speak the OpenAI API"}), false)
+	}
 	g.run(c, func() error {
 		n, native := nativeTarget(c, "openai")
 		switch {
 		case !native:
-			return failed(provider.CannotCarry(&schema.ContentError{Reason: "the Responses API is only passed through to providers that speak the OpenAI API"}), false)
+			return c.refuses(c.resolved)
 		case peek.Stream:
 			return g.responsesStream(c, n)
 		default:
