@@ -71,6 +71,9 @@ func configKeys(typ reflect.Type, prefix string, out map[string]reflect.Type) {
 		switch {
 		case f.Type.Kind() == reflect.Struct:
 			configKeys(f.Type, path+".", out)
+		case f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct:
+			// An optional block, such as a provider's health_check, documents its own keys.
+			configKeys(f.Type.Elem(), path+".", out)
 		case f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct:
 			configKeys(f.Type.Elem(), path+"[].", out)
 		default:

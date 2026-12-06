@@ -34,14 +34,15 @@ type providerBody struct {
 	KeyLast4 string `json:"api_key_last4,omitempty"`
 	// Headers maps each extra header's name to the last four characters of its value; the
 	// values are in secret_headers, or in the file. Only the headers named here are sent.
-	Headers map[string]string `json:"headers,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	HealthCheck *healthCheckBody  `json:"health_check,omitempty"`
 	// AttemptTimeout is a Go duration such as "3m0s", empty to use settings.attempt_timeout.
 	AttemptTimeout string `json:"attempt_timeout,omitempty"`
 }
 
 // providerOf is the stored body of a provider from the file.
 func providerOf(p config.Provider) providerItem {
-	b := providerItem{providerBody: providerBody{Type: p.Type, BaseURL: p.BaseURL, KeyLast4: last4(p.APIKey), Headers: headerLast4(p.Headers)}, KeySet: p.APIKey != ""}
+	b := providerItem{providerBody: providerBody{Type: p.Type, BaseURL: p.BaseURL, KeyLast4: last4(p.APIKey), Headers: headerLast4(p.Headers), HealthCheck: healthCheckOf(p.HealthCheck)}, KeySet: p.APIKey != ""}
 	if p.AttemptTimeout != nil {
 		b.AttemptTimeout = p.AttemptTimeout.String()
 	}
@@ -68,6 +69,29 @@ func headerValueLast4(v string) string {
 		return ""
 	}
 	return last4(v)
+}
+
+// healthCheckBody is a provider's health check, with the interval as a Go duration string.
+type healthCheckBody struct {
+	Interval string `json:"interval"`
+	Path     string `json:"path,omitempty"`
+}
+
+func healthCheckOf(h *config.HealthCheck) *healthCheckBody {
+	if h == nil {
+		return nil
+	}
+	return &healthCheckBody{Interval: h.Interval.String(), Path: h.Path}
+}
+
+// config returns the health check as the config holds it. An interval that does not parse
+// is zero, which ValidateRuntime refuses.
+func (h *healthCheckBody) config() *config.HealthCheck {
+	if h == nil {
+		return nil
+	}
+	d, _ := time.ParseDuration(h.Interval)
+	return &config.HealthCheck{Interval: d, Path: h.Path}
 }
 
 type targetBody struct {
@@ -346,7 +370,7 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 		if err := json.Unmarshal(it.Body, &b); err != nil {
 			return nil, fmt.Errorf("provider %q: %w", it.ID, err)
 		}
-		p := config.Provider{Name: it.ID, Type: b.Type, BaseURL: b.BaseURL}
+		p := config.Provider{Name: it.ID, Type: b.Type, BaseURL: b.BaseURL, HealthCheck: b.HealthCheck.config()}
 		if b.AttemptTimeout != "" {
 			d, err := time.ParseDuration(b.AttemptTimeout)
 			if err != nil {

@@ -162,9 +162,14 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 	}
 
 	client := providerClient()
+	metrics := telemetry.NewMetrics(version)
+	// Probes carry no credentials: the adapters add keys per request, not the client.
+	prober := router.NewProber(client, time.Now, logger)
+	prober.SetMetrics(metrics)
+	defer prober.Close()
 	limiters := &limiterSource{build: func(lc limits.Config) (*limits.Limiter, func(), error) {
 		return buildLimiterFor(ctx, cfg, lc, db, logger, time.Now)
-	}}
+	}, prober: prober}
 	defer limiters.close()
 	reloader, err := runtime.New(ctx, db, func(ctx context.Context, _ int64) (live, error) {
 		return loadStored(ctx, cfg, db, box, client, limiters, logger)
@@ -172,7 +177,6 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 	if err != nil {
 		return err
 	}
-	metrics := telemetry.NewMetrics(version)
 	reloader.OnReload = metrics.ConfigReloaded
 	reloadCtx, stopReloads := context.WithCancel(ctx)
 	reloadsDone := make(chan struct{})
@@ -324,7 +328,33 @@ func loadLive(cfg *config.Bootstrap, client *http.Client, limiters *limiterSourc
 		return live{}, err
 	}
 	limiters.router = rt
+	if p := limiters.prober; p != nil {
+		rt.SetProber(p)
+		p.Sync(probeTargets(cfg, client))
+	}
 	return l, nil
+}
+
+// probeTargets returns the providers of cfg that have a health check. A provider without
+// base_url is probed at its type's default.
+func probeTargets(cfg *config.Bootstrap, client *http.Client) []router.ProbeTarget {
+	var out []router.ProbeTarget
+	for _, p := range cfg.Providers {
+		if p.HealthCheck == nil {
+			continue
+		}
+		base := p.BaseURL
+		if spec, ok := registry.Lookup(p.Type); ok && base == "" {
+			if b, ok := spec.New(registry.Settings{Name: p.Name, Client: client}).(interface{ BaseURL() string }); ok {
+				base = b.BaseURL()
+			}
+		}
+		if base == "" {
+			continue
+		}
+		out = append(out, router.ProbeTarget{Provider: p.Name, URL: router.ProbeURL(base, p.HealthCheck.Path), Interval: p.HealthCheck.Interval})
+	}
+	return out
 }
 
 // loadStored loads the runtime config from the store, where the file's items and the admin
@@ -358,6 +388,9 @@ type limiterSource struct {
 	// router is the last router loaded, whose record of failing targets the next one keeps,
 	// so a reload does not end the cooldowns.
 	router *router.Router
+	// prober probes the providers with a health check. It outlives reloads, and each load
+	// gives it the providers to probe.
+	prober *router.Prober
 }
 
 // limiter returns a limiter for lc on the kept counters, or nil when nothing is limited and
