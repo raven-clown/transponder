@@ -416,18 +416,22 @@ func TestLastAdminKeyKeepsTheReach(t *testing.T) {
 // as long, so the other may go.
 func TestLastAdminKeySameExpiry(t *testing.T) {
 	e := newEnv(t)
-	at := map[string]any{"expires_at": testNow.Add(48 * time.Hour).Format(time.RFC3339)}
-	for _, s := range []struct {
-		method, path string
-		body         any
-	}{
-		{http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin", "expires_at": at["expires_at"]}},
-		{http.MethodPatch, "/keys/the-admin", at},
-		{http.MethodDelete, "/keys/spare", nil},
-	} {
-		if rec := e.do(auth.RoleAdmin, s.method, s.path, s.body); rec.Code >= 300 {
-			t.Fatalf("%s %s: status %d; body %s", s.method, s.path, rec.Code, rec.Body)
-		}
+	ctx := context.Background()
+	end := testNow.Add(48 * time.Hour)
+	// Set in the store, since the API would rightly refuse an expiry on the only key with none.
+	k, err := e.db.KeyByName(ctx, store.DefaultOrg, "the-admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.ExpiresAt = end
+	if _, err := e.db.UpdateKey(ctx, k, k.Version); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin", "expires_at": end.Format(time.RFC3339)}); rec.Code != http.StatusCreated {
+		t.Fatalf("create: status %d; body %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(auth.RoleAdmin, http.MethodDelete, "/keys/spare", nil); rec.Code >= 300 {
+		t.Fatalf("delete: status %d; body %s", rec.Code, rec.Body)
 	}
 }
 
