@@ -476,7 +476,8 @@ func (tab *healthTable) entry(key targetKey, now time.Time) *health {
 	if len(tab.m) >= max(maxHealth, tab.sweepAt) {
 		tab.sweeps++
 		for k, e := range tab.m {
-			if !now.Before(e.until) && e.inflight <= 0 && e.slots <= 0 && len(e.waiters) == 0 {
+			// A failure count with its cooldown over is no reason to keep the entry.
+			if !now.Before(e.until) && e.inflight <= 0 && e.slots <= 0 && len(e.waiters) == 0 && len(e.pollers) == 0 {
 				delete(tab.m, k)
 			}
 		}

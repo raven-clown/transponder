@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -524,6 +525,23 @@ func TestSharedSlots(t *testing.T) {
 			got := wait(r, gpu, time.Minute)
 			waitForWaiters(t, r, gpu, 1)
 			release()
+			if res := <-got; res.err != nil {
+				t.Fatalf("Wait = %v", res.err)
+			}
+		}},
+		{"a queued call survives a sweep of a full table", func(t *testing.T) {
+			// The slots are held on other replicas, so the entry holds only the queued call.
+			r, gpu, store, ticks := shared(t, 0)
+			got := wait(r, gpu, time.Minute)
+			waitForWaiters(t, r, gpu, 1)
+			for i := range 2 * maxHealth {
+				r.Report(Resolved{Provider: gpu.Provider, Model: "made-up-" + strconv.Itoa(i)}, false)
+			}
+			if r.health.sweeps == 0 || waiters(r, gpu) != 1 {
+				t.Errorf("%d sweeps, %d waiters after them", r.health.sweeps, waiters(r, gpu))
+			}
+			store.set(1, nil)
+			ticks <- time.Time{}
 			if res := <-got; res.err != nil {
 				t.Fatalf("Wait = %v", res.err)
 			}
