@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,7 +131,7 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	waitQueued(t, e)
 	release()
 	if code := <-done; code != http.StatusOK || up.calls.Load() != 1 {
 		t.Fatalf("status %d, calls %d", code, up.calls.Load())
@@ -141,28 +142,121 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	)
 }
 
-// A queued call gets one attempt: when the target it waited for fails, it is answered with
-// that failure, and no fallback is counted, since there is none.
+// A queued call that gets the slot of its first target gave back its planned count while it
+// waited, so its attempt counts itself again: the target looks as busy as it is.
+func TestQueuedAttemptCounted(t *testing.T) {
+	opened, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	up := countedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(opened)
+			<-finish
+		}
+		status(200, okChat)(w, r)
+	})
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	release := hold(t, r)
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	waitQueued(t, e)
+	release()
+	<-opened
+	if got := r.Upstreams(); len(got) != 1 || got[0].InFlight != 1 {
+		t.Errorf("upstreams while the queued call runs: %+v", got)
+	}
+	close(finish)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+}
+
+// The request's deadline ends a wait longer than it, with the answer a queue timeout gets.
+func TestQueueEndsAtRequestTimeout(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	defer hold(t, r)()
+	e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 50*time.Millisecond })
+	rec := e.chat(t, ping)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+		t.Fatalf("error code %q", code)
+	}
+}
+
+// A queued call whose attempt fails waits again for the full targets it has not tried, and
+// when none is left it is answered with that failure, with no fallback counted after it.
 func TestQueuedAttemptFails(t *testing.T) {
+	t.Run("waits for the next target", func(t *testing.T) {
+		a := countedUpstream(t, status(503, "down"))
+		b := countedUpstream(t, status(200, okChat))
+		routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+		routes[0].QueueTimeout = time.Minute
+		r := router.New(routes)
+		releaseA := hold(t, r)
+		p, _ := r.Plan("m")
+		releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
+		e := setupMetered(t, nil, withRouter(r))
+		done := make(chan int)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+		releaseA()
+		releaseB()
+		if code := <-done; code != http.StatusOK || a.calls.Load() != 1 || b.calls.Load() != 1 {
+			t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+		}
+	})
+	t.Run("the last one fails", func(t *testing.T) {
+		a := countedUpstream(t, status(503, "down"))
+		routes := route("m", oneSlot(oaTarget("a", "", a)))
+		routes[0].QueueTimeout = time.Minute
+		r := router.New(routes)
+		releaseA := hold(t, r)
+		e := setupMetered(t, nil, withRouter(r))
+		done := make(chan int)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+		releaseA()
+		if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 {
+			t.Fatalf("status %d, calls a %d", code, a.calls.Load())
+		}
+		if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
+			t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
+		}
+	})
+}
+
+// A full target that is failing, in cooldown or found down, frees its slots fastest, since
+// its attempts fail. A queued call must not be fed to it while a healthy target is full too.
+func TestQueueSkipsFailingTarget(t *testing.T) {
 	a := countedUpstream(t, status(503, "down"))
 	b := countedUpstream(t, status(200, okChat))
 	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
 	routes[0].QueueTimeout = time.Minute
 	r := router.New(routes)
-	releaseA := hold(t, r)
+	r.SetCooldown(1, time.Minute, time.Now)
 	p, _ := r.Plan("m")
-	releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
-	defer releaseB()
+	r.Report(p.Targets[0], false)
+	p, _ = r.Plan("m")
+	if p.Targets[0].Provider.Name() != "b" {
+		t.Fatalf("a in cooldown was not put last: %s first", p.Targets[0].Provider.Name())
+	}
+	releaseB, _, _ := r.Take(t.Context(), p.Targets[0])
+	releaseA, _, _ := r.Take(t.Context(), p.Targets[1])
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	waitQueued(t, e)
 	releaseA()
-	if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 || b.calls.Load() != 0 {
+	releaseB()
+	if code := <-done; code != http.StatusOK || a.calls.Load() != 0 || b.calls.Load() != 1 {
 		t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
-	}
-	if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
-		t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
 	}
 }
 
@@ -271,9 +365,10 @@ func TestSlotReleasedOnEveryExit(t *testing.T) {
 	}
 }
 
-// waitForMetric polls the metrics until line is there.
-func waitForMetric(t *testing.T, e *metered, line string) {
+// waitQueued polls the metrics until one call is queued on route m.
+func waitQueued(t *testing.T, e *metered) {
 	t.Helper()
+	const line = `transponder_queued_requests{route="m"} 1`
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(e.scrape(t), line+"\n") {
 		if time.Now().After(deadline) {

@@ -368,14 +368,58 @@ func checkTiers(r Route) error {
 // checkConcurrency checks the caps of a route's targets and how long its calls may queue. A
 // queue longer than the request could never end in a slot. requestTimeout is zero when no
 // settings were given, and then bounds nothing.
-func checkConcurrency(r Route, requestTimeout time.Duration) error {
+func checkConcurrency(r Route) error {
 	for i, t := range r.Targets {
 		if t.MaxConcurrency < 0 {
 			return fmt.Errorf("config: route %q: targets[%d].max_concurrency must be 1 or more", r.Match, i)
 		}
 	}
-	if r.QueueTimeout < 0 || (requestTimeout > 0 && r.QueueTimeout > requestTimeout) {
-		return fmt.Errorf("config: route %q: queue_timeout must be from 0s to settings.request_timeout (%s)", r.Match, requestTimeout)
+	// No upper bound: settings.request_timeout is each replica's own, and the request's
+	// deadline ends a longer wait anyway.
+	if r.QueueTimeout < 0 {
+		return fmt.Errorf("config: route %q: queue_timeout must be 0s or more", r.Match)
+	}
+	return nil
+}
+
+// checkSharedCaps refuses two caps for one provider and model: the slots are counted per
+// provider and model, so routes that disagree on the cap would block each other's calls.
+func checkSharedCaps(routes []Route) error {
+	type capOf struct {
+		route string
+		n     int
+	}
+	seen := map[[2]string]capOf{}
+	for _, r := range routes {
+		for i, t := range r.Targets {
+			key := [2]string{t.Provider, t.Model}
+			first, ok := seen[key]
+			if !ok {
+				seen[key] = capOf{r.Match, t.MaxConcurrency}
+				continue
+			}
+			if first.n != t.MaxConcurrency {
+				model := fmt.Sprintf("model %q", t.Model)
+				if t.Model == "" {
+					model = "the caller's model"
+				}
+				return fmt.Errorf("config: route %q: targets[%d].max_concurrency is %d but route %q gives provider %q %s %d; one provider and model shares one cap, so set the same on every route",
+					r.Match, i, t.MaxConcurrency, first.route, t.Provider, model, first.n)
+			}
+		}
+	}
+	// A target that keeps the caller's model shares slots with a named model of the same
+	// provider whenever a caller names it. A route with no cap counts no slots, so only two
+	// caps can disagree.
+	for _, r := range routes {
+		for i, t := range r.Targets {
+			caller, ok := seen[[2]string{t.Provider, ""}]
+			if t.Model == "" || !ok || caller.n == 0 || t.MaxConcurrency == 0 || caller.n == t.MaxConcurrency {
+				continue
+			}
+			return fmt.Errorf("config: route %q: targets[%d].max_concurrency is %d but route %q sends provider %q the caller's model, which may be %q, with %d; one provider and model shares one cap, so set the same on both",
+				r.Match, i, t.MaxConcurrency, caller.route, t.Provider, t.Model, caller.n)
+		}
 	}
 	return nil
 }
@@ -756,9 +800,12 @@ func (c *Bootstrap) ValidateRuntime() error {
 		if err := checkTiers(r); err != nil {
 			return err
 		}
-		if err := checkConcurrency(r, c.Settings.RequestTimeout); err != nil {
+		if err := checkConcurrency(r); err != nil {
 			return err
 		}
+	}
+	if err := checkSharedCaps(c.Routes); err != nil {
+		return err
 	}
 	return checkDuplicateLimits(c.Budgets, c.ProfileBindings)
 }

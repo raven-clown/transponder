@@ -1166,8 +1166,16 @@ func TestRouteConcurrencyValidate(t *testing.T) {
 		{name: "a cap and a queue", route: "  - {match: m, queue_timeout: 20s, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
 		{name: "queue as long as the request", route: "  - {match: m, queue_timeout: 1m, targets: [{provider: gpu1}]}\n"},
 		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 1 or more`},
-		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout must be from 0s to settings.request_timeout (1m0s)`},
+		// The request's deadline ends the wait, and request_timeout differs per replica.
+		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n"},
 		{name: "negative queue", route: "  - {match: m, queue_timeout: -1s, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout`},
+		{name: "one cap on two routes", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n"},
+		{name: "two caps for other models", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: y, max_concurrency: 2}]}\n"},
+		{name: "two caps for one model", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 2}]}\n", want: `route "b": targets[0].max_concurrency is 2 but route "a" gives provider "gpu1" model "x" 4`},
+		{name: "a cap and none for one model", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x}]}\n", want: `route "b": targets[0].max_concurrency is 0 but route "a" gives provider "gpu1" model "x" 4`},
+		{name: "the caller's model and a named one capped apart", route: "  - {match: a, targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 2}]}\n", want: `route "b": targets[0].max_concurrency is 2 but route "a" sends provider "gpu1" the caller's model, which may be "x", with 4`},
+		{name: "an uncapped catch-all and a capped model", route: "  - {match: big, targets: [{provider: gpu1, model: big, max_concurrency: 2}]}\n  - {match: \"*\", targets: [{provider: gpu1}]}\n"},
+		{name: "two caps for the caller's model", route: "  - {match: a, targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, max_concurrency: 2}]}\n", want: `route "b": targets[0].max_concurrency is 2 but route "a" gives provider "gpu1" the caller's model 4`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

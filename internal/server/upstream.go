@@ -246,21 +246,47 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 }
 
 // queue waits up to the route's queue_timeout for a slot on any of the full targets and runs
-// the attempt on the first to free one. busy says no slot came in time.
+// the attempt on the first to free one. An attempt that fails sends the call back to wait for
+// the targets it has not tried, in the time left. busy says no slot came in time.
 func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []int, attempt func() error) (answered, busy bool) {
+	full, fullAt = healthyFirst(full, fullAt)
 	m, route := g.d.Metrics, c.plan.Route
-	began := g.d.Now()
-	m.Queued(route, 1)
-	t, release, err := c.router.Wait(c.r.Context(), full, c.plan.QueueTimeout)
-	m.Queued(route, -1)
-	if err != nil {
-		return false, true
+	until := g.d.Now().Add(c.plan.QueueTimeout)
+	for len(full) > 0 {
+		began := g.d.Now()
+		m.Queued(route, 1)
+		t, release, err := c.router.Wait(c.r.Context(), full, until.Sub(began))
+		m.Queued(route, -1)
+		if err != nil {
+			return false, true
+		}
+		m.QueueWait(route, g.d.Now().Sub(began))
+		k := slices.IndexFunc(full, func(f router.Resolved) bool { return f.Provider == t.Provider && f.Model == t.Model })
+		i := fullAt[k]
+		full, fullAt = slices.Delete(full, k, k+1), slices.Delete(fullAt, k, k+1)
+		s.last = len(full) == 0
+		answered, stop := g.tryOn(c, s, i, t, attempt, release)
+		if answered || stop {
+			return answered, false
+		}
 	}
-	m.QueueWait(route, g.d.Now().Sub(began))
-	i := fullAt[slices.IndexFunc(full, func(f router.Resolved) bool { return f.Provider == t.Provider && f.Model == t.Model })]
-	s.last = true
-	answered, _ = g.tryOn(c, s, i, t, attempt, release)
-	return answered, false
+	return false, false
+}
+
+// healthyFirst leaves out the full targets in cooldown or found down while any other is full:
+// their attempts fail fast, so they free slots first, and a queued call would be fed to them.
+func healthyFirst(full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
+	var keep []router.Resolved
+	var keepAt []int
+	for k, t := range full {
+		if !t.Failing {
+			keep, keepAt = append(keep, t), append(keepAt, fullAt[k])
+		}
+	}
+	if len(keep) == 0 {
+		return full, fullAt
+	}
+	return keep, keepAt
 }
 
 // attemptOn runs attempt on t, target i of the plan, counted as running for the least-busy

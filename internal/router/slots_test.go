@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -159,6 +160,60 @@ func TestSlotsAcrossReload(t *testing.T) {
 	}
 	release()
 	take(t, next, p.Targets[0])
+}
+
+// recap returns targets with every cap set to n, as a reload that changed the cap would plan
+// them.
+func recap(targets []Resolved, n int) []Resolved {
+	out := slices.Clone(targets)
+	for i := range out {
+		out[i].MaxConcurrency = n
+	}
+	return out
+}
+
+// A reload that raises a cap hands the new room to the calls already queued before any new
+// call, and one that lowers it hands no slot on while more are taken than the new cap.
+func TestCapChangeWithCallsQueued(t *testing.T) {
+	t.Run("raised", func(t *testing.T) {
+		r, targets := capped(t, 1)
+		take(t, r, targets[0])
+		got := make(chan error)
+		go func() {
+			_, _, err := r.Wait(t.Context(), targets, time.Minute)
+			got <- err
+		}()
+		waitForWaiters(t, r, targets[0], 1)
+		raised := recap(targets, 2)
+		if _, ok, _ := r.Take(t.Context(), raised[0]); ok {
+			t.Fatal("a new call took the room a queued call was waiting for")
+		}
+		select {
+		case err := <-got:
+			if err != nil {
+				t.Fatalf("Wait = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the queued call was not handed the slot the raised cap freed")
+		}
+	})
+	t.Run("lowered", func(t *testing.T) {
+		r, targets := capped(t, 2)
+		first, second := take(t, r, targets[0]), take(t, r, targets[0])
+		lowered := recap(targets, 1)
+		got := make(chan error, 1)
+		go func() {
+			_, _, err := r.Wait(t.Context(), lowered, 50*time.Millisecond)
+			got <- err
+		}()
+		waitForWaiters(t, r, targets[0], 1)
+		first()
+		if err := <-got; !errors.Is(err, ErrBusy) {
+			t.Fatalf("a slot was handed on with 1 still taken under a cap of 1: %v", err)
+		}
+		second()
+		take(t, r, lowered[0])
+	})
 }
 
 // The slot table stays bounded: a target whose slots are all back and has no waiters leaves
