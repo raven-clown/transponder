@@ -157,6 +157,13 @@ func (g *gateway) run(c *call, attempt func() error) {
 				// running there.
 				c.unclaim()
 			}
+			// A full target whose adapter would refuse the request is passed over now, not
+			// waited for, and its type is not waited for either.
+			if ae := precheck(c, t); ae != nil {
+				g.use(c, t, i)
+				g.skip(&s, i, t, g.try(c, i), ae)
+				continue
+			}
 			full, fullAt = append(full, t), append(fullAt, i)
 			s.left = append(s.left, leave{i, "busy"})
 			continue

@@ -1,0 +1,80 @@
+package server_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/raven-clown/transponder/internal/router"
+	"github.com/raven-clown/transponder/internal/server"
+)
+
+// A call is not queued for a full target whose adapter would refuse its request, such as an
+// image at a URL for Gemini or embeddings for Anthropic: it gets the refusal at once, with no
+// other target tried first, and nothing reaches the upstream.
+func TestFullTargetThatWouldRefuseIsNotWaitedFor(t *testing.T) {
+	streamed := strings.Replace(openaiImage, `{"model":"m",`, `{"model":"m","stream":true,`, 1)
+	for _, tt := range []struct {
+		name, path, body string
+		target           func(up *counted) router.Target
+	}{
+		{name: "chat image at a URL for Gemini", path: "/v1/chat/completions", body: openaiImage, target: gmTarget},
+		{name: "streamed chat image at a URL for Gemini", path: "/v1/chat/completions", body: streamed, target: gmTarget},
+		{name: "messages image at a URL for Gemini", path: "/v1/messages", body: anthropicImage, target: gmTarget},
+		{
+			name: "embeddings for Anthropic", path: "/v1/embeddings", body: `{"model":"m","input":"hi"}`,
+			target: func(up *counted) router.Target { return anTarget("", up) },
+		},
+		{
+			name: "messages document the gateway cannot translate for OpenAI", path: "/v1/messages",
+			body:   `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"QUJD"}}]}]}`,
+			target: func(up *counted) router.Target { return oaTarget("b", "", up) },
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			up := countedUpstream(t, status(200, okGenerate))
+			routes := route("m", oneSlot(tt.target(up)))
+			routes[0].QueueTimeout = time.Hour
+			r := router.New(routes)
+			defer hold(t, r)()
+			e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 5*time.Second })
+			rec := e.call(http.MethodPost, tt.path, e.keys["member"], tt.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if up.calls.Load() != 0 {
+				t.Fatalf("the upstream was called %d times", up.calls.Load())
+			}
+		})
+	}
+}
+
+// A full target that can take the request is still waited for, and one of a type that would
+// refuse it is passed over on the way.
+func TestFullTargetThatCanTakeIsWaitedFor(t *testing.T) {
+	gm := countedUpstream(t, status(200, okGenerate))
+	oa := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(gmTarget(gm)), oneSlot(oaTarget("b", "", oa)))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseGem, _, _ := r.Take(t.Context(), p.Targets[0])
+	defer releaseGem()
+	releaseB, ok, _ := r.Take(t.Context(), p.Targets[1])
+	if !ok {
+		t.Fatal("Take refused")
+	}
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage).Code }()
+	waitQueued(t, e)
+	releaseB()
+	if code := <-done; code != http.StatusOK || oa.calls.Load() != 1 || gm.calls.Load() != 0 {
+		t.Fatalf("status %d, calls gemini %d, b %d", code, gm.calls.Load(), oa.calls.Load())
+	}
+	wantMetrics(t, e.scrape(t), `transponder_fallbacks_total{route="m",from="gem",to="b",reason="unsupported"} 1`)
+}

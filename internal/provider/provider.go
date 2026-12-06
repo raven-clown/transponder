@@ -34,6 +34,15 @@ type Provider interface {
 	Embed(ctx context.Context, req *schema.EmbedRequest) (*schema.EmbedResponse, error)
 }
 
+// Checker is implemented by adapters that convert a canonical request into a format of their
+// own and can refuse it there. Each method converts as Chat, ChatStream or Embed would and
+// returns the error they would give before sending anything, so the gateway can skip a target
+// that is full without waiting for a slot it could not use.
+type Checker interface {
+	CheckChat(req *schema.ChatRequest) error
+	CheckEmbed(req *schema.EmbedRequest) error
+}
+
 // NativeCall is a request forwarded in the provider's own wire format.
 type NativeCall struct {
 	Path   string
