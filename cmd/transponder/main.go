@@ -25,6 +25,7 @@ import (
 	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/params"
 	"github.com/raven-clown/transponder/internal/pricing"
+	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/provider/echo"
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/router"
@@ -166,7 +167,7 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 	}}
 	defer limiters.close()
 	reloader, err := runtime.New(ctx, db, func(ctx context.Context, _ int64) (live, error) {
-		return loadStored(ctx, cfg, db, box, client, limiters)
+		return loadStored(ctx, cfg, db, box, client, limiters, logger)
 	}, logger, time.Now)
 	if err != nil {
 		return err
@@ -328,12 +329,23 @@ func loadLive(cfg *config.Bootstrap, client *http.Client, limiters *limiterSourc
 
 // loadStored loads the runtime config from the store, where the file's items and the admin
 // API's writes are, and builds it.
-func loadStored(ctx context.Context, cfg *config.Bootstrap, db admin.RuntimeStore, box *secrets.Box, client *http.Client, limiters *limiterSource) (live, error) {
+func loadStored(ctx context.Context, cfg *config.Bootstrap, db admin.RuntimeStore, box *secrets.Box, client *http.Client, limiters *limiterSource, logger *slog.Logger) (live, error) {
 	rc, err := admin.Runtime(ctx, db, box, cfg)
 	if err != nil {
 		return live{}, err
 	}
+	warnUnusable(logger, rc)
 	return loadLive(rc, client, limiters)
+}
+
+// warnUnusable logs each provider that loaded but fails every call, since its calls only show
+// as failed attempts that a route's next target may hide.
+func warnUnusable(logger *slog.Logger, rc *config.Bootstrap) {
+	for _, p := range rc.Providers {
+		if p.Unusable != nil {
+			logger.Warn("provider is unusable, every call to it fails", "provider", p.Name, "err", p.Unusable)
+		}
+	}
 }
 
 // limiterSource keeps the limiter's counters. They are made the first time a config limits
@@ -450,7 +462,10 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 		if !ok {
 			return nil, fmt.Errorf("provider %q has unknown type %q", p.Name, p.Type)
 		}
-		prov := spec.New(registry.Settings{Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Client: client})
+		prov := spec.Build(registry.Settings{Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Client: client, Headers: p.Headers})
+		if p.Unusable != nil {
+			prov = provider.Unusable(prov, p.Unusable)
+		}
 		providers[p.Name] = router.Target{Provider: prov, Type: p.Type, Free: spec.Free}
 	}
 	routes := make([]router.Route, 0, len(cfg.Routes))

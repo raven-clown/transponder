@@ -197,7 +197,7 @@ paths:
   /providers:
     get:
       operationId: listProviders
-      summary: Providers, sorted by name. API keys are never returned.
+      summary: Providers, sorted by name. API keys and header values are never returned.
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -221,7 +221,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: createProvider
-      summary: Add a provider. Its API key is sealed with secrets_key before it is stored.
+      summary: Add a provider. Its API key and header values are sealed with secrets_key before they are stored.
       requestBody:
         required: true
         content:
@@ -261,7 +261,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateProvider
-      summary: Change a provider's type, base URL or API key. Fields left out keep their value.
+      summary: Change a provider's type, base URL, API key or headers. Fields left out keep their value.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -1045,7 +1045,7 @@ components:
     Provider:
       type: object
       additionalProperties: false
-      required: [name, type, base_url, api_key, version, source, managed_by_file, created_at, updated_at]
+      required: [name, type, base_url, api_key, headers, version, source, managed_by_file, created_at, updated_at]
       properties:
         name: { type: string }
         type: { type: string, description: "A provider type, such as openai, anthropic, gemini or ollama." }
@@ -1058,6 +1058,16 @@ components:
           properties:
             set: { type: boolean }
             last4: { type: string }
+        headers:
+          type: object
+          description: The extra headers sent on every call to the provider, by name. Their values are never returned.
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [set]
+            properties:
+              set: { type: boolean }
+              last4: { type: string, description: The last four characters of the value, left out when it is shorter than 12, where they would be most of it. }
         version: { type: integer }
         source: { type: string, enum: [api, file] }
         managed_by_file: { type: boolean }
@@ -1073,6 +1083,16 @@ components:
         type: { type: string }
         base_url: { type: string }
         api_key: { type: string, description: Sealed with secrets_key before it is stored. }
+        headers:
+          type: [object, "null"]
+          description: >-
+            Headers sent on every call to the provider that does not already carry one of the same name,
+            such as cf-aig-authorization for an authenticated Cloudflare AI Gateway. Each value is sealed
+            with secrets_key before it is stored. A name must be an HTTP token, given once whatever its
+            case, and not one transponder or Go's HTTP client sets itself, such as Authorization,
+            x-api-key, anthropic-version, Content-Type, Accept-Encoding or a trace header; a value may not
+            hold a line break. A version without provider headers sends none of them but still reads api_key.
+          additionalProperties: { type: string }
 
     ProviderPatch:
       type: object
@@ -1081,6 +1101,15 @@ components:
         type: { type: string }
         base_url: { type: string }
         api_key: { type: [string, "null"], description: A new key, or null to remove it. }
+        headers:
+          type: [object, "null"]
+          description: >-
+            Headers to set, by name, with null to remove one; headers left out keep their value, and a
+            name given in another case replaces the stored one. null for the whole field removes them all.
+            When type or base_url changes and headers are stored, headers must be sent too, and then the
+            headers sent are the only ones kept, so a stored value never follows the provider to a new host
+            unless whoever moves it sends it again.
+          additionalProperties: { type: [string, "null"] }
 
     Target:
       type: object

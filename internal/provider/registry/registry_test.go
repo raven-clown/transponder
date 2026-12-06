@@ -1,9 +1,14 @@
 package registry
 
 import (
+	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"testing"
+
+	"github.com/raven-clown/transponder/internal/provider"
 )
 
 func TestLookup(t *testing.T) {
@@ -50,6 +55,34 @@ func TestLookup(t *testing.T) {
 	}
 	if _, ok := Lookup("bedrock"); ok {
 		t.Fatal("bedrock should not be registered")
+	}
+}
+
+// TestBuildSendsHeaders is an authenticated Cloudflare AI Gateway: the gateway token goes in
+// cf-aig-authorization next to the provider key.
+func TestBuildSendsHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Clone()
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer upstream.Close()
+
+	spec, _ := Lookup("cloudflare")
+	p := spec.Build(Settings{Name: "cf", BaseURL: upstream.URL + "/v1/acct/gw/compat", APIKey: "provider-key", Client: upstream.Client(),
+		Headers: map[string]string{"cf-aig-authorization": "Bearer gateway-token"}})
+	native, ok := p.(provider.Native)
+	if !ok {
+		t.Fatal("cloudflare is not a native provider")
+	}
+	resp, err := native.Native(context.Background(), &provider.NativeCall{Path: "/chat/completions", Body: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	h := <-got
+	if h.Get("Cf-Aig-Authorization") != "Bearer gateway-token" || h.Get("Authorization") != "Bearer provider-key" {
+		t.Fatalf("headers %v", h)
 	}
 }
 

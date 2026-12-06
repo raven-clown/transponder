@@ -79,11 +79,15 @@ type ConfigItem struct {
 	Position int64
 	Body     []byte
 	// Secret is a sealed secret, such as a provider's API key. Empty when there is none.
-	Secret    string
-	Version   int64 // starts at 1; CreateConfigItem ignores it
-	Source    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Secret string
+	// SecretHeaders holds a provider's sealed header values as JSON of header name to sealed
+	// value. Empty when there are none. It is apart from Secret so that a version without
+	// headers still reads Secret as it always has.
+	SecretHeaders string
+	Version       int64 // starts at 1; CreateConfigItem ignores it
+	Source        string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ConfigItemStore keeps the runtime config items.

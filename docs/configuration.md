@@ -51,7 +51,7 @@ transponder --config-test --config transponder.yaml
 | `--version` | Prints the version, the commit and the build time. |
 | `--check-update` | Lists newer releases, how urgent each is, and which changes touch this config, then exits. It reads the public release list on GitHub and nothing else. |
 | `transponder keys create --config <file> --name <name> [--role admin\|viewer\|member] [--team <team>]...` | Creates an API key in the store the config names, with an audit record whose actor is `cli`, and prints only its secret to stdout, then exits 0. `--role` defaults to `member`, and `--team` may be given more than once. A name already in use, a bad name or a bad role prints an error to stderr and exits 1, and nothing is written. With SQLite, a database file that does not exist yet is refused the same way, naming the path, so a wrong `store.sqlite` cannot put the key in a new, empty database; start the gateway once first. Use it to make the first admin key from a script, with `bootstrap_admin_key: false`. |
-| `transponder secrets rotate --config <file>` | Seals every stored provider key again under `secrets_key`, for after `secrets_key` changed. See [Provider keys at rest](../README.md#provider-keys-at-rest). |
+| `transponder secrets rotate --config <file>` | Seals every stored provider key and header value again under `secrets_key`, for after `secrets_key` changed. A version without `providers[].headers` seals only the keys. See [Provider keys at rest](../README.md#provider-keys-at-rest). |
 
 ## Server
 
@@ -98,7 +98,10 @@ Each item of `providers` is one backend. The [provider table](../README.md#provi
 | `providers[].name` | none, needed | file only | The name routes use to send calls to it. |
 | `providers[].type` | none, needed | file only | The provider type, such as `openai`, `anthropic`, `gemini` or `ollama`. |
 | `providers[].base_url` | the type's own | file only | Where the API is. Needed for `cloudflare`. |
-| `providers[].api_key` | none | file only | The key sent to the provider. Use `${VAR}` to keep it out of the file. |
+| `providers[].api_key` | none | file only | The key sent to the provider. Use `${VAR}` to keep it out of the file. With a `base_url` on plain `http`, as for a local server, it goes over the wire in the clear. |
+| `providers[].headers` | none | file only | Headers sent on every call to the provider, as a map of name to value, such as `cf-aig-authorization: Bearer ${CF_AIG_TOKEN}` for an authenticated Cloudflare AI Gateway or `X-Title` for OpenRouter. They travel with `api_key`, so a secret one belongs behind `https` too. A call that already carries a header of the same name, such as an `anthropic-beta` the caller sent, keeps its own. A header transponder or Go's HTTP client sets itself (`Authorization`, `x-api-key`, `x-goog-api-key`, `anthropic-version`, `Content-Type`, `Content-Length`, `Transfer-Encoding`, `Accept-Encoding`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`, `TE`, `Trailer`, `Upgrade`, `Host`, `X-Request-Id`, `traceparent`, `tracestate`), a name that is not an HTTP token, or a value with a line break is refused at load. A version without `providers[].headers` sends no headers set through the admin API, but still reads the provider's key. |
+
+Calls to a provider follow a redirect only to the same host and port (a port left out counts as the scheme's default, and `http` on 80 may move to `https` on 443), and never from `https` to `http`, so neither `api_key` nor `headers` reaches another server. A redirect elsewhere fails that attempt like an unreachable provider, and the route moves on to its next target.
 
 ## Routes
 
@@ -291,6 +294,12 @@ providers:
   - name: local
     type: ollama
     base_url: http://ollama.internal:11434/v1
+  - name: gateway
+    type: cloudflare
+    base_url: https://gateway.ai.cloudflare.com/v1/acme/main/compat
+    api_key: ${OPENAI_API_KEY}
+    headers:
+      cf-aig-authorization: Bearer ${CF_AIG_TOKEN}
 
 routes:
   - match: "claude-*"

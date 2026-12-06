@@ -32,6 +32,31 @@ type providerBody struct {
 	Type     string `json:"type"`
 	BaseURL  string `json:"base_url,omitempty"`
 	KeyLast4 string `json:"api_key_last4,omitempty"`
+	// Headers maps each extra header's name to the last four characters of its value; the
+	// values are in secret_headers, or in the file. Only the headers named here are sent.
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// headerLast4 is what the body keeps of a provider's headers.
+func headerLast4(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for k, v := range headers {
+		out[k] = headerValueLast4(v)
+	}
+	return out
+}
+
+// headerValueLast4 shows the last four characters only of a value long enough that they are a
+// small part of it: header values are often short tokens, and the body goes to viewers and
+// into every audit diff.
+func headerValueLast4(v string) string {
+	if len(v) < 12 {
+		return ""
+	}
+	return last4(v)
 }
 
 type targetBody struct {
@@ -136,7 +161,7 @@ func fileItems(cfg *config.Bootstrap) (map[string][]store.ConfigItem, error) {
 		return nil
 	}
 	for _, p := range cfg.Providers {
-		b := providerItem{providerBody: providerBody{Type: p.Type, BaseURL: p.BaseURL, KeyLast4: last4(p.APIKey)}, KeySet: p.APIKey != ""}
+		b := providerItem{providerBody: providerBody{Type: p.Type, BaseURL: p.BaseURL, KeyLast4: last4(p.APIKey), Headers: headerLast4(p.Headers)}, KeySet: p.APIKey != ""}
 		if err := add(kindProviders, p.Name, 0, b); err != nil {
 			return nil, err
 		}
@@ -191,7 +216,7 @@ func fileChanges(ctx context.Context, st RuntimeStore, want map[string][]store.C
 			switch {
 			case !ok:
 				out = append(out, fileChange{action: actionCreate, item: it})
-			case old.Source != store.SourceFile || old.Position != it.Position || !bytes.Equal(old.Body, it.Body) || old.Secret != "":
+			case old.Source != store.SourceFile || old.Position != it.Position || !bytes.Equal(old.Body, it.Body) || old.Secret != "" || old.SecretHeaders != "":
 				out = append(out, fileChange{action: actionUpdate, item: it, old: old})
 			}
 		}
@@ -294,9 +319,9 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 	rc := *file
 	rc.Providers, rc.Routes, rc.Profiles, rc.ProfileBindings, rc.Budgets = nil, nil, nil, nil, nil
 	rc.DefaultProfile, rc.ProfilesFile = "", ""
-	fileKeys := map[string]string{}
+	fileProviders := map[string]config.Provider{}
 	for _, p := range file.Providers {
-		fileKeys[p.Name] = p.APIKey
+		fileProviders[p.Name] = p
 	}
 	items := map[string][]store.ConfigItem{}
 	for _, kind := range runtimeKinds {
@@ -314,16 +339,17 @@ func Runtime(ctx context.Context, st RuntimeStore, box *secrets.Box, file *confi
 		p := config.Provider{Name: it.ID, Type: b.Type, BaseURL: b.BaseURL}
 		switch {
 		case it.Source == store.SourceFile:
-			p.APIKey = fileKeys[it.ID]
-		case it.Secret != "":
-			key, err := box.Open(it.Secret, secretContext(it.ID))
-			if errors.Is(err, secrets.ErrWrongKey) {
-				return nil, fmt.Errorf("provider %q api_key: %w; if secrets_key changed, set previous_secrets_key to the old key and run transponder secrets rotate", it.ID, err)
+			p.APIKey, p.Headers = fileProviders[it.ID].APIKey, fileProviders[it.ID].Headers
+		case it.Secret != "" || it.SecretHeaders != "":
+			key, headers, err := openProvider(box, it)
+			var lost lostHeaderError
+			switch {
+			case errors.As(err, &lost):
+				p.Unusable = err
+			case err != nil:
+				return nil, err
 			}
-			if err != nil {
-				return nil, fmt.Errorf("provider %q api_key: %w", it.ID, err)
-			}
-			p.APIKey = key
+			p.APIKey, p.Headers = key, headers
 		}
 		rc.Providers = append(rc.Providers, p)
 	}

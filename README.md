@@ -364,6 +364,8 @@ providers:
     type: cloudflare      # your AI Gateway compatibility endpoint
     base_url: https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway_id>/compat
     api_key: ${CLOUDFLARE_API_TOKEN}
+    headers:              # only for a gateway with authentication on
+      cf-aig-authorization: Bearer ${CF_AIG_TOKEN}
 routes:
   - match: "claude-*"
     targets:
@@ -636,7 +638,7 @@ curl localhost:8080/admin/v1/audit -H "Authorization: Bearer $ADMIN_KEY"
 |---|---|
 | `GET /status` | Version, uptime, store health, the config version served and whether the last reload failed |
 | `GET /keys`, `POST /keys`, `GET/PATCH/DELETE /keys/{name}`, `POST /keys/{name}/rotate` | API keys. A secret is returned once, when the key is made or rotated; the store keeps only its hash. Deleting, disabling, expiring or demoting the last usable admin key is 409 `last_admin`, unless `role_mapping` names an `admin` |
-| `GET/POST /providers`, `GET/PATCH/DELETE /providers/{name}` | Providers. The API key is write-only: reads show `"api_key": {"set": true, "last4": "..."}`. Deleting one a route still uses is 409 `in_use` with the route ids |
+| `GET/POST /providers`, `GET/PATCH/DELETE /providers/{name}` | Providers. The API key and header values are write-only: reads show `"api_key": {"set": true, "last4": "..."}` and `"headers": {"cf-aig-authorization": {"set": true, "last4": "..."}}`. Deleting one a route still uses is 409 `in_use` with the route ids |
 | `GET/POST /routes`, `GET/PATCH/DELETE /routes/{id}` | Routes, tried by `position`, lowest first. A new route without one goes last |
 | `GET/POST /budgets`, `GET/PATCH/DELETE /budgets/{id}` | Budgets: `subject`, `period` (`daily` or `monthly`) and `limit_usd` |
 | `GET/POST /profiles`, `GET/PATCH/DELETE /profiles/{name}` | Limit profiles: `limits` in the shared profile format, the `subjects` bound to it, and whether it is the `default` |
@@ -661,7 +663,7 @@ curl localhost:8080/admin/v1/audit -H "Authorization: Bearer $ADMIN_KEY"
 
 ### Provider keys at rest
 
-A provider key sent to the admin API is sealed with AES-256-GCM before it is stored, and never returned. The 32-byte key for that is `secrets_key` (or `TRANSPONDER_SECRETS_KEY`), written as base64 or 64 hex digits:
+A provider key or header value sent to the admin API is sealed with AES-256-GCM before it is stored, and never returned. The 32-byte key for that is `secrets_key` (or `TRANSPONDER_SECRETS_KEY`), written as base64 or 64 hex digits:
 
 ```shell
 openssl rand -base64 32
@@ -672,16 +674,17 @@ openssl rand -base64 32
 
 - With SQLite and no `secrets_key`, transponder makes one at first start in `transponder.key` next to the database, readable by its owner only. Back it up with the database: without it the stored provider keys cannot be read.
 - With Postgres, set the same `secrets_key` on every replica. Without one, a provider can be added without a key, and one with a key is refused with 400 `secrets_key_missing`.
-- Changing a provider's `type` or `base_url` needs its `api_key` sent again (or `null` to drop it), so a stored key is never sent to a new host by someone who has not seen it.
-- Keys of providers declared in the YAML file stay in the file and are not stored.
+- Changing a provider's `type` or `base_url` needs its `api_key` and `headers` sent again (or `null` to drop them), so a stored key or header is never sent to a new host by someone who has not seen it.
+- Keys and headers of providers declared in the YAML file stay in the file and are not stored.
+- Header values set through the admin API are sealed the same way and kept apart from the key. A version without provider headers still reads the key and sends no headers, so set headers once every replica runs a version that has them. A provider such a version changes loses the headers it had.
 
 To change `secrets_key`, keep the old one readable while the stored keys are sealed again:
 
 1. Set `secrets_key` to the new key and `previous_secrets_key` (`TRANSPONDER_PREVIOUS_SECRETS_KEY`) to the old one on every replica, and restart them. They read keys sealed under either and seal new ones under the new key. With SQLite and a generated key, the old key is the content of `transponder.key`.
-2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads.
+2. Run `transponder secrets rotate --config transponder.yaml` once, with the same settings. It seals every stored provider key and header value again under the new key in one write, with a `rotate` record in the audit log per provider, and every replica reloads. Once headers are stored through the admin API, do not rotate with a version without provider headers: it seals only the keys, and the header values are lost with the old key.
 3. Remove `previous_secrets_key`.
 
-A replica whose key opens none of the stored provider keys keeps serving the config it has and reports the failed reload in `/admin/v1/status`; at start it exits with an error that names the provider.
+A replica whose key opens none of the stored provider keys keeps serving the config it has and reports the failed reload in `/admin/v1/status`; at start it exits with an error that names the provider. A stored header value that opens with no key while its provider's `api_key` does, as after a rotate by an older version, makes only its provider unusable: the rest of the config serves, every call to that provider fails over to the route's next target, and the log names the provider and the header. Drop the lost values with `"headers": null` and set them again.
 
 </details>
 

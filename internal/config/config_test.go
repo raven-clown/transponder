@@ -305,6 +305,9 @@ func TestLoadRejects(t *testing.T) {
 		{name: "request timeout not a duration", body: "settings:\n  request_timeout: soon\n", want: "`soon`"},
 		{name: "unknown type lists the known ones", body: "providers:\n  - {name: b, type: bedrock}\n", want: "known types are anthropic, cerebras, cloudflare, echo, gemini"},
 		{name: "cloudflare without base URL", body: "providers:\n  - {name: cf, type: cloudflare}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf" of type cloudflare needs base_url`},
+		{name: "provider header transponder sets", body: "providers:\n  - {name: cf, type: openai, headers: {Authorization: Bearer x}}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "Authorization" is set by transponder`},
+		{name: "provider header not a token", body: "providers:\n  - {name: cf, type: openai, headers: {'X Title': app}}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "X Title" is not a valid header name`},
+		{name: "provider header value with a newline", body: "providers:\n  - name: cf\n    type: openai\n    headers: {X-Title: \"a\\nInjected: secret\"}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "X-Title": the value may not hold a line break`, hidden: "secret"},
 		{name: "route without match", body: "providers:\n  - {name: a, type: echo}\nroutes:\n  - targets: [{provider: a}]\n", want: "routes[0]"},
 		{name: "providers without routes", body: "providers:\n  - {name: a, type: openai}\n", want: "routes"},
 		{name: "route without targets", body: "routes:\n  - match: x\n", want: `"x"`},
@@ -761,6 +764,8 @@ func TestLoadProvidersAndRoutes(t *testing.T) {
   - name: openai
     type: openai
     api_key: ${OPENAI_KEY}
+    headers:
+      cf-aig-authorization: Bearer ${CF_TOKEN}
   - name: local
     type: ollama
 routes:
@@ -776,11 +781,14 @@ routes:
       - provider: local
         model: llama3.2
 `)
-	c, err := Load(p, []string{"OPENAI_KEY=sk-test"})
+	c, err := Load(p, []string{"OPENAI_KEY=sk-test", "CF_TOKEN=gw"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantProviders := []Provider{{Name: "openai", Type: "openai", APIKey: "sk-test"}, {Name: "local", Type: "ollama"}}
+	wantProviders := []Provider{
+		{Name: "openai", Type: "openai", APIKey: "sk-test", Headers: map[string]string{"cf-aig-authorization": "Bearer gw"}},
+		{Name: "local", Type: "ollama"},
+	}
 	wantRoutes := []Route{
 		{Match: "gpt-*", Targets: []Target{{Provider: "openai"}}},
 		{Match: "local", Params: params.Config{

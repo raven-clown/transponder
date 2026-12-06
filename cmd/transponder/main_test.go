@@ -22,8 +22,10 @@ import (
 	"github.com/raven-clown/transponder/internal/auth"
 	"github.com/raven-clown/transponder/internal/config"
 	"github.com/raven-clown/transponder/internal/limits"
+	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/runtime"
+	"github.com/raven-clown/transponder/internal/schema"
 	"github.com/raven-clown/transponder/internal/store"
 	"github.com/raven-clown/transponder/internal/store/postgres"
 	"github.com/raven-clown/transponder/internal/store/postgres/pgtest"
@@ -539,6 +541,61 @@ func TestBuildRouterVercelBaseURLOverride(t *testing.T) {
 	}
 }
 
+func TestBuildRouterSendsProviderHeaders(t *testing.T) {
+	got := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Cf-Aig-Authorization")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer upstream.Close()
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: upstream.URL, APIKey: "k",
+			Headers: map[string]string{"cf-aig-authorization": "Bearer gw"}}},
+		Routes: []config.Route{{Match: "*", Targets: []config.Target{{Provider: "cf"}}}},
+	}
+	r, err := buildRouter(cfg, providerClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := r.Resolve("gpt-5")
+	resp, err := target.Provider.(provider.Native).Native(t.Context(), &provider.NativeCall{Path: "/chat/completions", Body: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if h := <-got; h != "Bearer gw" {
+		t.Fatalf("cf-aig-authorization = %q", h)
+	}
+}
+
+func TestBuildRouterUnusableProvider(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("an unusable provider reached its backend: %s", r.URL)
+	}))
+	defer upstream.Close()
+	lost := errors.New(`provider "cf" header "cf-aig-authorization": does not open`)
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: upstream.URL, APIKey: "k", Unusable: lost}},
+		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "cf"}}}},
+	}
+	r, err := buildRouter(cfg, providerClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := r.Resolve("gpt-5")
+	_, err = target.Provider.Chat(t.Context(), &schema.ChatRequest{Model: "gpt-5"})
+	var pe *provider.Error
+	if !errors.As(err, &pe) || !pe.Retryable || !errors.Is(err, lost) {
+		t.Fatalf("Chat = %v; want a retryable provider error wrapping the cause", err)
+	}
+
+	var logs bytes.Buffer
+	warnUnusable(slog.New(slog.NewJSONHandler(&logs, nil)), cfg)
+	if !strings.Contains(logs.String(), `"provider":"cf"`) || !strings.Contains(logs.String(), "does not open") {
+		t.Fatalf("logs %s", logs.String())
+	}
+}
+
 func TestBuildRouterLmstudioDefault(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Providers: []config.Provider{{Name: "lmstudio", Type: "lmstudio", APIKey: "k"}},
@@ -822,6 +879,69 @@ func TestServeWithOpenAIProvider(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Usage-Cost-USD") != "0.000450" {
 		t.Fatalf("status %d, headers %v", resp.StatusCode, resp.Header)
+	}
+}
+
+// TestServeSendsProviderHeaders goes through serve, where providers are built from the store
+// after SyncFile, so a header the file declares must survive that trip without being stored.
+func TestServeSendsProviderHeaders(t *testing.T) {
+	const token = "Bearer gateway-secret-9876"
+	got := make(chan string, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Cf-Aig-Authorization")
+		_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer up.Close()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "t.db")
+	cfg := &config.Bootstrap{
+		Store:    config.Store{SQLite: dbPath},
+		LogLevel: "info",
+		Providers: []config.Provider{{Name: "cf", Type: "cloudflare", BaseURL: up.URL, APIKey: "sk-test",
+			Headers: map[string]string{"cf-aig-authorization": token}}},
+		Routes: []config.Route{{Match: "*", Targets: []config.Target{{Provider: "cf"}}}},
+	}
+	key, stop := startServe(t, cfg, ln)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+ln.Addr().String()+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if h := <-got; h != token {
+		t.Fatalf("cf-aig-authorization = %q", h)
+	}
+	stop()
+
+	db, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	it, err := db.ConfigItem(context.Background(), store.DefaultOrg, "providers", "cf")
+	if err != nil || it.Secret != "" || it.SecretHeaders != "" || !strings.Contains(string(it.Body), "cf-aig-authorization") || strings.Contains(string(it.Body), "gateway-secret") {
+		t.Fatalf("stored %+v, %v", it, err)
+	}
+	recs, err := db.ListAudit(context.Background(), store.AuditQuery{OrgID: store.DefaultOrg, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if strings.Contains(string(r.Diff), "gateway-secret") {
+			t.Fatalf("an audit diff holds the header value: %s", r.Diff)
+		}
 	}
 }
 

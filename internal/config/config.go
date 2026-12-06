@@ -24,6 +24,7 @@ import (
 
 	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/params"
+	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/router"
 )
@@ -252,6 +253,12 @@ type Provider struct {
 	Type    string `yaml:"type"`
 	BaseURL string `yaml:"base_url"`
 	APIKey  string `yaml:"api_key"`
+	// Headers are sent on every call to the provider, such as a gateway's own token.
+	Headers map[string]string `yaml:"headers"`
+	// Unusable is set by the runtime config when a stored header value opens with no key while
+	// the provider's key does, so
+	// every call to this provider fails with it while the rest of the config keeps serving.
+	Unusable error `yaml:"-"`
 }
 
 // Route sends the models matching Match to its targets.
@@ -692,6 +699,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			if u, err := url.Parse(p.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return fmt.Errorf("config: provider %q: base_url must be an http or https URL", p.Name)
 			}
+		}
+		if err := provider.CheckHeaders(p.Headers); err != nil {
+			return fmt.Errorf("config: provider %q: %w", p.Name, err)
 		}
 		names[p.Name] = true
 	}

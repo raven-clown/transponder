@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/raven-clown/transponder/internal/provider"
 	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/secrets"
 	"github.com/raven-clown/transponder/internal/store"
@@ -19,10 +21,11 @@ type secretJSON struct {
 }
 
 type providerJSON struct {
-	Name    string     `json:"name"`
-	Type    string     `json:"type"`
-	BaseURL string     `json:"base_url"`
-	APIKey  secretJSON `json:"api_key"`
+	Name    string                `json:"name"`
+	Type    string                `json:"type"`
+	BaseURL string                `json:"base_url"`
+	APIKey  secretJSON            `json:"api_key"`
+	Headers map[string]secretJSON `json:"headers"`
 	metaJSON
 }
 
@@ -38,26 +41,33 @@ func viewProvider(it store.ConfigItem) (any, error) {
 	if err := json.Unmarshal(it.Body, &b); err != nil {
 		return nil, err
 	}
+	headers := make(map[string]secretJSON, len(b.Headers))
+	for name, l4 := range b.Headers {
+		headers[name] = secretJSON{Set: true, Last4: l4}
+	}
 	return providerJSON{
 		Name:     it.ID,
 		Type:     b.Type,
 		BaseURL:  b.BaseURL,
 		APIKey:   secretJSON{Set: b.KeySet || b.KeyLast4 != "", Last4: b.KeyLast4},
+		Headers:  headers,
 		metaJSON: metaOf(it),
 	}, nil
 }
 
 type providerCreate struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
+	Name    string          `json:"name"`
+	Type    string          `json:"type"`
+	BaseURL string          `json:"base_url"`
+	APIKey  string          `json:"api_key"`
+	Headers json.RawMessage `json:"headers"`
 }
 
 type providerPatch struct {
 	Type    *string         `json:"type"`
 	BaseURL *string         `json:"base_url"`
 	APIKey  json.RawMessage `json:"api_key"`
+	Headers json.RawMessage `json:"headers"`
 }
 
 func (h *handler) providerSpec() *itemSpec {
@@ -72,9 +82,20 @@ func (h *handler) providerSpec() *itemSpec {
 			if !namePattern.MatchString(body.Name) {
 				return store.ConfigItem{}, invalid("name", "name must be 1 to 64 letters, digits, dots, dashes or underscores")
 			}
+			headers, err := parseHeaders(body.Headers, false)
+			if err != nil {
+				return store.ConfigItem{}, err
+			}
 			it := store.ConfigItem{ID: body.Name}
 			b := providerItem{providerBody: providerBody{Type: body.Type, BaseURL: body.BaseURL}}
-			if err := h.setProviderKey(&it, &b, body.APIKey); err != nil {
+			var sp sealedProvider
+			if err := h.setProviderKey(it.ID, &sp, &b, body.APIKey); err != nil {
+				return it, err
+			}
+			if err := h.setProviderHeaders(it.ID, &sp, &b, headers); err != nil {
+				return it, err
+			}
+			if it.Secret, it.SecretHeaders, err = sp.encode(); err != nil {
 				return it, err
 			}
 			return it, putProvider(&it, b)
@@ -88,10 +109,17 @@ func (h *handler) providerSpec() *itemSpec {
 			if err := json.Unmarshal(it.Body, &b); err != nil {
 				return err
 			}
+			sp, err := parseSealed(*it)
+			if err != nil {
+				return err
+			}
 			moved := (body.Type != nil && *body.Type != b.Type) || (body.BaseURL != nil && *body.BaseURL != b.BaseURL)
 			// Otherwise a stored key could be sent to a new host by someone who never saw it.
-			if moved && it.Secret != "" && body.APIKey == nil {
+			if moved && sp.APIKey != "" && body.APIKey == nil {
 				return invalid("api_key", "send api_key again, or null to drop it, when type or base_url changes")
+			}
+			if moved && len(b.Headers) > 0 && body.Headers == nil {
+				return invalid("headers", "send headers again, or null to drop them, when type or base_url changes")
 			}
 			if body.Type != nil {
 				b.Type = *body.Type
@@ -104,9 +132,25 @@ func (h *handler) providerSpec() *itemSpec {
 				if err := json.Unmarshal(body.APIKey, &key); err != nil {
 					return invalid("api_key", "api_key must be a string, or null to remove it")
 				}
-				if err := h.setProviderKey(it, &b, deref(key)); err != nil {
+				if err := h.setProviderKey(it.ID, &sp, &b, deref(key)); err != nil {
 					return err
 				}
+			}
+			if body.Headers != nil {
+				headers, err := parseHeaders(body.Headers, true)
+				if err != nil {
+					return err
+				}
+				// On a move the headers sent are all the provider keeps, as with api_key.
+				if moved || headers == nil {
+					b.Headers, sp.Headers = nil, nil
+				}
+				if err := h.setProviderHeaders(it.ID, &sp, &b, headers); err != nil {
+					return err
+				}
+			}
+			if it.Secret, it.SecretHeaders, err = sp.encode(); err != nil {
+				return err
 			}
 			return putProvider(it, b)
 		},
@@ -124,22 +168,96 @@ func (h *handler) providerSpec() *itemSpec {
 	}
 }
 
-// setProviderKey seals key into it, or removes the key when key is empty.
-func (h *handler) setProviderKey(it *store.ConfigItem, b *providerItem, key string) error {
+// parseHeaders reads the headers of a request: an object of header name to string, where in
+// a patch null removes a header, and null for the whole field removes them all, given back as
+// a nil map. A name given twice whatever its case, and a header CheckHeaders refuses, are
+// errors naming the header but never its value.
+func parseHeaders(raw json.RawMessage, patch bool) (map[string]*string, error) {
+	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
+	var in map[string]*string
+	if err := json.Unmarshal(raw, &in); err != nil {
+		if patch {
+			return nil, invalid("headers", "headers must be an object of header name to a string, or null to remove one")
+		}
+		return nil, invalid("headers", "headers must be an object of header name to a string")
+	}
+	set := map[string]string{}
+	seen := map[string]string{}
+	for name, v := range in {
+		canon := http.CanonicalHeaderKey(name)
+		if other, ok := seen[canon]; ok {
+			return nil, invalid("headers", "header %q is given twice, as %q and %q", canon, other, name)
+		}
+		seen[canon] = name
+		switch {
+		case v != nil:
+			set[name] = *v
+		case !patch:
+			return nil, invalid("headers", "header %q must be a string", name)
+		}
+	}
+	if err := provider.CheckHeaders(set); err != nil {
+		return nil, invalid("headers", "%s", err.Error())
+	}
+	if in == nil {
+		in = map[string]*string{}
+	}
+	return in, nil
+}
+
+// setProviderKey seals key into sp, or removes the key when key is empty.
+func (h *handler) setProviderKey(id string, sp *sealedProvider, b *providerItem, key string) error {
 	if key == "" {
-		it.Secret, b.KeyLast4, b.KeySet = "", "", false
+		sp.APIKey, b.KeyLast4, b.KeySet = "", "", false
 		return nil
 	}
-	sealed, err := h.d.Secrets.Seal(key, secretContext(it.ID))
-	if errors.Is(err, secrets.ErrNoKey) {
-		return &apiError{status: http.StatusBadRequest, code: "secrets_key_missing", field: "api_key",
-			message: "provider keys are stored encrypted, and no secrets_key is set; set secrets_key or TRANSPONDER_SECRETS_KEY to the same value on every replica"}
-	}
+	sealed, err := h.seal(key, secretContext(id), "api_key")
 	if err != nil {
 		return err
 	}
-	it.Secret, b.KeyLast4, b.KeySet = sealed, last4(key), true
+	sp.APIKey, b.KeyLast4, b.KeySet = sealed, last4(key), true
 	return nil
+}
+
+// setProviderHeaders seals each header of headers into sp, replacing a stored one of the same
+// name whatever its case, and removes those whose value is nil.
+func (h *handler) setProviderHeaders(id string, sp *sealedProvider, b *providerItem, headers map[string]*string) error {
+	for name, v := range headers {
+		canon := http.CanonicalHeaderKey(name)
+		for stored := range b.Headers {
+			if http.CanonicalHeaderKey(stored) == canon {
+				delete(b.Headers, stored)
+				delete(sp.Headers, stored)
+			}
+		}
+		if v == nil {
+			continue
+		}
+		sealed, err := h.seal(*v, headerContext(id, name), "headers")
+		if err != nil {
+			return err
+		}
+		if b.Headers == nil {
+			b.Headers = map[string]string{}
+		}
+		if sp.Headers == nil {
+			sp.Headers = map[string]string{}
+		}
+		b.Headers[name], sp.Headers[name] = headerValueLast4(*v), sealed
+	}
+	return nil
+}
+
+// seal seals a provider secret, with an answer that says what to set when there is no key.
+func (h *handler) seal(plain, context, field string) (string, error) {
+	sealed, err := h.d.Secrets.Seal(plain, context)
+	if errors.Is(err, secrets.ErrNoKey) {
+		return "", &apiError{status: http.StatusBadRequest, code: "secrets_key_missing", field: field,
+			message: "provider keys and headers are stored encrypted, and no secrets_key is set; set secrets_key or TRANSPONDER_SECRETS_KEY to the same value on every replica"}
+	}
+	return sealed, err
 }
 
 // putProvider checks b and stores it as the item's body.
