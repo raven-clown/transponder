@@ -1153,7 +1153,7 @@ components:
         max_concurrency:
           type: integer
           minimum: 0
-          description: The most attempts that may run on this provider and model at once on each replica. A call that finds it full moves on to the next target. Left out or 0 means no cap.
+          description: The most attempts that may run on this provider and model at once on each replica. A call that finds it full moves on to the next target. Left out or 0 means no cap. Every route that names the same provider and model must give it the same cap, or the write is refused with invalid_config.
 
     ParamBound:
       type: object
@@ -1204,7 +1204,7 @@ components:
 
     QueueTimeout:
       type: string
-      description: How long a call waits for a slot when every target of the route is at its max_concurrency, as a Go duration such as `20s`, at most `settings.request_timeout`. Left out or `0s` answers 429 `upstream_busy` at once. Written in any spelling Go reads, it is stored and shown in Go's own, so `20000ms` reads back as `20s`.
+      description: How long a call waits for a slot when every target of the route is at its max_concurrency, as a Go duration such as `20s`. The call's own `settings.request_timeout` also ends the wait, with the same answer. Left out or `0s` answers 429 `upstream_busy` at once. Written in any spelling Go reads, it is stored and shown in Go's own, so `20000ms` reads back as `20s`.
 
     RouteCreate:
       type: object
