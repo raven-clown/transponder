@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Added
 
 - With the limit counters in Postgres (`limits.store: sql`, the default with `store.postgres`), the replicas share each target's `max_concurrency`: three replicas with `max_concurrency: 16` send a server at most 16 calls at once, not 48. A cap makes the shared counters even with no budget or profile. A call queued for a full target asks again every 250 ms and at once when a slot is given back on its replica, so queued calls are not served in order across replicas. While Postgres cannot be reached, `limits.on_store_error: local` gives each replica its share of the cap, and with `deny` a capped target is skipped: a target with no cap still serves the call, and a call with none left gets 503 `overloaded` and `Retry-After: 1`. A replica that dies holding slots leaves them counted for up to 30 seconds. With SQLite or `limits.store: memory`, each replica counts its own slots as before. The shared cap holds once every replica runs this version: during a rolling upgrade from one that counts caps on each replica, a server can see the shared cap plus one full cap for each older replica (#249).
@@ -313,7 +315,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A built-in price table for OpenAI models, so `X-Usage-Cost-USD` and the usage records carry real cost. Unpriced models are served at zero cost and logged as `unpriced`.
 - Usage headers on error responses too, at zero.
 
-[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/raven-clown/transponder/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/raven-clown/transponder/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/raven-clown/transponder/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/raven-clown/transponder/compare/v0.3.1...v0.3.2
