@@ -484,6 +484,10 @@ A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/m
 
 [docs/self-hosting.md](docs/self-hosting.md) puts these together for a pool of your own servers, with caps, a queue, route params, keys for each person and two replicas.
 
+The [demo](demo/README.md#a-pool-of-two-servers) runs such a pool of two fake servers with `max_concurrency`, a queue and health checks, and its dashboard shows the calls running on each server, the calls waiting for a slot and the servers that are down:
+
+<a href="demo/README.md#a-pool-of-two-servers"><img src="demo/pool.jpg" alt="The pool panels of the demo dashboard: attempts running on gpu-fast, gpu-slow and the cloud fallback, the health checks of both servers with gpu-slow down for a while, calls waiting for a slot and how long they waited." width="100%"></a>
+
 ### Images
 
 Chat requests can carry images on both endpoints: `image_url` parts on `/v1/chat/completions`, as a URL or a `data:image/...;base64,` URL, and image blocks on `/v1/messages`, as a `url` or `base64` source. Text and images reach the provider in the order they were sent.

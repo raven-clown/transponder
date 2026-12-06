@@ -45,7 +45,8 @@ func runUpstream(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stdout, "upstream: listening on %s, failing %.0f%% of calls\n", ln.Addr(), *failRate*100)
+	_, _ = fmt.Fprintf(stdout, "upstream: listening on %s, answering in %s to %s, failing %.0f%% of calls\n",
+		ln.Addr(), *minLatency, *maxLatency, *failRate*100)
 	return serveUntilDone(ctx, ln, u.handler())
 }
 
@@ -72,6 +73,13 @@ func (u *upstream) handler() http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", u.chat)
 	mux.HandleFunc("POST /v1/responses", u.responses)
 	mux.HandleFunc("POST /v1/embeddings", u.embeddings)
+	// What the gateway's health checks probe, as on a vLLM server.
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"object": "list",
+			"data":   []any{map[string]any{"id": "demo", "object": "model", "owned_by": "demo"}},
+		})
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return mux
 }
