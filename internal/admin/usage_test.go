@@ -115,14 +115,20 @@ func TestUsageReadsInBatches(t *testing.T) {
 
 func TestUsageInvalid(t *testing.T) {
 	e := newEnv(t)
-	for _, tt := range []struct{ query, field string }{
-		{"group_by=color", "group_by"},
-		{"from=yesterday", "from"},
-		{"to=2026-13-01", "to"},
-		{"from=2026-11-02&to=2026-11-01", "to"},
-		{"limit=1000", "limit"},
+	for _, tt := range []struct{ query, field, message string }{
+		{"group_by=color", "group_by", ""},
+		{"from=yesterday", "from", ""},
+		{"to=2026-13-01", "to", ""},
+		{"from=2026-11-02&to=2026-11-01", "to", "to must be after from"},
+		{"from=2026-11-21", "from", "from must be before now when to is not given"},
+		{"from=2026-11-20T12:00:00Z", "from", "from must be before now when to is not given"},
+		{"limit=1000", "limit", ""},
 	} {
-		wantError(t, e.do(auth.RoleViewer, http.MethodGet, "/usage?"+tt.query, nil), http.StatusBadRequest, "invalid", tt.field)
+		rec := e.do(auth.RoleViewer, http.MethodGet, "/usage?"+tt.query, nil)
+		wantError(t, rec, http.StatusBadRequest, "invalid", tt.field)
+		if got := decodeBody(t, rec)["error"].(map[string]any)["message"]; tt.message != "" && got != tt.message {
+			t.Fatalf("%s: message %q, want %q", tt.query, got, tt.message)
+		}
 	}
 }
 

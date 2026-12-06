@@ -91,6 +91,7 @@ func readRange(q url.Values, now time.Time) (from, to time.Time, err error) {
 	if to, err = readTime(q, "to"); err != nil {
 		return
 	}
+	sentTo := !to.IsZero()
 	if !now.IsZero() {
 		n := now.UTC()
 		if from.IsZero() {
@@ -101,6 +102,9 @@ func readRange(q url.Values, now time.Time) (from, to time.Time, err error) {
 		}
 	}
 	if !from.IsZero() && !to.IsZero() && !to.After(from) {
+		if !sentTo {
+			return from, to, invalid("from", "from must be before now when to is not given")
+		}
 		return from, to, invalid("to", "to must be after from")
 	}
 	return from, to, nil

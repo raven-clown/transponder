@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /admin/v1/usage` with only a `from` that is not before now answers 400 naming `from`, "from must be before now when to is not given", instead of naming `to`, which the caller never sent (#306).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
