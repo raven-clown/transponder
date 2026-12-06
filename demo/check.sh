@@ -96,14 +96,14 @@ pool_call() {
 
 # Stop gpu-slow, and start it again however this script ends, so the demo goes on as before.
 trap 'docker compose start gpu-slow >/dev/null 2>&1 || true' EXIT
-docker compose stop gpu-slow >/dev/null
+docker compose stop gpu-slow >/dev/null 2>&1 || { echo "FAILED: docker compose stop gpu-slow" >&2; exit 1; }
 echo "ok: gpu-slow stopped"
 wait_for 60 "the health checks find gpu-slow down" upstream_up gpu-slow 0
 for i in 1 2 3 4 5; do
   pool_call || { echo "FAILED: call $i to local-pool with gpu-slow down" >&2; exit 1; }
 done
 echo "ok: calls to local-pool succeed on the rest of the pool with gpu-slow down"
-docker compose start gpu-slow >/dev/null
+docker compose start gpu-slow >/dev/null 2>&1 || { echo "FAILED: docker compose start gpu-slow" >&2; exit 1; }
 trap - EXIT
 wait_for 60 "the health checks find gpu-slow up again" upstream_up gpu-slow 1
 
