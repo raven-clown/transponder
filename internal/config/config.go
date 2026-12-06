@@ -272,6 +272,10 @@ type HealthCheck struct {
 	Interval time.Duration `yaml:"interval"`
 	// Path is joined to base_url. Empty means /models.
 	Path string `yaml:"path"`
+	// DownAfter is how many failed probes in a row mark the provider down, 2 when nil.
+	DownAfter *int `yaml:"down_after"`
+	// UpAfter is how many passed probes in a row mark it up again, 1 when nil.
+	UpAfter *int `yaml:"up_after"`
 }
 
 // minProbeInterval keeps probes from becoming load on the provider.
@@ -288,6 +292,12 @@ func checkHealthCheck(p Provider) error {
 	}
 	if h.Path != "" && !strings.HasPrefix(h.Path, "/") {
 		return fmt.Errorf("config: provider %q: health_check.path must start with /", p.Name)
+	}
+	if h.DownAfter != nil && *h.DownAfter < 1 {
+		return fmt.Errorf("config: provider %q: health_check.down_after must be at least 1", p.Name)
+	}
+	if h.UpAfter != nil && *h.UpAfter < 1 {
+		return fmt.Errorf("config: provider %q: health_check.up_after must be at least 1", p.Name)
 	}
 	return nil
 }
