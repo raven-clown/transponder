@@ -235,30 +235,44 @@ func TestQueuedAttemptFails(t *testing.T) {
 }
 
 // A full target that is failing, in cooldown or found down, frees its slots fastest, since
-// its attempts fail. A queued call must not be fed to it while a healthy target is full too.
+// its attempts fail. A queued call must not be fed to it while a healthy target is full too,
+// but once the healthy ones have failed it waits for it, as a plan tries it last.
 func TestQueueSkipsFailingTarget(t *testing.T) {
-	a := countedUpstream(t, status(503, "down"))
-	b := countedUpstream(t, status(200, okChat))
-	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
-	routes[0].QueueTimeout = time.Minute
-	r := router.New(routes)
-	r.SetCooldown(1, time.Minute, time.Now)
-	p, _ := r.Plan("m")
-	r.Report(p.Targets[0], false)
-	p, _ = r.Plan("m")
-	if p.Targets[0].Provider.Name() != "b" {
-		t.Fatalf("a in cooldown was not put last: %s first", p.Targets[0].Provider.Name())
-	}
-	releaseB, _, _ := r.Take(t.Context(), p.Targets[0])
-	releaseA, _, _ := r.Take(t.Context(), p.Targets[1])
-	e := setupMetered(t, nil, withRouter(r))
-	done := make(chan int)
-	go func() { done <- e.chat(t, ping).Code }()
-	waitQueued(t, e)
-	releaseA()
-	releaseB()
-	if code := <-done; code != http.StatusOK || a.calls.Load() != 0 || b.calls.Load() != 1 {
-		t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+	for _, tt := range []struct {
+		name    string
+		statusA int
+		statusB int
+		callsA  int64
+		callsB  int64
+	}{
+		{name: "the healthy one serves", statusA: 503, statusB: 200, callsA: 0, callsB: 1},
+		{name: "the failing one after the healthy one fails", statusA: 200, statusB: 503, callsA: 1, callsB: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := countedUpstream(t, status(tt.statusA, okChat))
+			b := countedUpstream(t, status(tt.statusB, okChat))
+			routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+			routes[0].QueueTimeout = time.Minute
+			r := router.New(routes)
+			r.SetCooldown(1, time.Minute, time.Now)
+			p, _ := r.Plan("m")
+			r.Report(p.Targets[0], false)
+			p, _ = r.Plan("m")
+			if p.Targets[0].Provider.Name() != "b" {
+				t.Fatalf("a in cooldown was not put last: %s first", p.Targets[0].Provider.Name())
+			}
+			releaseB, _, _ := r.Take(t.Context(), p.Targets[0])
+			releaseA, _, _ := r.Take(t.Context(), p.Targets[1])
+			e := setupMetered(t, nil, withRouter(r))
+			done := make(chan int)
+			go func() { done <- e.chat(t, ping).Code }()
+			waitQueued(t, e)
+			releaseA()
+			releaseB()
+			if code := <-done; code != http.StatusOK || a.calls.Load() != tt.callsA || b.calls.Load() != tt.callsB {
+				t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+			}
+		})
 	}
 }
 

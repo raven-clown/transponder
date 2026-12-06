@@ -283,7 +283,6 @@ func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemp
 // the attempt on the first to free one. An attempt that fails sends the call back to wait for
 // the targets it has not tried, in the time left. busy says no slot came in time.
 func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []int, attempt func() error) (answered, busy bool) {
-	full, fullAt = healthyFirst(full, fullAt)
 	m, route := g.d.Metrics, c.plan.Route
 	until := g.d.Now().Add(c.plan.QueueTimeout)
 	for {
@@ -293,7 +292,7 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 		}
 		began := g.d.Now()
 		m.Queued(route, 1)
-		t, release, err := c.router.Wait(c.r.Context(), full, until.Sub(began))
+		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
 		m.Queued(route, -1)
 		if err != nil {
 			return false, true
@@ -329,18 +328,18 @@ func canTake(s *runState, full []router.Resolved, fullAt []int) ([]router.Resolv
 
 // healthyFirst leaves out the full targets in cooldown or found down while any other is full:
 // their attempts fail fast, so they free slots first, and a queued call would be fed to them.
-func healthyFirst(full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
+// Once the healthy ones are used up they are waited for, as a plan tries them last.
+func healthyFirst(full []router.Resolved) []router.Resolved {
 	var keep []router.Resolved
-	var keepAt []int
-	for k, t := range full {
+	for _, t := range full {
 		if !t.Failing {
-			keep, keepAt = append(keep, t), append(keepAt, fullAt[k])
+			keep = append(keep, t)
 		}
 	}
 	if len(keep) == 0 {
-		return full, fullAt
+		return full
 	}
-	return keep, keepAt
+	return keep
 }
 
 // attemptOn runs attempt on t, target i of the plan, counted as running for the least-busy
