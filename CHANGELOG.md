@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- `transponder_queue_wait_seconds{route}` counts every wait for a slot, including one that ends with no slot: 429 `upstream_busy` at `queue_timeout`, the request deadline, or a caller who leaves. Before, only waits that got a slot were counted, so under overload the histogram looked better than the pool was (#303).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

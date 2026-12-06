@@ -71,7 +71,7 @@ func NewMetrics(version string) *Metrics {
 			"Calls on this replica waiting for a slot because every target of their route is at its max_concurrency, by route.",
 			"route"),
 		queueWait: r.Histogram("transponder_queue_wait_seconds",
-			"Time a call waited for a slot before a target took it, by route. Calls that gave up are not counted.",
+			"Time a call waited for a slot, by route, whether a target took it or the wait ended without one.",
 			durationBuckets, "route"),
 		upstreamUp: r.Gauge("transponder_upstream_up",
 			"1 while a provider's health checks pass and 0 once two in a row have failed, for providers with a health check only.",
