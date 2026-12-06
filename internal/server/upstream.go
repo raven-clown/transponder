@@ -20,10 +20,15 @@ import (
 
 // nativeTarget returns the target as a Native adapter when it speaks the caller's dialect.
 func nativeTarget(c *call, dialect string) (provider.Native, bool) {
-	if c.resolved.Provider.Dialect() != dialect {
+	return nativeOf(c.resolved.Provider, dialect)
+}
+
+// nativeOf returns p as a provider the body can be passed to unchanged, if it speaks dialect.
+func nativeOf(p provider.Provider, dialect string) (provider.Native, bool) {
+	if p.Dialect() != dialect {
 		return nil, false
 	}
-	n, ok := c.resolved.Provider.(provider.Native)
+	n, ok := p.(provider.Native)
 	return n, ok
 }
 

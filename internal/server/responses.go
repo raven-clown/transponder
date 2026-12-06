@@ -60,17 +60,20 @@ func (g *gateway) responses(w http.ResponseWriter, r *http.Request) {
 	if out, _ := c.ticket.Caps(); out > 0 {
 		c.body = capResponses(c.body, out)
 	}
+	notNative := func() error {
+		return failed(provider.CannotCarry(&schema.ContentError{Reason: "the Responses API is only passed through to providers that speak the OpenAI API"}), false)
+	}
 	c.refuses = func(t router.Resolved) error {
-		if _, native := t.Provider.(provider.Native); native && t.Provider.Dialect() == "openai" {
+		if _, native := nativeOf(t.Provider, "openai"); native {
 			return nil
 		}
-		return failed(provider.CannotCarry(&schema.ContentError{Reason: "the Responses API is only passed through to providers that speak the OpenAI API"}), false)
+		return notNative()
 	}
 	g.run(c, func() error {
 		n, native := nativeTarget(c, "openai")
 		switch {
 		case !native:
-			return c.refuses(c.resolved)
+			return notNative()
 		case peek.Stream:
 			return g.responsesStream(c, n)
 		default:
