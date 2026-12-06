@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
@@ -592,6 +593,59 @@ func TestSlotReleasedOnEveryExit(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
+		})
+	}
+}
+
+// downSlots is a shared slot store that refuses the first refusals asks and then fails, as
+// one that goes down while a call waits.
+type downSlots struct{ refusals atomic.Int64 }
+
+func (d *downSlots) Acquire(context.Context, string, int64) (bool, func(), error) {
+	if d.refusals.Add(-1) >= 0 {
+		return false, func() {}, nil
+	}
+	return false, func() {}, limits.ErrStore
+}
+
+// When the shared slot store fails and on_store_error is deny, the call is refused as
+// overloaded, the answer a limit the store cannot check gets, and no provider is called.
+func TestSlotStoreDown(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		refusals int64
+		queue    time.Duration
+	}{
+		// The call does not move on to b: the store is down for every capped target, and
+		// deny refuses calls while it is.
+		{"on take", 0, 0},
+		{"while queued", 1, time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := countedUpstream(t, status(200, okChat))
+			b := countedUpstream(t, status(200, okChat))
+			targets := []router.Target{oneSlot(oaTarget("a", "", a))}
+			if tt.refusals == 0 {
+				targets = append(targets, oaTarget("b", "", b))
+			}
+			routes := route("m", targets...)
+			routes[0].QueueTimeout = tt.queue
+			r := router.New(routes)
+			store := &downSlots{}
+			store.refusals.Store(tt.refusals)
+			r.SetSlotStore(store)
+			e := setupMetered(t, nil, withRouter(r))
+			rec := e.chat(t, ping)
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+				t.Fatalf("status %d, Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+			}
+			if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "overloaded" {
+				t.Fatalf("error code %q: %s", code, rec.Body)
+			}
+			if a.calls.Load()+b.calls.Load() != 0 {
+				t.Fatal("a provider was called")
+			}
+			wantMetrics(t, e.scrape(t), `transponder_limited_total{reason="overloaded"} 1`)
 		})
 	}
 }

@@ -150,7 +150,16 @@ func (g *gateway) run(c *call, attempt func() error) {
 				continue
 			}
 		}
-		release, ok, _ := c.router.Take(ctx, t)
+		release, ok, err := c.router.Take(ctx, t)
+		if err != nil {
+			// The shared slot store failed under on_store_error: deny, and it would fail
+			// the next capped target too.
+			if i == 0 {
+				c.unclaim()
+			}
+			s.slotErr, full = err, nil
+			break
+		}
 		if !ok {
 			if i == 0 {
 				// The call was counted on its first target when it was planned; it is not
@@ -178,6 +187,8 @@ func (g *gateway) run(c *call, attempt func() error) {
 		s.busy = busy
 	}
 	switch {
+	case s.slotErr != nil:
+		g.overloaded(c, s.slotErr)
 	case s.upstream != nil:
 		// An outage outranks a target that could not take the request or was full, and the
 		// answer names the target that had it, not one that was skipped after it.
@@ -207,6 +218,8 @@ type runState struct {
 	retryBy     time.Time
 	// busy says the call waited for a slot and none came.
 	busy bool
+	// slotErr is the shared slot store's failure, which ends the call.
+	slotErr error
 	// last says the attempt running is the call's last, so a failure moves on to nothing.
 	last bool
 	// left holds the targets the call left since its last attempt, counted as fallbacks only
@@ -307,6 +320,10 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
 		m.Queued(route, -1)
 		if err != nil {
+			if !errors.Is(err, router.ErrBusy) && c.r.Context().Err() == nil {
+				s.slotErr = err
+				return false, false
+			}
 			return false, true
 		}
 		m.QueueWait(route, g.d.Now().Sub(began))
@@ -454,6 +471,22 @@ func (g *gateway) busy(c *call) {
 	c.fail(c.w, http.StatusTooManyRequests, "rate_limit_error", "upstream_busy", "",
 		"every provider for this model is at its concurrency limit; retry after 1 second")
 	c.rec.Status = http.StatusTooManyRequests
+	g.recordCall(ctx, c)
+}
+
+// overloaded answers a call whose slot could not be counted because the shared store failed,
+// as a limit the store cannot check is answered.
+func (g *gateway) overloaded(c *call, err error) {
+	ctx := c.r.Context()
+	if g.callerLeft(c) {
+		return
+	}
+	g.d.Metrics.Limited("overloaded")
+	g.d.Logger.WarnContext(ctx, "the shared concurrency slots cannot be counted", "route", c.plan.Route, "err", err)
+	c.w.Header().Set("Retry-After", "1")
+	c.fail(c.w, http.StatusServiceUnavailable, "server_error", "overloaded", "",
+		"the concurrency limits cannot be checked right now; retry shortly")
+	c.rec.Status = http.StatusServiceUnavailable
 	g.recordCall(ctx, c)
 }
 
