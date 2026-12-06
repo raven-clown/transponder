@@ -42,6 +42,9 @@ type Estimate struct {
 	CostNUSD     int64
 	// Price, when set, prices the estimate once the output cap is applied, and replaces CostNUSD.
 	Price func(inputTokens, outputTokens int64) int64
+	// Free is set when every target the call may use is free, so it records no cost and no
+	// budget applies. A cost of 0 alone is not enough: a paid model with no price has one too.
+	Free bool
 }
 
 // Denied says why a call may not run.
@@ -113,9 +116,6 @@ type reservation struct {
 	usd    bool
 	// fallback is set when a Failover counted it locally; it is settled there.
 	fallback bool
-	// unchecked is set when nothing was reserved, so no store holds it and any cost is added
-	// wherever the store counts now.
-	unchecked bool
 }
 
 type rateTaken struct {
@@ -203,13 +203,11 @@ func (l *Limiter) Admit(ctx context.Context, c Caller, est Estimate) (*Ticket, *
 	for _, ch := range checks {
 		amount := tokens
 		if ch.usd {
-			amount = est.CostNUSD
-			if amount == 0 {
-				// A budget limits spending, so a call that costs nothing passes even a spent one.
-				// It still settles, in case it costs something after all.
-				t.allowances = append(t.allowances, reservation{key: ch.key, window: ch.window, usd: true, unchecked: true})
+			if est.Free {
+				// A budget limits spending, so a call to free targets passes even a spent one.
 				continue
 			}
+			amount = est.CostNUSD
 		}
 		r, err := l.store.Add(ctx, ch.key, amount, ch.limit, ch.window, now)
 		if err != nil {
@@ -225,7 +223,7 @@ func (l *Limiter) Admit(ctx context.Context, c Caller, est Estimate) (*Ticket, *
 			return nil, &Denied{Status: http.StatusPaymentRequired, Code: "quota_exceeded", Subject: ch.subject, Reset: r.Reset,
 				Message: fmt.Sprintf("the %s token allowance of %d for %s is spent, resets %s", ch.window, ch.limit, ch.subject, r.Reset.Format(time.RFC3339))}
 		}
-		t.allowances = append(t.allowances, reservation{key: ch.key, window: ch.window, amount: amount, usd: ch.usd, fallback: r.Fallback})
+		t.allowances = append(t.allowances, reservation{ch.key, ch.window, amount, ch.usd, r.Fallback})
 	}
 	if hasProfile && p.TokenRate != nil {
 		if d := t.take(ctx, "tokens", "tokr|"+subj, min(tokens, p.TokenRate.N), *p.TokenRate, true, subj); d != nil {
@@ -311,12 +309,6 @@ func (t *Ticket) Settle(tokens, costNUSD int64) {
 		used := tokens
 		if a.usd {
 			used = costNUSD
-		}
-		if a.unchecked {
-			if used > 0 {
-				_ = t.l.store.Adjust(ctx, a.key, used, a.window, t.at)
-			}
-			continue
 		}
 		_ = t.settlerFor(a.fallback).Adjust(ctx, a.key, used-a.amount, a.window, t.at)
 	}

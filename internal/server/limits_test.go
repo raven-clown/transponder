@@ -88,9 +88,7 @@ func (downStore) Acquire(context.Context, string, int64) (bool, func(), error) {
 
 func TestLimitStoreDown(t *testing.T) {
 	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 1e9}}}
-	// A paid route, since a free call needs no budget counter.
-	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, okChat) })
-	routes := []router.Route{openaiRoute("*", "gpt-4o-mini", up)}
+	routes := echoRoutes(echo.New("echo"))
 
 	deny := setupLimitedStore(t, routes, cfg, &limits.Failover{Shared: downStore{}, Local: limits.NewMemoryStore(), Deny: true})
 	res := deny.post(t, ping)
@@ -145,6 +143,20 @@ func TestZeroBudgetPassesFreeRoute(t *testing.T) {
 	res := e.post(t, `{"model":"paid","messages":[{"role":"user","content":"hi"}]}`)
 	if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" {
 		t.Fatalf("paid route: status %d: %s", res.status, res.body)
+	}
+}
+
+// A paid target whose model has no price estimates a cost of 0, and is still refused by a
+// budget of 0: only free targets pass it.
+func TestZeroBudgetRefusesUnpricedPaidRoute(t *testing.T) {
+	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, okChat)
+	})
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 0}}}
+	e := setupLimited(t, []router.Route{openaiRoute("*", "a-model-with-no-price", up)}, cfg)
+	res := e.post(t, ping)
+	if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" {
+		t.Fatalf("status %d: %s", res.status, res.body)
 	}
 }
 

@@ -237,34 +237,31 @@ func TestAdmitWhenTheStoreFails(t *testing.T) {
 			cfg.Profiles = []Profile{profile("p", tt.p)}
 			shared := &brokenStore{MemoryStore: NewMemoryStore(), down: true}
 			l := New(cfg, &Failover{Shared: shared, Local: NewMemoryStore(), Deny: true}, func() time.Time { return t0 })
-			_, d := l.Admit(ctx, alice, Estimate{InputTokens: 10, CostNUSD: 1})
+			_, d := l.Admit(ctx, alice, Estimate{InputTokens: 10})
 			if d == nil || d.Status != http.StatusServiceUnavailable || d.Code != "overloaded" || d.RetryAfter != time.Second {
 				t.Fatalf("denial %+v", d)
 			}
 			shared.down = false
-			if _, d := l.Admit(ctx, alice, Estimate{InputTokens: 10, CostNUSD: 1}); d != nil {
+			if _, d := l.Admit(ctx, alice, Estimate{InputTokens: 10}); d != nil {
 				t.Fatalf("a refused call kept something: %+v", d)
 			}
 		})
 	}
 }
 
-// A free call checks no budget counter, so it passes while the shared store fails, and a cost it
-// turns out to have is counted locally then.
+// A free call checks no budget counter, so it passes while the shared store fails, even under
+// on_store_error: deny.
 func TestFreeCallWhenTheStoreFails(t *testing.T) {
 	cfg := Config{Budgets: []Budget{{Subject: "user:*", Window: Month, LimitNUSD: 1e9}}}
 	shared := &brokenStore{MemoryStore: NewMemoryStore(), down: true}
-	local := NewMemoryStore()
-	l := New(cfg, &Failover{Shared: shared, Local: local, Deny: true}, func() time.Time { return t0 })
-	tk, d := l.Admit(ctx, alice, Estimate{NoOutput: true})
+	l := New(cfg, &Failover{Shared: shared, Local: NewMemoryStore(), Deny: true}, func() time.Time { return t0 })
+	tk, d := l.Admit(ctx, alice, Estimate{NoOutput: true, Free: true})
 	if d != nil {
 		t.Fatalf("denial %+v", d)
 	}
+	tk.Settle(10, 0)
 	tk.Release()
-	l = New(cfg, &Failover{Shared: shared, Local: local}, func() time.Time { return t0 })
-	tk = mustAdmit(t, l, alice, Estimate{NoOutput: true})
-	tk.Settle(0, 7)
-	if u, _ := local.Used(ctx, "usd|user:alice", Month, t0); u != 7 {
-		t.Fatalf("local used %d, want 7", u)
+	if _, d := l.Admit(ctx, alice, Estimate{NoOutput: true}); d == nil || d.Code != "overloaded" {
+		t.Fatalf("an unpriced call to a paid target: %+v", d)
 	}
 }
