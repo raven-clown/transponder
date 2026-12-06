@@ -223,7 +223,28 @@ func (r *Router) KeepHealth(prev *Router) {
 	} else {
 		r.health = prev.health
 	}
-	r.health.newest.Store(r)
+	tab := r.health
+	tab.newest.Store(r)
+	// Calls queued under an old cap get the room the new one makes now, not when a slot
+	// comes back, which a long stream may hold for minutes.
+	tab.mu.Lock()
+	defer tab.mu.Unlock()
+	for key, h := range tab.m {
+		if len(h.waiters) == 0 {
+			continue
+		}
+		n, ok := r.capFor(key.provider, key.model)
+		switch {
+		case !ok:
+		case n <= 0:
+			h.cap = 0
+			for tab.handOn(key, h) {
+				h.slots++
+			}
+		default:
+			tab.setCap(key, h, n)
+		}
+	}
 }
 
 // capOf is the cap t takes its slot under: the one of the newest router sharing r's table,
@@ -235,22 +256,21 @@ func (r *Router) capOf(t Resolved) int {
 	}
 	// A target the newest config no longer has keeps the cap it was planned with, so the
 	// calls still running on it stay capped.
-	if n, ok := newest.capFor(t); ok {
+	if n, ok := newest.capFor(t.Provider.Name(), t.Model); ok {
 		return n
 	}
 	return t.MaxConcurrency
 }
 
-// capFor returns the cap r gives t's provider and model, and whether r has that target at
-// all: a target naming the model, or else one sending the caller's model on the route plan
-// would pick for it.
-func (r *Router) capFor(t Resolved) (int, bool) {
-	name := t.Provider.Name()
-	if n, ok := r.caps[targetKey{name, t.Model}]; ok {
+// capFor returns the cap r gives a provider and model, and whether r has that target at all:
+// a target naming the model, or else one sending the caller's model on the route plan would
+// pick for it.
+func (r *Router) capFor(name, model string) (int, bool) {
+	if n, ok := r.caps[targetKey{name, model}]; ok {
 		return n, true
 	}
 	for i, g := range r.globs {
-		if len(r.routes[i].Targets) == 0 || !g.MatchString(t.Model) {
+		if len(r.routes[i].Targets) == 0 || !g.MatchString(model) {
 			continue
 		}
 		for _, rt := range r.routes[i].Targets {

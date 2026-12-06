@@ -264,7 +264,7 @@ func TestCapFor(t *testing.T) {
 		{"qwen", 3, true},
 		{"other", 0, false},
 	} {
-		n, found := r.capFor(Resolved{Provider: gpu, Model: tt.model})
+		n, found := r.capFor(gpu.Name(), tt.model)
 		if n != tt.want || found != tt.found {
 			t.Errorf("capFor(%q) = %d, %v, want %d, %v", tt.model, n, found, tt.want, tt.found)
 		}
@@ -323,6 +323,36 @@ func TestCapChangeWithCallsQueued(t *testing.T) {
 		second()
 		take(t, r, lowered[0])
 	})
+	// A reload serves the calls queued under the old cap as soon as the new one has room,
+	// without waiting for a slot to come back.
+	for _, tt := range []struct {
+		name   string
+		newCap int
+	}{{"removed by a reload", 0}, {"raised by a reload", 2}} {
+		t.Run(tt.name, func(t *testing.T) {
+			old, targets := capped(t, 1)
+			defer take(t, old, targets[0])()
+			got := make(chan error, 1)
+			go func() {
+				_, release, err := old.Wait(t.Context(), targets, time.Minute)
+				if err == nil {
+					release()
+				}
+				got <- err
+			}()
+			waitForWaiters(t, old, targets[0], 1)
+			next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1"), MaxConcurrency: tt.newCap}}, QueueTimeout: time.Minute}})
+			next.KeepHealth(old)
+			select {
+			case err := <-got:
+				if err != nil {
+					t.Fatalf("Wait = %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the queued call was not served after the reload")
+			}
+		})
+	}
 }
 
 // The slot table stays bounded: a target whose slots are all back and has no waiters leaves
