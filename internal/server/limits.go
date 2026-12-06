@@ -80,7 +80,7 @@ func (c *call) unclaim() {
 // recordCall settles the call's reservations to its real usage and stores the usage record.
 func (g *gateway) recordCall(ctx context.Context, c *call) {
 	beforeAnswer := c.rec.Status >= http.StatusInternalServerError || (c.rec.Status == statusCallerGone && !c.cut)
-	if c.ticket != nil && c.r.Context().Err() != nil && beforeAnswer {
+	if c.ticket != nil && c.inFlight && c.r.Context().Err() != nil && beforeAnswer {
 		// The caller left before the answer; the provider may still have done and billed the work.
 		c.ticket.Keep()
 	}
@@ -132,7 +132,9 @@ func maxField(m map[string]json.RawMessage, fields ...string) int64 {
 // capField lowers a numeric field of the JSON object to limit, setting it when missing or null
 // if setMissing. Every spelling of the field ends up under the exact key.
 func capField(m map[string]json.RawMessage, field string, limit int64, setMissing bool) {
-	lowest, found, present := takeLowest(m, field)
+	// Ollama and llama.cpp read a limit below one as none at all, so only one of 1 or more is a
+	// limit to keep; a spelling below one beside it does not hide it.
+	lowest, found, present := takeLowest(m, field, 1)
 	switch {
 	case found && lowest <= limit:
 		m[field] = json.RawMessage(strconv.FormatInt(lowest, 10))
@@ -141,9 +143,9 @@ func capField(m map[string]json.RawMessage, field string, limit int64, setMissin
 	}
 }
 
-// takeLowest drops every spelling of field but the exact one and returns the lowest number
-// among them, whether one could be read, and whether any was not null.
-func takeLowest(m map[string]json.RawMessage, field string) (lowest int64, found, present bool) {
+// takeLowest drops every spelling of field but the exact one and returns the lowest number of
+// at least floor among them, whether one was found, and whether any was not null.
+func takeLowest(m map[string]json.RawMessage, field string, floor int64) (lowest int64, found, present bool) {
 	// Servers written in Go read JSON keys without regard to case, so a Max_Tokens may be the
 	// caller's real limit there. The lowest readable spelling is kept, as the strictest ask.
 	for k, raw := range m {
@@ -158,7 +160,7 @@ func takeLowest(m map[string]json.RawMessage, field string) (lowest int64, found
 		}
 		present = true
 		var n int64
-		if json.Unmarshal(raw, &n) == nil && (!found || n < lowest) {
+		if json.Unmarshal(raw, &n) == nil && n >= floor && (!found || n < lowest) {
 			lowest, found = n, true
 		}
 	}
@@ -256,7 +258,7 @@ func fitThinking(m map[string]json.RawMessage, reasoningLimit int64) {
 		if !hasField(t, "budget_tokens") {
 			return
 		}
-		budget, found, present := takeLowest(t, "budget_tokens")
+		budget, found, present := takeLowest(t, "budget_tokens", math.MinInt64)
 		if !found {
 			// A null budget reads as none at all, too small to think with.
 			drop = !present || reasoningLimit > 0

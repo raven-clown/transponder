@@ -34,6 +34,16 @@ func TestCapsKeepLowerLimitInAnyCase(t *testing.T) {
 			`{"max_tokens":null,"Max_Tokens":100}`, map[string]string{"max_tokens": "100"}},
 		{"a null exact key yields to a variant on openai", func(b []byte) []byte { return capOpenAI(b, "openai", limit) },
 			`{"max_tokens":null,"Max_Tokens":100}`, map[string]string{"max_tokens": "100"}},
+		// Ollama and llama.cpp read a limit below one as none at all.
+		{"a limit below one gets the cap", func(b []byte) []byte { return capOpenAI(b, "ollama", limit) },
+			`{"max_tokens":-1}`, map[string]string{"max_tokens": "2048"}},
+		{"a zero limit gets the cap", func(b []byte) []byte { return capAnthropic(b, limit, 0) },
+			`{"max_tokens":0}`, map[string]string{"max_tokens": "2048"}},
+		// A Go server reads the other spelling, so the 100 is the caller's real limit.
+		{"a zero spelling does not raise a lower one", func(b []byte) []byte { return capAnthropic(b, limit, 0) },
+			`{"max_tokens":0,"Max_Tokens":100}`, map[string]string{"max_tokens": "100"}},
+		{"a negative spelling does not raise a lower one", func(b []byte) []byte { return capOpenAI(b, "ollama", limit) },
+			`{"MAX_TOKENS":-1,"max_tokens":100}`, map[string]string{"max_tokens": "100"}},
 		{"a null field alone gets the cap", func(b []byte) []byte { return capAnthropic(b, limit, 0) },
 			`{"max_tokens":null}`, map[string]string{"max_tokens": "2048"}},
 		{"an unreadable variant gets the cap", func(b []byte) []byte { return capAnthropic(b, limit, 0) },

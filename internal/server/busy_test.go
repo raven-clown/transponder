@@ -280,6 +280,32 @@ func TestQueueSkipsFailingTarget(t *testing.T) {
 	}
 }
 
+// A target in cooldown with a free slot does not get the call ahead of a healthy target that
+// is only full: the call waits for the healthy one, as a plan tries a failing one last.
+func TestFailingTargetWaitsBehindFullHealthyOne(t *testing.T) {
+	a := countedUpstream(t, status(503, "down"))
+	b := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	r.SetCooldown(1, time.Minute, time.Now)
+	p, _ := r.Plan("m")
+	r.Report(p.Targets[0], false)
+	p, _ = r.Plan("m")
+	if p.Targets[0].Provider.Name() != "b" {
+		t.Fatalf("a in cooldown was not put last: %s first", p.Targets[0].Provider.Name())
+	}
+	releaseB, _, _ := r.Take(t.Context(), p.Targets[0])
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	waitQueued(t, e)
+	releaseB()
+	if code := <-done; code != http.StatusOK || a.calls.Load() != 0 || b.calls.Load() != 1 {
+		t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+	}
+}
+
 // A fallback is counted once the call lands on another target, from each target it left on
 // the way to the one that took it. A call that waits on two full targets and gets the first
 // moved nowhere. The header and the usage record give the same count as the metric.

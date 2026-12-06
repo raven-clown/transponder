@@ -273,13 +273,16 @@ func (h *handler) changeKey(r *http.Request, name string, version int64, action 
 				return nil, nil, err
 			}
 			before := toKeyJSON(k)
-			wasAdmin := h.usableAdmin(k)
+			wasAdmin, oldEnd := h.usableAdmin(k), lifeEnd(k)
 			edit(&k)
 			k.UpdatedAt = h.d.Now()
 			if updated, err = h.d.Store.UpdateKey(ctx, k, k.Version); err != nil {
 				return nil, nil, err
 			}
-			if err := h.keepAnAdmin(ctx, k.OrgID, wasAdmin && !h.usableAdmin(updated)); err != nil {
+			// An expiry brought closer shortens the key's life as disabling it does, just later.
+			// Compared in the milliseconds the store keeps, so the key cannot count for itself.
+			shortened := wasAdmin && (!h.usableAdmin(updated) || lifeEnd(updated).UnixMilli() < oldEnd.UnixMilli())
+			if err := h.keepAnAdmin(ctx, k.OrgID, shortened, oldEnd); err != nil {
 				return nil, nil, err
 			}
 			return before, toKeyJSON(updated), nil
@@ -292,16 +295,30 @@ func (h *handler) usableAdmin(k store.APIKey) bool {
 	return k.Role == string(auth.RoleAdmin) && !k.Disabled && (k.ExpiresAt.IsZero() || k.ExpiresAt.After(h.d.Now()))
 }
 
+// forever stands for the end of a key with no expiry.
+var forever = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+
+// lifeEnd is when k stops working by its expiry, or forever when it has none.
+func lifeEnd(k store.APIKey) time.Time {
+	if k.ExpiresAt.IsZero() {
+		return forever
+	}
+	return k.ExpiresAt
+}
+
 // keepAnAdmin runs inside a key write's transaction, after the write, and refuses a write that
-// took away a usable admin key when none is left. The count is read in the transaction, which
-// config writes take one at a time, so two admins removing each other's keys cannot both pass.
+// shortened the life of a usable admin key when no admin key is left at oldEnd, the end that key
+// had. Checking now only would let two writes, each leaving the other key, end with every
+// admin key expiring. The count is read in the transaction, which config writes take one at a
+// time, so two admins removing each other's keys cannot both pass.
 // With a role mapping that names admin, someone is expected to sign in as admin, so a key is
 // not needed.
-func (h *handler) keepAnAdmin(ctx context.Context, org string, lostOne bool) error {
-	if !lostOne || h.d.OIDC != nil && h.d.OIDC.MapsAdmin() {
+func (h *handler) keepAnAdmin(ctx context.Context, org string, shortened bool, oldEnd time.Time) error {
+	if !shortened || h.d.OIDC != nil && h.d.OIDC.MapsAdmin() {
 		return nil
 	}
-	has, err := h.d.Store.HasAdminKey(ctx, org, h.d.Now())
+	// The key's last working millisecond, so another key that ends at the same instant counts.
+	has, err := h.d.Store.HasAdminKey(ctx, org, oldEnd.Truncate(time.Millisecond).Add(-time.Millisecond))
 	if err != nil {
 		return err
 	}
@@ -329,7 +346,7 @@ func (h *handler) deleteKey(w http.ResponseWriter, r *http.Request) {
 			if err := h.d.Store.DeleteKey(ctx, k.OrgID, k.Name, k.Version); err != nil {
 				return nil, nil, err
 			}
-			return toKeyJSON(k), nil, h.keepAnAdmin(ctx, k.OrgID, h.usableAdmin(k))
+			return toKeyJSON(k), nil, h.keepAnAdmin(ctx, k.OrgID, h.usableAdmin(k), lifeEnd(k))
 		}})
 	if err != nil {
 		h.fail(w, r, "key "+name, err)

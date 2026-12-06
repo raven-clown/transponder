@@ -36,6 +36,9 @@ func TestCompile(t *testing.T) {
 		{"effort outside the list", params.Config{"reasoning_effort": {Max: "extreme"}}, "reasoning_effort"},
 		{"effort default above max", params.Config{"reasoning_effort": {Default: "high", Max: "low"}}, "reasoning_effort"},
 		{"effort with min", params.Config{"reasoning_effort": {Min: "low"}}, "reasoning_effort"},
+		{"temperature below zero", params.Config{"temperature": {Min: -1}}, "temperature"},
+		{"top_p above one", params.Config{"top_p": {Max: 1.5}}, "top_p"},
+		{"top_p below zero", params.Config{"top_p": {Default: -0.1}}, "top_p"},
 		{"effort as a number", params.Config{"reasoning_effort": {Default: 2}}, "reasoning_effort"},
 	}
 	for _, tc := range cases {
@@ -142,6 +145,25 @@ func TestApply(t *testing.T) {
 			map[string]any{"reasoning_effort": "medium"}, []string{"reasoning_effort"}},
 		{"reasoning null next to another spelling", params.Config{"reasoning_effort": {Max: "medium"}}, "responses", `{"model":"m","reasoning":null,"Reasoning":{"effort":"xhigh"}}`,
 			map[string]any{"reasoning": map[string]any{"effort": "medium"}, "Reasoning": nil}, []string{"reasoning.effort"}},
+		// Ollama and llama.cpp read a limit below one as none at all, so it cannot pass a max.
+		{"max_tokens below one gets the max", tokensOnly, "chat.completions", `{"model":"m","max_tokens":-1}`,
+			map[string]any{"max_tokens": 4096.0}, []string{"max_tokens"}},
+		{"max_tokens zero gets the max", maxOnly, "messages", `{"model":"m","max_tokens":0}`,
+			map[string]any{"max_tokens": 4096.0}, []string{"max_tokens"}},
+		{"top_k zero gets the max", params.Config{"top_k": {Max: 100}}, "messages", `{"model":"m","top_k":0}`,
+			map[string]any{"top_k": 100.0}, []string{"top_k"}},
+		{"top_k below zero gets the max", params.Config{"top_k": {Max: 100}}, "chat.completions", `{"model":"m","top_k":-1}`,
+			map[string]any{"top_k": 100.0}, []string{"top_k"}},
+		{"top_k below one kept with no max", params.Config{"top_k": {Default: 40}}, "messages", `{"model":"m","top_k":-1}`, nil, nil},
+		{"effort text that needs escaping", params.Config{"reasoning_effort": {Default: "low"}}, "chat.completions", "{\"model\":\"m\",\"reasoning_effort\":\"\u007f\",\"Reasoning_Effort\":\"x\"}",
+			map[string]any{"reasoning_effort": "\u007f", "Reasoning_Effort": nil}, []string{"reasoning_effort"}},
+		// Anthropic refuses temperature, top_k and most top_p values next to extended thinking.
+		{"thinking takes no sampling defaults", route, "messages", `{"model":"m","thinking":{"type":"enabled","budget_tokens":2000}}`,
+			map[string]any{"max_tokens": 1024.0, "top_p": nil, "top_k": nil, "temperature": nil}, []string{"max_tokens"}},
+		{"thinking still bounds what the caller sent", route, "messages", `{"model":"m","max_tokens":10,"top_k":500,"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			map[string]any{"top_k": 100.0, "top_p": nil}, []string{"top_k"}},
+		{"disabled thinking takes the defaults", route, "messages", `{"model":"m","max_tokens":10,"Thinking":{"type":"disabled"}}`,
+			map[string]any{"top_p": 0.9, "top_k": 40.0}, []string{"top_p", "top_k"}},
 		{"not an object", route, "chat.completions", `[1,2]`, nil, nil},
 		{"not JSON", route, "chat.completions", `{"model":`, nil, nil},
 	}

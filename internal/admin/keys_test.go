@@ -288,6 +288,8 @@ func TestLastAdminKey(t *testing.T) {
 		{"disable", http.MethodPatch, "/keys/the-admin", map[string]any{"disabled": true}},
 		{"past expiry", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(-time.Minute).Format(time.RFC3339)}},
 		{"expiry now", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Format(time.RFC3339)}},
+		// A key that expires a second later leaves no admin just the same.
+		{"future expiry", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(time.Second).Format(time.RFC3339)}},
 		{"demote to viewer", http.MethodPatch, "/keys/the-admin", map[string]any{"role": "viewer"}},
 		{"demote to member", http.MethodPatch, "/keys/the-admin", map[string]any{"role": "member"}},
 	}
@@ -352,9 +354,84 @@ func TestLastAdminKeyLeavesOtherWritesAlone(t *testing.T) {
 	if rec := e.do(auth.RoleAdmin, http.MethodPatch, "/keys/the-admin", map[string]any{"teams": []string{"platform"}}); rec.Code != http.StatusOK {
 		t.Fatalf("teams: status %d; body %s", rec.Code, rec.Body)
 	}
+	// With a second admin key that never expires the first can be given an expiry; moving it
+	// later or taking it away leaves the key usable longer, and then the spare can go.
+	steps := []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin"}},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(48 * time.Hour).Format(time.RFC3339)}},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(24 * time.Hour).Format(time.RFC3339)}},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(72 * time.Hour).Format(time.RFC3339)}},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": nil}},
+		{http.MethodDelete, "/keys/spare", nil},
+	}
+	for _, s := range steps {
+		if rec := e.do(auth.RoleAdmin, s.method, s.path, s.body); rec.Code >= 300 {
+			t.Fatalf("%s %s %v: status %d; body %s", s.method, s.path, s.body, rec.Code, rec.Body)
+		}
+	}
 	// Rotating keeps the key usable. It changes the caller's own secret, so it goes last.
 	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys/the-admin/rotate", nil); rec.Code != http.StatusOK {
 		t.Fatalf("rotate: status %d; body %s", rec.Code, rec.Body)
+	}
+}
+
+// A write that shortens an admin key's life needs another admin key that works as long as the
+// key did, so writes that each leave another key cannot add up to every admin key expiring.
+func TestLastAdminKeyKeepsTheReach(t *testing.T) {
+	expiry := func(d time.Duration) map[string]any {
+		return map[string]any{"expires_at": testNow.Add(d).Format(time.RFC3339)}
+	}
+	for _, tt := range []struct {
+		name         string
+		method, path string
+		body         any
+	}{
+		{"expiry on the key that never expires", http.MethodPatch, "/keys/spare", expiry(30 * time.Minute)},
+		{"delete the key that never expires", http.MethodDelete, "/keys/spare", nil},
+		{"disable the key that never expires", http.MethodPatch, "/keys/spare", map[string]any{"disabled": true}},
+		{"demote the key that never expires", http.MethodPatch, "/keys/spare", map[string]any{"role": "member"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			for _, s := range []struct {
+				method, path string
+				body         any
+			}{
+				{http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin"}},
+				{http.MethodPatch, "/keys/the-admin", expiry(time.Hour)},
+			} {
+				if rec := e.do(auth.RoleAdmin, s.method, s.path, s.body); rec.Code >= 300 {
+					t.Fatalf("%s %s: status %d; body %s", s.method, s.path, rec.Code, rec.Body)
+				}
+			}
+			wantError(t, e.do(auth.RoleAdmin, tt.method, tt.path, tt.body), http.StatusConflict, "last_admin", "")
+		})
+	}
+}
+
+// Keys rotated on a fixed date often share an expiry: one that ends at the same instant works
+// as long, so the other may go.
+func TestLastAdminKeySameExpiry(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	end := testNow.Add(48 * time.Hour)
+	// Set in the store, since the API would rightly refuse an expiry on the only key with none.
+	k, err := e.db.KeyByName(ctx, store.DefaultOrg, "the-admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.ExpiresAt = end
+	if _, err := e.db.UpdateKey(ctx, k, k.Version); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin", "expires_at": end.Format(time.RFC3339)}); rec.Code != http.StatusCreated {
+		t.Fatalf("create: status %d; body %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(auth.RoleAdmin, http.MethodDelete, "/keys/spare", nil); rec.Code >= 300 {
+		t.Fatalf("delete: status %d; body %s", rec.Code, rec.Body)
 	}
 }
 

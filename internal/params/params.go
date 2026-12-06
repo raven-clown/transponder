@@ -48,6 +48,9 @@ type Policy struct {
 
 type number struct {
 	def, lo, hi *float64
+	// count is set for max_tokens and top_k, which Ollama, llama.cpp and vLLM read as no
+	// limit at all when below one.
+	count bool
 }
 
 type effort struct {
@@ -74,13 +77,13 @@ func Compile(c Config) (*Policy, error) {
 			if b.Min != nil {
 				return nil, fmt.Errorf("params.%s takes only default and max", name)
 			}
-			p.maxTokens, err = compileNumber(b, true, 1)
+			p.maxTokens, err = compileNumber(b, true, 1, math.Inf(1))
 		case Temperature:
-			p.temperature, err = compileNumber(b, false, math.Inf(-1))
+			p.temperature, err = compileNumber(b, false, 0, math.Inf(1))
 		case TopP:
-			p.topP, err = compileNumber(b, false, math.Inf(-1))
+			p.topP, err = compileNumber(b, false, 0, 1)
 		case TopK:
-			p.topK, err = compileNumber(b, true, math.Inf(-1))
+			p.topK, err = compileNumber(b, true, math.Inf(-1), math.Inf(1))
 		case ReasoningEffort:
 			p.effort, err = compileEffort(b)
 		default:
@@ -93,8 +96,8 @@ func Compile(c Config) (*Policy, error) {
 	return p, nil
 }
 
-func compileNumber(b Bound, integer bool, least float64) (*number, error) {
-	var n number
+func compileNumber(b Bound, integer bool, least, most float64) (*number, error) {
+	n := number{count: integer}
 	for _, part := range []struct {
 		name string
 		v    any
@@ -111,6 +114,8 @@ func compileNumber(b Bound, integer bool, least float64) (*number, error) {
 			return nil, fmt.Errorf("%s must be a whole number", part.name)
 		case f < least:
 			return nil, fmt.Errorf("%s must be at least %v", part.name, least)
+		case f > most:
+			return nil, fmt.Errorf("%s must be at most %v", part.name, most)
 		}
 		*part.dst = &f
 	}
@@ -188,11 +193,14 @@ func (p *Policy) Apply(body []byte, endpoint string) ([]byte, []string) {
 	if json.Unmarshal(body, &m) != nil || m == nil {
 		return body, nil
 	}
+	// Anthropic refuses temperature, top_k and most top_p values next to extended thinking, so
+	// those defaults are not added there. What the caller sent is still bounded.
+	samplingDefaults := endpoint != "messages" || !thinking(m)
 	var changed []string
-	changed = p.maxTokens.apply(m, tokenFields, changed)
-	changed = p.temperature.apply(m, []string{Temperature}, changed)
-	changed = p.topP.apply(m, []string{TopP}, changed)
-	changed = topK.apply(m, []string{TopK}, changed)
+	changed = p.maxTokens.apply(m, tokenFields, true, changed)
+	changed = p.temperature.apply(m, []string{Temperature}, samplingDefaults, changed)
+	changed = p.topP.apply(m, []string{TopP}, samplingDefaults, changed)
+	changed = topK.apply(m, []string{TopK}, samplingDefaults, changed)
 	if effortField == "reasoning.effort" {
 		changed = p.effort.applyNested(m, changed)
 	} else if effortField != "" {
@@ -238,6 +246,20 @@ func take(m map[string]json.RawMessage, field string) (json.RawMessage, []string
 
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
+// thinking reports whether a Messages request turns on extended thinking: a thinking object
+// whose type is not disabled. One whose type cannot be read counts as on, on purpose: leaving
+// a default off is safer than adding one Anthropic refuses.
+func thinking(m map[string]json.RawMessage) bool {
+	raw, _ := take(m, "thinking")
+	var t map[string]json.RawMessage
+	if raw == nil || json.Unmarshal(raw, &t) != nil || t == nil {
+		return false
+	}
+	typ, _ := take(t, "type")
+	var s string
+	return json.Unmarshal(typ, &s) != nil || s != "disabled"
+}
+
 // readNumber reads a JSON number, or text holding one, since servers that validate with
 // pydantic in lax mode, such as vLLM, take "1.8" as 1.8.
 func readNumber(raw json.RawMessage) (float64, bool) {
@@ -262,9 +284,9 @@ func put(m map[string]json.RawMessage, field string, keys []string, value json.R
 }
 
 // apply bounds each of fields the caller sent, and sets the default on the first when none of
-// them was sent. Chat has two names for the output limit and providers disagree on which wins,
-// so both are bounded.
-func (n *number) apply(m map[string]json.RawMessage, fields []string, changed []string) []string {
+// them was sent and setDefault. Chat has two names for the output limit and providers disagree
+// on which wins, so both are bounded.
+func (n *number) apply(m map[string]json.RawMessage, fields []string, setDefault bool, changed []string) []string {
 	if n == nil {
 		return changed
 	}
@@ -294,7 +316,7 @@ func (n *number) apply(m map[string]json.RawMessage, fields []string, changed []
 			changed = append(changed, field)
 		}
 	}
-	if !sent && n.def != nil {
+	if !sent && setDefault && n.def != nil {
 		put(m, fields[0], firstKeys, json.RawMessage(strconv.FormatFloat(*n.def, 'f', -1, 64)))
 		changed = append(changed, fields[0])
 	}
@@ -312,6 +334,9 @@ func (n *number) fallback() (float64, bool) {
 }
 
 func (n *number) bound(f float64) float64 {
+	if n.count && f < 1 && n.hi != nil {
+		return *n.hi
+	}
 	if n.lo != nil && f < *n.lo {
 		return *n.lo
 	}
@@ -356,7 +381,12 @@ func (e *effort) apply(m map[string]json.RawMessage, field string) bool {
 			return false
 		}
 	}
-	put(m, field, keys, json.RawMessage(strconv.Quote(value)))
+	// json.Marshal, since strconv.Quote writes Go escapes such as \x7f that JSON lacks.
+	b, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	put(m, field, keys, b)
 	return true
 }
 
