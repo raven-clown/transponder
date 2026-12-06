@@ -1292,16 +1292,26 @@ func TestServeTwoReplicasShareABudget(t *testing.T) {
 	var mu sync.Mutex
 	statuses := map[int]int{}
 	var wg sync.WaitGroup
+	// t.Fatal belongs to the test's own goroutine, so the calls send their errors back.
+	errs := make(chan error, 40)
 	for i := range 40 {
 		addr := []net.Listener{first, second}[i%2].Addr().String()
 		wg.Go(func() {
-			status, _ := postChat(t, addr, key, `{"model":"gpt-5","max_tokens":500,"messages":[{"role":"user","content":"ping"}]}`)
+			status, _, err := tryPostChat(addr, key, `{"model":"gpt-5","max_tokens":500,"messages":[{"role":"user","content":"ping"}]}`)
+			if err != nil {
+				errs <- err
+				return
+			}
 			mu.Lock()
 			statuses[status]++
 			mu.Unlock()
 		})
 	}
 	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
 	if statuses[http.StatusOK] == 0 || statuses[http.StatusPaymentRequired] == 0 || statuses[http.StatusOK]+statuses[http.StatusPaymentRequired] != 40 {
 		t.Fatalf("statuses %v, want some calls served and the rest refused for the budget", statuses)
 	}
