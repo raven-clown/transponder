@@ -405,9 +405,6 @@ type fakeSlots struct {
 	free  int
 	err   error
 	asked []slotAsk
-	// hold, when set, keeps a release from returning until it is closed, as a slow database
-	// would.
-	hold chan struct{}
 }
 
 type slotAsk struct {
@@ -427,11 +424,7 @@ func (f *fakeSlots) Acquire(_ context.Context, key string, limit int64) (bool, f
 		return false, func() {}, nil
 	}
 	f.free--
-	hold := f.hold
 	return true, sync.OnceFunc(func() {
-		if hold != nil {
-			<-hold
-		}
 		f.mu.Lock()
 		f.free++
 		f.mu.Unlock()
@@ -579,32 +572,16 @@ func TestSharedSlots(t *testing.T) {
 				t.Fatalf("Wait = %v", res.err)
 			}
 		}},
-		{"giving a slot back does not wait for the store", func(t *testing.T) {
-			// The release runs before the handler returns, so a slow store would hold up the
-			// end of every answer.
-			r, gpu, store, _ := shared(t, 1)
-			hold := make(chan struct{})
-			store.mu.Lock()
-			store.hold = hold
-			store.mu.Unlock()
-			release := take(t, r, gpu)
-			got := wait(r, gpu, time.Minute)
-			waitForWaiters(t, r, gpu, 1)
-			done := make(chan struct{})
-			go func() {
+		{"calls one after another on one slot each get it", func(t *testing.T) {
+			// A slot is back in the store once its release returns, so a caller whose answer
+			// has ended finds it free on the next call.
+			r, gpu, _, _ := shared(t, 1)
+			for i := range 200 {
+				release, ok, err := r.Take(t.Context(), gpu)
+				if err != nil || !ok {
+					t.Fatalf("call %d: Take = %v, %v", i, ok, err)
+				}
 				release()
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				close(hold)
-				t.Fatal("release waited for the store")
-			}
-			// The queued call is woken once the store has the slot back.
-			close(hold)
-			if res := <-got; res.err != nil {
-				t.Fatalf("Wait = %v", res.err)
 			}
 		}},
 		{"a queued call survives a sweep of a full table", func(t *testing.T) {

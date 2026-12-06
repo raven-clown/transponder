@@ -732,6 +732,46 @@ func TestSlotTakeOutlivesRequest(t *testing.T) {
 	}
 }
 
+// hangSlots refuses the first ask, so the call queues, and then works until the ask's context
+// ends, as a store blocked on a lock does.
+type hangSlots struct{ asked atomic.Int64 }
+
+func (h *hangSlots) Acquire(ctx context.Context, _ string, _ int64) (bool, func(), error) {
+	if h.asked.Add(1) == 1 {
+		return false, func() {}, nil
+	}
+	<-ctx.Done()
+	return false, func() {}, ctx.Err()
+}
+
+// A queued call whose queue_timeout passes while it asks the shared store waited too long
+// for a slot; the store is not down, and the call is not held until its caller leaves.
+func TestSlotWaitOutlivesQueue(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = 50 * time.Millisecond
+	r := router.New(routes)
+	r.SetSlotStore(&hangSlots{})
+	e := setupMetered(t, nil, withRouter(r))
+	got := make(chan *httptest.ResponseRecorder, 1)
+	go func() { got <- e.chat(t, ping) }()
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call was still waiting on the store long after its queue_timeout")
+	}
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+		t.Fatalf("error code %q", code)
+	}
+	if got := e.scrape(t); strings.Contains(got, `reason="overloaded"`) {
+		t.Fatal("a call that waited out its queue was counted as a store outage")
+	}
+}
+
 // waitQueued polls the metrics until one call is queued on route m.
 func waitQueued(t *testing.T, e *metered) {
 	t.Helper()

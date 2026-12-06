@@ -267,16 +267,27 @@ func (r *Router) Wait(ctx context.Context, full []Resolved, timeout time.Duratio
 // queued on several replicas are not served in order.
 func (r *Router) waitShared(ctx context.Context, store SlotStore, full []Resolved, timeout time.Duration) (Resolved, func(), error) {
 	var w *waiter
-	var tick, expired <-chan time.Time
+	var tick <-chan time.Time
+	// The asks end with the wait too, so a store that hangs cannot keep a call past its
+	// queue_timeout.
+	ask := ctx
 	if timeout > 0 {
 		// Queued before the first ask, so a slot given back during it still wakes the call.
 		w = r.poll(full)
 		defer r.unpoll(w)
 		c, stop := r.ticker(pollEvery)
 		defer stop()
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		tick, expired = c, timer.C
+		var cancel context.CancelFunc
+		ask, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+		tick = c
+	}
+	// gaveUp is the wait's answer once ask has ended: the caller's error, or busy.
+	gaveUp := func() (Resolved, func(), error) {
+		if err := ctx.Err(); err != nil {
+			return Resolved{}, nil, err
+		}
+		return Resolved{}, nil, ErrBusy
 	}
 	for {
 		for i, t := range full {
@@ -284,10 +295,10 @@ func (r *Router) waitShared(ctx context.Context, store SlotStore, full []Resolve
 			if n <= 0 {
 				return full[i], func() {}, nil
 			}
-			ok, release, err := store.Acquire(ctx, slotKey(t), int64(n))
+			ok, release, err := store.Acquire(ask, slotKey(t), int64(n))
 			if err != nil {
-				if ctx.Err() != nil {
-					return Resolved{}, nil, ctx.Err()
+				if ask.Err() != nil {
+					return gaveUp()
 				}
 				return Resolved{}, nil, err
 			}
@@ -301,10 +312,8 @@ func (r *Router) waitShared(ctx context.Context, store SlotStore, full []Resolve
 		select {
 		case <-w.poke:
 		case <-tick:
-		case <-expired:
-			return Resolved{}, nil, ErrBusy
-		case <-ctx.Done():
-			return Resolved{}, nil, ctx.Err()
+		case <-ask.Done():
+			return gaveUp()
 		}
 	}
 }
@@ -319,8 +328,7 @@ func (r *Router) ticker(d time.Duration) (<-chan time.Time, func()) {
 }
 
 // held records a slot of t taken in the shared store, for the status page, and returns its
-// release, which gives it back to the store without waiting and then wakes the calls queued
-// here for t.
+// release, which gives it back to the store and then wakes the calls queued here for t.
 func (r *Router) held(t Resolved, n int, release func()) func() {
 	_, _, now := r.settings()
 	tab, key := r.health, healthKey(t)
@@ -330,26 +338,22 @@ func (r *Router) held(t Resolved, n int, release func()) func() {
 	h.slots++
 	tab.mu.Unlock()
 	return sync.OnceFunc(func() {
+		// Given back before the answer ends, so the caller's next call finds the slot free
+		// and none is left in flight when the counters close at shutdown.
+		release()
 		tab.mu.Lock()
-		if h := tab.m[key]; h != nil {
-			h.slots--
-			if h.idle() {
-				delete(tab.m, key)
-			}
+		defer tab.mu.Unlock()
+		h := tab.m[key]
+		if h == nil {
+			return
 		}
-		tab.mu.Unlock()
-		// The release runs before the answer ends, so the store's round trip runs apart.
-		// The calls queued here ask again once the store has the slot back.
-		go func() {
-			release()
-			tab.mu.Lock()
-			defer tab.mu.Unlock()
-			if h := tab.m[key]; h != nil {
-				for _, w := range h.pollers {
-					w.wake()
-				}
-			}
-		}()
+		h.slots--
+		for _, w := range h.pollers {
+			w.wake()
+		}
+		if h.idle() {
+			delete(tab.m, key)
+		}
 	})
 }
 
