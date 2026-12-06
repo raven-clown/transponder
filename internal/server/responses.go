@@ -161,7 +161,7 @@ func (g *gateway) responsesStream(c *call, n provider.Native) error {
 	if err != nil {
 		return badInput(&openai.RequestError{Code: "invalid_json", Message: err.Error()})
 	}
-	ctx, started, cancel := g.attempt(c.r.Context())
+	ctx, started, cancel := g.attempt(c.r.Context(), c)
 	defer cancel()
 	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/responses", Body: body, Header: c.r.Header})
 	if err != nil {

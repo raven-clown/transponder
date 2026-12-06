@@ -28,6 +28,8 @@ type providerJSON struct {
 	APIKey      secretJSON            `json:"api_key"`
 	Headers     map[string]secretJSON `json:"headers"`
 	HealthCheck *healthCheckBody      `json:"health_check,omitempty"`
+	// AttemptTimeout is left out when the provider uses settings.attempt_timeout.
+	AttemptTimeout string `json:"attempt_timeout,omitempty"`
 	metaJSON
 }
 
@@ -48,23 +50,25 @@ func viewProvider(it store.ConfigItem) (any, error) {
 		headers[name] = secretJSON{Set: true, Last4: l4}
 	}
 	return providerJSON{
-		Name:        it.ID,
-		Type:        b.Type,
-		BaseURL:     b.BaseURL,
-		APIKey:      secretJSON{Set: b.KeySet || b.KeyLast4 != "", Last4: b.KeyLast4},
-		Headers:     headers,
-		HealthCheck: b.HealthCheck,
-		metaJSON:    metaOf(it),
+		Name:           it.ID,
+		Type:           b.Type,
+		BaseURL:        b.BaseURL,
+		APIKey:         secretJSON{Set: b.KeySet || b.KeyLast4 != "", Last4: b.KeyLast4},
+		Headers:        headers,
+		HealthCheck:    b.HealthCheck,
+		AttemptTimeout: b.AttemptTimeout,
+		metaJSON:       metaOf(it),
 	}, nil
 }
 
 type providerCreate struct {
-	Name        string           `json:"name"`
-	Type        string           `json:"type"`
-	BaseURL     string           `json:"base_url"`
-	APIKey      string           `json:"api_key"`
-	Headers     json.RawMessage  `json:"headers"`
-	HealthCheck *healthCheckBody `json:"health_check"`
+	Name           string           `json:"name"`
+	Type           string           `json:"type"`
+	BaseURL        string           `json:"base_url"`
+	APIKey         string           `json:"api_key"`
+	Headers        json.RawMessage  `json:"headers"`
+	HealthCheck    *healthCheckBody `json:"health_check"`
+	AttemptTimeout json.RawMessage  `json:"attempt_timeout"`
 }
 
 type providerPatch struct {
@@ -74,6 +78,23 @@ type providerPatch struct {
 	Headers json.RawMessage `json:"headers"`
 	// HealthCheck is null to stop probing, and left out to keep the current one.
 	HealthCheck json.RawMessage `json:"health_check"`
+	// AttemptTimeout is null to use settings.attempt_timeout, and left out to keep the current one.
+	AttemptTimeout json.RawMessage `json:"attempt_timeout"`
+}
+
+// parseAttemptTimeout reads a provider's attempt_timeout: a duration above zero, kept in Go's
+// own spelling so the body reads the same however it was written, or "" for null.
+func parseAttemptTimeout(raw json.RawMessage) (string, error) {
+	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if d, err := time.ParseDuration(s); err == nil && d > 0 {
+			return d.String(), nil
+		}
+	}
+	return "", invalid("attempt_timeout", "attempt_timeout must be a duration above 0s, such as 90s, or null to use settings.attempt_timeout")
 }
 
 func (h *handler) providerSpec() *itemSpec {
@@ -92,8 +113,12 @@ func (h *handler) providerSpec() *itemSpec {
 			if err != nil {
 				return store.ConfigItem{}, err
 			}
+			timeout, err := parseAttemptTimeout(body.AttemptTimeout)
+			if err != nil {
+				return store.ConfigItem{}, err
+			}
 			it := store.ConfigItem{ID: body.Name}
-			b := providerItem{providerBody: providerBody{Type: body.Type, BaseURL: body.BaseURL, HealthCheck: body.HealthCheck}}
+			b := providerItem{providerBody: providerBody{Type: body.Type, BaseURL: body.BaseURL, HealthCheck: body.HealthCheck, AttemptTimeout: timeout}}
 			var sp sealedProvider
 			if err := h.setProviderKey(it.ID, &sp, &b, body.APIKey); err != nil {
 				return it, err
@@ -132,6 +157,11 @@ func (h *handler) providerSpec() *itemSpec {
 			}
 			if body.BaseURL != nil {
 				b.BaseURL = *body.BaseURL
+			}
+			if body.AttemptTimeout != nil {
+				if b.AttemptTimeout, err = parseAttemptTimeout(body.AttemptTimeout); err != nil {
+					return err
+				}
 			}
 			if body.APIKey != nil {
 				var key *string
