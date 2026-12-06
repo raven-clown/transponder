@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/raven-clown/transponder/internal/provider"
@@ -75,9 +76,9 @@ func TestChat(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-x","content":[{"type":"thinking","thinking":""},{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":2}}`)
 	}))
 	defer srv.Close()
-	temp := 0.7
+	temp, topP := 0.7, 0.9
 	resp, err := New("claude", srv.URL, "k", nil).Chat(context.Background(), &schema.ChatRequest{
-		Model: "claude-x", Temperature: &temp, Messages: []schema.Message{{Role: "system", Content: schema.Text("terse")}, {Role: "user", Content: schema.Text("x")}},
+		Model: "claude-x", Temperature: &temp, TopP: &topP, Messages: []schema.Message{{Role: "system", Content: schema.Text("terse")}, {Role: "user", Content: schema.Text("x")}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +86,9 @@ func TestChat(t *testing.T) {
 	if resp.Message.Text() != "hi" || resp.FinishReason != "stop" || resp.Usage != (schema.Usage{InputTokens: 4, OutputTokens: 1, CacheReadTokens: 2}) {
 		t.Fatalf("resp %+v", resp)
 	}
-	if _, ok := got["temperature"]; ok || string(got["max_tokens"]) != "8192" || string(got["system"]) != `"terse"` {
+	_, hasTemp := got["temperature"]
+	_, hasTopP := got["top_p"]
+	if hasTemp || hasTopP || string(got["max_tokens"]) != "8192" || string(got["system"]) != `"terse"` {
 		t.Fatalf("upstream body %v", got)
 	}
 }
@@ -148,6 +151,56 @@ func TestChatStreamCutAndError(t *testing.T) {
 func TestEmbedUnsupported(t *testing.T) {
 	if _, err := New("claude", "", "k", nil).Embed(context.Background(), &schema.EmbedRequest{}); !errors.Is(err, provider.ErrUnsupported) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The checks refuse exactly what Chat, ChatStream and Embed refuse before sending, so the
+// gateway can trust them to skip a full target.
+func TestChecksMatchCalls(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer srv.Close()
+	a := New("claude", srv.URL, "k", nil)
+	ctx := context.Background()
+	image := func(role string, img schema.Image) []schema.Message {
+		return []schema.Message{{Role: role, Content: []schema.Part{{Type: schema.PartImage, Image: &img}}}}
+	}
+	for _, tt := range []struct {
+		name    string
+		req     *schema.ChatRequest
+		refused bool
+	}{
+		{name: "text", req: &schema.ChatRequest{Model: "claude-x", Messages: []schema.Message{{Role: "user", Content: schema.Text("hi")}}}},
+		{name: "image at a URL", req: &schema.ChatRequest{Model: "claude-x", Messages: image("user", schema.Image{URL: "https://example.com/a.png"})}},
+		{name: "image type", refused: true, req: &schema.ChatRequest{Model: "claude-x", Messages: image("user", schema.Image{MediaType: "image/heic", Data: "aGk="})}},
+		{name: "image outside a user message", refused: true, req: &schema.ChatRequest{Model: "claude-x", Messages: image("assistant", schema.Image{MediaType: "image/png", Data: "aGk="})}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := calls.Load()
+			checkErr := a.CheckChat(tt.req)
+			if errors.Is(checkErr, provider.ErrUnsupported) != tt.refused || checkErr != nil && !tt.refused {
+				t.Fatalf("check err = %v, want refused %v", checkErr, tt.refused)
+			}
+			_, callErr := a.Chat(ctx, tt.req)
+			st, streamErr := a.ChatStream(ctx, tt.req)
+			if st != nil {
+				_ = st.Close()
+			}
+			for _, err := range []error{callErr, streamErr} {
+				if errors.Is(err, provider.ErrUnsupported) != tt.refused {
+					t.Fatalf("call err = %v, want refused %v", err, tt.refused)
+				}
+			}
+			if sent := calls.Load() != before; sent == tt.refused {
+				t.Fatalf("sent %v, refused %v", sent, tt.refused)
+			}
+		})
+	}
+	if err := a.CheckEmbed(&schema.EmbedRequest{Model: "claude-x"}); !errors.Is(err, provider.ErrUnsupported) {
+		t.Fatalf("CheckEmbed err = %v", err)
 	}
 }
 

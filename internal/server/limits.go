@@ -21,6 +21,10 @@ func (g *gateway) admit(c *call, estimate func() limits.Estimate) bool {
 		return true
 	}
 	est := estimate()
+	est.Free = len(c.plan.Targets) > 0
+	for _, t := range c.plan.Targets {
+		est.Free = est.Free && t.Free
+	}
 	// Any target of the route may end up serving the call, so the reservation is priced at the
 	// dearest one. A free first target must not let calls through that a paid fallback would bill.
 	est.Price = func(in, out int64) int64 {

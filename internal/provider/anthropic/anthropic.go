@@ -80,6 +80,15 @@ func headerFrom(ctx context.Context) http.Header {
 	return http.Header{}
 }
 
+// CheckChat returns the error Chat and ChatStream would give req before sending it.
+func (a *Adapter) CheckChat(req *schema.ChatRequest) error {
+	_, err := translated(req, false)
+	return provider.CannotCarry(err)
+}
+
+// CheckEmbed returns the error Embed gives every request.
+func (a *Adapter) CheckEmbed(*schema.EmbedRequest) error { return provider.ErrUnsupported }
+
 // Chat sends a canonical request as a Messages call.
 func (a *Adapter) Chat(ctx context.Context, req *schema.ChatRequest) (*schema.ChatResponse, error) {
 	body, err := translated(req, false)
@@ -149,4 +158,5 @@ func (s *stream) Close() error { return s.body.Close() }
 var _ interface {
 	provider.Provider
 	provider.Native
+	provider.Checker
 } = (*Adapter)(nil)

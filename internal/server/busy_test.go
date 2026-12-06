@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
+	"github.com/raven-clown/transponder/internal/store"
 )
 
 // oneSlot returns target with a concurrency cap of 1.
@@ -278,7 +280,7 @@ func TestQueueSkipsFailingTarget(t *testing.T) {
 
 // A fallback is counted once the call lands on another target, from each target it left on
 // the way to the one that took it. A call that waits on two full targets and gets the first
-// moved nowhere.
+// moved nowhere. The header and the usage record give the same count as the metric.
 func TestFallbackCountedWhereCallLands(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -286,13 +288,14 @@ func TestFallbackCountedWhereCallLands(t *testing.T) {
 		full     []bool
 		queue    bool
 		// free lists the targets whose slot is given back, in order, once the call is queued.
-		free   []int
-		code   int
-		want   []string
-		absent []string
+		free      []int
+		code      int
+		fallbacks int
+		want      []string
+		absent    []string
 	}{
 		{
-			name: "two full targets skipped", statuses: []int{200, 200, 200}, full: []bool{true, true, false}, code: 200,
+			name: "two full targets skipped", statuses: []int{200, 200, 200}, full: []bool{true, true, false}, code: 200, fallbacks: 2,
 			want: []string{
 				`transponder_fallbacks_total{route="m",from="a",to="c",reason="busy"} 1`,
 				`transponder_fallbacks_total{route="m",from="b",to="c",reason="busy"} 1`,
@@ -304,13 +307,27 @@ func TestFallbackCountedWhereCallLands(t *testing.T) {
 			absent: []string{`transponder_fallbacks_total{`},
 		},
 		{
-			name: "queued and served by the second", statuses: []int{200, 200}, full: []bool{true, true}, queue: true, free: []int{1}, code: 200,
+			name: "queued and served by the second", statuses: []int{200, 200}, full: []bool{true, true}, queue: true, free: []int{1}, code: 200, fallbacks: 1,
 			want: []string{`transponder_fallbacks_total{route="m",from="a",to="b",reason="busy"} 1`},
 		},
 		{
-			name: "queued, failed and served by the other", statuses: []int{503, 200}, full: []bool{true, true}, queue: true, free: []int{0, 1}, code: 200,
+			name: "queued, failed and served by the other", statuses: []int{503, 200}, full: []bool{true, true}, queue: true, free: []int{0, 1}, code: 200, fallbacks: 1,
 			want:   []string{`transponder_fallbacks_total{route="m",from="a",to="b",reason="server_error"} 1`},
 			absent: []string{`reason="busy"`},
+		},
+		{
+			name: "failed, queued and served by the earlier", statuses: []int{200, 503}, full: []bool{true, false}, queue: true, free: []int{0}, code: 200, fallbacks: 2,
+			want: []string{
+				`transponder_fallbacks_total{route="m",from="a",to="b",reason="busy"} 1`,
+				`transponder_fallbacks_total{route="m",from="b",to="a",reason="server_error"} 1`,
+			},
+		},
+		{
+			name: "failed, queued and failed on the earlier", statuses: []int{503, 503}, full: []bool{true, false}, queue: true, free: []int{0}, code: 502, fallbacks: 2,
+			want: []string{
+				`transponder_fallbacks_total{route="m",from="a",to="b",reason="busy"} 1`,
+				`transponder_fallbacks_total{route="m",from="b",to="a",reason="server_error"} 1`,
+			},
 		},
 		{
 			name: "failed with only a full target after it", statuses: []int{503, 200}, full: []bool{false, true}, code: 502,
@@ -348,16 +365,24 @@ func TestFallbackCountedWhereCallLands(t *testing.T) {
 				defer release()
 			}
 			e := setupMetered(t, nil, withRouter(r))
-			done := make(chan int)
-			go func() { done <- e.chat(t, ping).Code }()
+			done := make(chan *httptest.ResponseRecorder)
+			go func() { done <- e.chat(t, ping) }()
 			if tt.queue {
 				waitQueued(t, e)
 			}
 			for _, k := range tt.free {
 				releases[k]()
 			}
-			if code := <-done; code != tt.code {
-				t.Fatalf("status %d", code)
+			rec := <-done
+			if rec.Code != tt.code {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if h := rec.Header().Get("X-Transponder-Fallbacks"); h != strconv.Itoa(tt.fallbacks) {
+				t.Errorf("X-Transponder-Fallbacks = %s, want %d", h, tt.fallbacks)
+			}
+			recs, err := e.db.RecentUsage(t.Context(), store.DefaultOrg, 1)
+			if err != nil || len(recs) != 1 || recs[0].Fallbacks != tt.fallbacks {
+				t.Errorf("usage %+v, %v; want fallbacks %d", recs, err, tt.fallbacks)
 			}
 			got := e.scrape(t)
 			wantMetrics(t, got, tt.want...)
@@ -418,6 +443,23 @@ func TestQueueSkipsTargetThatCannotTake(t *testing.T) {
 				t.Fatalf("the upstream was called %d times", up.calls.Load())
 			}
 		})
+	}
+}
+
+// A call that left a full target for one that refused its request moved nowhere, so the busy
+// answer counts no fallback.
+func TestBusyAfterRefusalCountsNoFallback(t *testing.T) {
+	a := countedUpstream(t, status(200, okChat))
+	gm := countedUpstream(t, status(200, okGenerate))
+	r := router.New(route("m", oneSlot(oaTarget("a", "", a)), gmTarget(gm)))
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	rec := e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("X-Transponder-Fallbacks") != "0" {
+		t.Fatalf("status %d, headers %v: %s", rec.Code, rec.Header(), rec.Body)
+	}
+	if recs, err := e.db.RecentUsage(t.Context(), store.DefaultOrg, 1); err != nil || len(recs) != 1 || recs[0].Fallbacks != 0 {
+		t.Fatalf("usage %+v, %v", recs, err)
 	}
 }
 
