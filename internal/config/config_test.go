@@ -50,6 +50,19 @@ func TestLoadSettings(t *testing.T) {
 	}
 }
 
+func TestLoadProviderAttemptTimeout(t *testing.T) {
+	c, err := Load(writeFile(t, "providers:\n  - {name: ollama, type: echo, attempt_timeout: 3m}\n  - {name: cloud, type: echo}\nroutes:\n  - {match: '*', targets: [{provider: ollama}, {provider: cloud}]}\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Providers[0].AttemptTimeout; got == nil || *got != 3*time.Minute {
+		t.Fatalf("ollama attempt_timeout %v", got)
+	}
+	if got := c.Providers[1].AttemptTimeout; got != nil {
+		t.Fatalf("cloud attempt_timeout %v, want unset", *got)
+	}
+}
+
 func TestLoadShutdownDelay(t *testing.T) {
 	tests := []struct {
 		name string
@@ -283,6 +296,10 @@ func TestLoadRejects(t *testing.T) {
 		{name: "listen address with an empty zone", body: "listen_addr: \"[fe80::1%]:8080\"\n", want: "only an IPv6 address takes"},
 		{name: "ops listen address with the same link-local address", body: "listen_addr: \"[fe80::1%eth0]:8080\"\nops_listen_addr: \"[fe80:0:0:0:0:0:0:1%eth0]:8080\"\n", want: "must differ"},
 		{name: "missing file", path: filepath.Join(t.TempDir(), "nope.yaml")},
+		{name: "oidc user claim without issuer", body: "auth:\n  oidc:\n    user_claim: email\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc teams claim without issuer", body: "auth:\n  oidc:\n    teams_claim: roles\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc clock skew without issuer", body: "auth:\n  oidc:\n    clock_skew: 2m\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc user claim from the environment without issuer", environ: []string{"TRANSPONDER_AUTH__OIDC__USER_CLAIM=email"}, want: "auth.oidc.issuer is empty"},
 		{name: "provider without name", body: "providers:\n  - type: echo\n", want: "providers[0]"},
 		{name: "duplicate provider", body: "providers:\n  - {name: a, type: echo}\n  - {name: a, type: echo}\n", want: `"a"`},
 		{name: "unknown provider type", body: "providers:\n  - {name: b, type: bedrock}\n", want: "bedrock"},
@@ -300,6 +317,9 @@ func TestLoadRejects(t *testing.T) {
 		{name: "negative cooldown", body: "settings:\n  cooldown: -1s\n", want: "cooldown"},
 		{name: "negative cooldown failures", body: "settings:\n  cooldown_failures: -1\n", want: "cooldown_failures"},
 		{name: "negative attempt timeout", body: "settings:\n  attempt_timeout: -1s\n", want: "attempt_timeout"},
+		{name: "provider attempt timeout of zero", body: "providers:\n  - {name: ollama, type: echo, attempt_timeout: 0s}\nroutes:\n  - {match: '*', targets: [{provider: ollama}]}\n", want: `provider "ollama": attempt_timeout must be above 0s`},
+		{name: "negative provider attempt timeout", body: "providers:\n  - {name: ollama, type: echo, attempt_timeout: -5s}\nroutes:\n  - {match: '*', targets: [{provider: ollama}]}\n", want: `provider "ollama": attempt_timeout must be above 0s`},
+		{name: "provider attempt timeout not a duration", body: "providers:\n  - {name: ollama, type: echo, attempt_timeout: soon}\nroutes:\n  - {match: '*', targets: [{provider: ollama}]}\n", want: "`soon`"},
 		{name: "negative shutdown delay", body: "settings:\n  shutdown_delay: -1s\n", want: "settings.shutdown_delay -1s must be positive"},
 		{name: "negative shutdown timeout", body: "settings:\n  shutdown_timeout: -1s\n", want: "shutdown_timeout"},
 		{name: "request timeout not a duration", body: "settings:\n  request_timeout: soon\n", want: "`soon`"},

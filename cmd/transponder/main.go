@@ -501,7 +501,11 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 		if p.Unusable != nil {
 			prov = provider.Unusable(prov, p.Unusable)
 		}
-		providers[p.Name] = router.Target{Provider: prov, Type: p.Type, Free: spec.Free}
+		target := router.Target{Provider: prov, Type: p.Type, Free: spec.Free}
+		if p.AttemptTimeout != nil {
+			target.AttemptTimeout = *p.AttemptTimeout
+		}
+		providers[p.Name] = target
 	}
 	routes := make([]router.Route, 0, len(cfg.Routes))
 	for _, r := range cfg.Routes {
