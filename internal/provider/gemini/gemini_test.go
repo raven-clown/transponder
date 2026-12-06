@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/raven-clown/transponder/internal/provider"
@@ -132,6 +133,63 @@ func TestRejectsUnsafeModelNames(t *testing.T) {
 	}
 	if called {
 		t.Fatal("an unsafe model name reached the upstream")
+	}
+}
+
+// The checks refuse exactly what Chat, ChatStream and Embed refuse before sending, so the
+// gateway can trust them to skip a full target.
+func TestChecksMatchCalls(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],"embeddings":[{"values":[1]}]}`)
+	}))
+	defer srv.Close()
+	a := New("g", srv.URL, "gk", nil)
+	ctx := context.Background()
+	user := func(parts ...schema.Part) []schema.Message { return []schema.Message{{Role: "user", Content: parts}} }
+	for _, tt := range []struct {
+		name    string
+		chat    *schema.ChatRequest
+		embed   *schema.EmbedRequest
+		refused bool
+	}{
+		{name: "text", chat: &schema.ChatRequest{Model: "gemini-2.5-flash", Messages: user(schema.Part{Type: schema.PartText, Text: "hi"})}},
+		{name: "inline image", chat: &schema.ChatRequest{Model: "gemini-2.5-flash", Messages: user(schema.Part{Type: schema.PartImage, Image: &schema.Image{MediaType: "image/png", Data: "aGk="}})}},
+		{name: "image at a URL", refused: true, chat: &schema.ChatRequest{Model: "gemini-2.5-flash", Messages: user(schema.Part{Type: schema.PartImage, Image: &schema.Image{URL: "https://example.com/a.png"}})}},
+		{name: "image type", refused: true, chat: &schema.ChatRequest{Model: "gemini-2.5-flash", Messages: user(schema.Part{Type: schema.PartImage, Image: &schema.Image{MediaType: "image/gif", Data: "aGk="}})}},
+		{name: "unsafe chat model", refused: true, chat: &schema.ChatRequest{Model: "../files"}},
+		{name: "embeddings", embed: &schema.EmbedRequest{Model: "text-embedding-004", Input: []string{"hi"}}},
+		{name: "unsafe embeddings model", refused: true, embed: &schema.EmbedRequest{Model: "a/b", Input: []string{"hi"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := calls.Load()
+			var checkErr, callErr, streamErr error
+			if tt.chat != nil {
+				checkErr = a.CheckChat(tt.chat)
+				_, callErr = a.Chat(ctx, tt.chat)
+				if st, err := a.ChatStream(ctx, tt.chat); err != nil {
+					streamErr = err
+				} else {
+					_ = st.Close()
+				}
+			} else {
+				checkErr = a.CheckEmbed(tt.embed)
+				_, callErr = a.Embed(ctx, tt.embed)
+				streamErr = callErr
+			}
+			if errors.Is(checkErr, provider.ErrUnsupported) != tt.refused || checkErr != nil && !tt.refused {
+				t.Fatalf("check err = %v, want refused %v", checkErr, tt.refused)
+			}
+			for _, err := range []error{callErr, streamErr} {
+				if errors.Is(err, provider.ErrUnsupported) != tt.refused {
+					t.Fatalf("call err = %v, want refused %v", err, tt.refused)
+				}
+			}
+			if sent := calls.Load() != before; sent == tt.refused {
+				t.Fatalf("sent %v, refused %v", sent, tt.refused)
+			}
+		})
 	}
 }
 

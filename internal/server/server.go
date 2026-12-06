@@ -113,6 +113,7 @@ type call struct {
 	claimed  func()                      // gives back the plan's count on its first target until an attempt takes it
 	resolved router.Resolved             // the target being tried
 	refuses  func(router.Resolved) error // the input error a target would give, known without an attempt; may be nil
+	checked  *parsed                     // the canonical request precheck read, kept for the call's other full targets
 	cut      bool                        // the answering target's stream broke after it had started
 	tried    bool                        // a provider was asked, so the metrics name it
 	span     *telemetry.Span             // the request's span; nil when tracing is off
@@ -225,7 +226,7 @@ func (g *gateway) applyParams(c *call) {
 	g.d.Logger.DebugContext(c.r.Context(), "route params", "route", c.plan.Route, "changed", changed)
 }
 
-// use makes t the target being tried, after fallbacks earlier targets failed.
+// use makes t the target being tried, after the call moved between targets fallbacks times.
 func (g *gateway) use(c *call, t router.Resolved, fallbacks int) {
 	c.resolved = t
 	c.rec.Provider = t.Provider.Name()

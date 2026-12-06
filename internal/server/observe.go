@@ -275,12 +275,30 @@ func setUsage(s *telemetry.Span, rec *store.UsageRecord) {
 // ahead of it in the plan: the call never ran there, and came back to wait for the earlier one.
 func (g *gateway) landed(c *call, s *runState, i int) {
 	for _, l := range s.left {
-		if l.at == i || l.at > i && (l.reason == "busy" || l.reason == "unsupported") {
+		if !l.movesTo(i) {
 			continue
 		}
 		g.d.Metrics.Fallback(c.plan.Route, c.plan.Targets[l.at].Provider.Name(), c.plan.Targets[i].Provider.Name(), l.reason)
+		s.moved++
 	}
 	s.left = s.left[:0]
+}
+
+// movesTo reports whether landing on target i of the plan counts leaving l as a move.
+func (l leave) movesTo(i int) bool {
+	return l.at != i && (l.at < i || l.reason != "busy" && l.reason != "unsupported")
+}
+
+// fallbacksAt is the count of moves the call will have made once it lands on target i, which
+// the header and the usage record give before the attempt answers.
+func (s *runState) fallbacksAt(i int) int {
+	n := s.moved
+	for _, l := range s.left {
+		if l.movesTo(i) {
+			n++
+		}
+	}
+	return n
 }
 
 // fallbackReason sorts the error that made a call leave a target into a few fixed names.
