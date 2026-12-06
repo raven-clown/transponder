@@ -157,6 +157,7 @@ A target with `max_concurrency` takes that many attempts at once on each replica
 | A reload that removes or raises a cap serves the calls queued under the old one at once | `TestCapChangeWithCallsQueued` in `internal/router/slots_test.go` |
 | A call is not queued on a full target that could never take its request | `TestQueueSkipsTargetThatCannotTake` in `internal/server/busy_test.go` |
 | A fallback is counted only once another target takes the call, and names that target | `TestFallbackCountedWhereCallLands` in `internal/server/busy_test.go` |
+| A target refused before its attempt is not counted as a move when the call is served by a full target ahead of it | `TestRefusedTargetCountsNoFallback` in `internal/server/busy_test.go` |
 | A queued attempt that fails waits for the targets left, and the last one's failure is the answer | `TestQueuedAttemptFails` in `internal/server/busy_test.go` |
 | A raised cap serves queued calls first, and a lowered one hands no slot on while exceeded | `TestCapChangeWithCallsQueued` in `internal/router/slots_test.go` |
 | A queue timeout or a caller who leaves leaves no waiter behind | `TestWaitTimeout`, `TestWaitCallerGone` in `internal/router/slots_test.go` |

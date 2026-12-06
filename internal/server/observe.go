@@ -271,11 +271,11 @@ func setUsage(s *telemetry.Span, rec *store.UsageRecord) {
 }
 
 // landed counts the moves to target i of the plan from the targets the call left since its
-// last attempt. A full target is not left for one ahead of it in the plan: the call waited on
-// both and the earlier one came free first.
+// last attempt. A target that was full or could not take the request is not left for one
+// ahead of it in the plan: the call never ran there, and came back to wait for the earlier one.
 func (g *gateway) landed(c *call, s *runState, i int) {
 	for _, l := range s.left {
-		if l.at == i || l.reason == "busy" && l.at > i {
+		if l.at == i || l.at > i && (l.reason == "busy" || l.reason == "unsupported") {
 			continue
 		}
 		g.d.Metrics.Fallback(c.plan.Route, c.plan.Targets[l.at].Provider.Name(), c.plan.Targets[i].Provider.Name(), l.reason)

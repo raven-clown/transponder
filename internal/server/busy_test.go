@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -403,6 +404,30 @@ func TestQueueSkipsTargetThatCannotTake(t *testing.T) {
 				t.Fatalf("the upstream was called %d times", up.calls.Load())
 			}
 		})
+	}
+}
+
+// A target refused before its attempt was never run, so the call moved nowhere when it is
+// served by the full target ahead of it.
+func TestRefusedTargetCountsNoFallback(t *testing.T) {
+	oa := countedUpstream(t, status(200, `{"id":"r","object":"response","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	an := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", oa)), anTarget("", an))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	release := hold(t, r)
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan *httptest.ResponseRecorder)
+	go func() {
+		done <- e.call(http.MethodPost, "/v1/responses", e.keys["member"], `{"model":"m","input":"hi"}`)
+	}()
+	waitQueued(t, e)
+	release()
+	if rec := <-done; rec.Code != http.StatusOK || oa.calls.Load() != 1 || an.calls.Load() != 0 {
+		t.Fatalf("status %d, calls a %d, anthropic %d: %s", rec.Code, oa.calls.Load(), an.calls.Load(), rec.Body)
+	}
+	if got := e.scrape(t); strings.Contains(got, "transponder_fallbacks_total{") {
+		t.Fatalf("a fallback was counted:\n%s", got)
 	}
 }
 

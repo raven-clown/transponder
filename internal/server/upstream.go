@@ -133,7 +133,12 @@ func (g *gateway) run(c *call, attempt func() error) {
 			// Known before a slot is taken, so a full target that could never take the
 			// request is not waited for.
 			if err := c.refuses(t); err != nil {
-				g.tryOn(c, &s, i, t, func() error { return err }, func() {})
+				// No attempt runs, so the call lands nowhere and gives back any claim here.
+				if i == 0 {
+					c.unclaim()
+				}
+				g.use(c, t, i)
+				g.skip(&s, i, t, g.try(c, i), &attemptError{err: err, input: true})
 				continue
 			}
 		}
@@ -200,7 +205,9 @@ type runState struct {
 	// once it lands on another.
 	left []leave
 	// refused holds the provider types that could not take the request, so the call does not
-	// wait for a full target of one of them.
+	// wait for a full target of one of them. Such a refusal is found before anything is sent,
+	// by the type's adapter, so another target of the type would refuse too; a server's own
+	// refusal is an upstream error and is not counted here.
 	refused []string
 }
 
@@ -237,13 +244,7 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 		ae = &attemptError{err: err}
 	}
 	if ae.input {
-		s.input = ae
-		// A target that could not take the request never answered, so the caller is not
-		// told that every provider is rate limiting when one of them was skipped.
-		s.rateLimited = false
-		try.skipped()
-		s.left = append(s.left, leave{i, "unsupported"})
-		s.refused = append(s.refused, t.Type)
+		g.skip(s, i, t, try, ae)
 		return false, false
 	}
 	try.failed(ae.err)
@@ -265,6 +266,17 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	}
 	s.left = append(s.left, leave{i, fallbackReason(ae.err)})
 	return false, false
+}
+
+// skip records that t, target i of the plan, could not take the request.
+func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemptError) {
+	s.input = ae
+	// A target that could not take the request never answered, so the caller is not told
+	// that every provider is rate limiting when one of them was skipped.
+	s.rateLimited = false
+	tr.skipped()
+	s.left = append(s.left, leave{i, "unsupported"})
+	s.refused = append(s.refused, t.Type)
 }
 
 // queue waits up to the route's queue_timeout for a slot on any of the full targets and runs
