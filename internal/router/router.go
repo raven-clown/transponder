@@ -59,6 +59,9 @@ type Resolved struct {
 	ModelFromCaller bool
 	Tier, Weight    int
 	MaxConcurrency  int
+	// Failing is set when the plan put the target last for being in cooldown or found down
+	// by a health check.
+	Failing bool
 }
 
 // Plan is the targets to try for one call, in order, who may make the call and the route's
@@ -250,6 +253,7 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 			}
 			h, ok := r.health.m[healthKey(res)]
 			if (ok && now.Before(h.until)) || (probed && !r.prober.Up(res.Provider.Name())) {
+				res.Failing = true
 				cooling = append(cooling, res)
 				continue
 			}

@@ -131,7 +131,7 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	waitQueued(t, e)
 	release()
 	if code := <-done; code != http.StatusOK || up.calls.Load() != 1 {
 		t.Fatalf("status %d, calls %d", code, up.calls.Load())
@@ -161,7 +161,7 @@ func TestQueuedAttemptCounted(t *testing.T) {
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	waitQueued(t, e)
 	release()
 	<-opened
 	if got := r.Upstreams(); len(got) != 1 || got[0].InFlight != 1 {
@@ -190,28 +190,73 @@ func TestQueueEndsAtRequestTimeout(t *testing.T) {
 	}
 }
 
-// A queued call gets one attempt: when the target it waited for fails, it is answered with
-// that failure, and no fallback is counted, since there is none.
+// A queued call whose attempt fails waits again for the full targets it has not tried, and
+// when none is left it is answered with that failure, with no fallback counted after it.
 func TestQueuedAttemptFails(t *testing.T) {
+	t.Run("waits for the next target", func(t *testing.T) {
+		a := countedUpstream(t, status(503, "down"))
+		b := countedUpstream(t, status(200, okChat))
+		routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
+		routes[0].QueueTimeout = time.Minute
+		r := router.New(routes)
+		releaseA := hold(t, r)
+		p, _ := r.Plan("m")
+		releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
+		e := setupMetered(t, nil, withRouter(r))
+		done := make(chan int)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+		releaseA()
+		releaseB()
+		if code := <-done; code != http.StatusOK || a.calls.Load() != 1 || b.calls.Load() != 1 {
+			t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
+		}
+	})
+	t.Run("the last one fails", func(t *testing.T) {
+		a := countedUpstream(t, status(503, "down"))
+		routes := route("m", oneSlot(oaTarget("a", "", a)))
+		routes[0].QueueTimeout = time.Minute
+		r := router.New(routes)
+		releaseA := hold(t, r)
+		e := setupMetered(t, nil, withRouter(r))
+		done := make(chan int)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+		releaseA()
+		if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 {
+			t.Fatalf("status %d, calls a %d", code, a.calls.Load())
+		}
+		if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
+			t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
+		}
+	})
+}
+
+// A full target that is failing, in cooldown or found down, frees its slots fastest, since
+// its attempts fail. A queued call must not be fed to it while a healthy target is full too.
+func TestQueueSkipsFailingTarget(t *testing.T) {
 	a := countedUpstream(t, status(503, "down"))
 	b := countedUpstream(t, status(200, okChat))
 	routes := route("m", oneSlot(oaTarget("a", "", a)), oneSlot(oaTarget("b", "", b)))
 	routes[0].QueueTimeout = time.Minute
 	r := router.New(routes)
-	releaseA := hold(t, r)
+	r.SetCooldown(1, time.Minute, time.Now)
 	p, _ := r.Plan("m")
-	releaseB, _, _ := r.Take(t.Context(), p.Targets[1])
-	defer releaseB()
+	r.Report(p.Targets[0], false)
+	p, _ = r.Plan("m")
+	if p.Targets[0].Provider.Name() != "b" {
+		t.Fatalf("a in cooldown was not put last: %s first", p.Targets[0].Provider.Name())
+	}
+	releaseB, _, _ := r.Take(t.Context(), p.Targets[0])
+	releaseA, _, _ := r.Take(t.Context(), p.Targets[1])
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)
 	go func() { done <- e.chat(t, ping).Code }()
-	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	waitQueued(t, e)
 	releaseA()
-	if code := <-done; code != http.StatusBadGateway || a.calls.Load() != 1 || b.calls.Load() != 0 {
+	releaseB()
+	if code := <-done; code != http.StatusOK || a.calls.Load() != 0 || b.calls.Load() != 1 {
 		t.Fatalf("status %d, calls a %d b %d", code, a.calls.Load(), b.calls.Load())
-	}
-	if got := e.scrape(t); strings.Contains(got, `reason="server_error"`) {
-		t.Fatalf("a fallback was counted after the queued attempt:\n%s", got)
 	}
 }
 
@@ -320,9 +365,10 @@ func TestSlotReleasedOnEveryExit(t *testing.T) {
 	}
 }
 
-// waitForMetric polls the metrics until line is there.
-func waitForMetric(t *testing.T, e *metered, line string) {
+// waitQueued polls the metrics until one call is queued on route m.
+func waitQueued(t *testing.T, e *metered) {
 	t.Helper()
+	const line = `transponder_queued_requests{route="m"} 1`
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(e.scrape(t), line+"\n") {
 		if time.Now().After(deadline) {
