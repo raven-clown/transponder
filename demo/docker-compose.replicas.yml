@@ -29,6 +29,10 @@ x-replica: &replica
       condition: service_healthy
     flaky:
       condition: service_healthy
+    gpu-fast:
+      condition: service_healthy
+    gpu-slow:
+      condition: service_healthy
   healthcheck:
     test: ["CMD", "/sim", "probe", "http://localhost:9464/readyz"]
     interval: 3s

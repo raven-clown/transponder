@@ -26,11 +26,14 @@ type scenario struct {
 	path   string
 	model  string
 	stream bool
+	// burst is how many copies of the call are sent at once, when more than one.
+	burst int
 }
 
 // scenarios are chosen so every panel of the dashboard has something to show: two routes,
-// streams, embeddings, Responses API calls, a route whose first provider fails, a caller over
-// its rate, a caller over its budget, a route only one key may use, and a few plain mistakes.
+// streams, embeddings, Responses API calls, a route whose first provider fails, a pool of two
+// backends that a burst fills until calls queue, a caller over its rate, a caller over its
+// budget, a route only one key may use, and a few plain mistakes.
 var scenarios = []scenario{
 	{name: "chat", weight: 35, key: "tp_demo_alice", path: "/v1/chat/completions", model: "fast"},
 	{name: "chat stream", weight: 15, key: "tp_demo_bob", path: "/v1/chat/completions", model: "fast", stream: true},
@@ -38,6 +41,9 @@ var scenarios = []scenario{
 	{name: "responses stream", weight: 4, key: "tp_demo_bob", path: "/v1/responses", model: "fast", stream: true},
 	{name: "chat with fallback", weight: 20, key: "tp_demo_alice", path: "/v1/chat/completions", model: "smart"},
 	{name: "stream with fallback", weight: 5, key: "tp_demo_bob", path: "/v1/chat/completions", model: "smart", stream: true},
+	{name: "pool chat", weight: 12, key: "tp_demo_alice", path: "/v1/chat/completions", model: "local-pool"},
+	{name: "pool stream", weight: 6, key: "tp_demo_bob", path: "/v1/chat/completions", model: "local-pool", stream: true},
+	{name: "pool burst", weight: 2, key: "tp_demo_alice", path: "/v1/chat/completions", model: "local-pool", burst: 20},
 	{name: "embeddings over the rate", weight: 15, key: "tp_demo_batch", path: "/v1/embeddings", model: "embed"},
 	{name: "chat over the budget", weight: 5, key: "tp_demo_trial", path: "/v1/chat/completions", model: "smart"},
 	{name: "private route, allowed", weight: 3, key: "tp_demo_alice", path: "/v1/chat/completions", model: "private"},
@@ -188,17 +194,23 @@ func (t *traffic) run(ctx context.Context) {
 		case <-report.C:
 			t.summary()
 		case <-tick.C:
-			s, body := pick(t.random()), t.random()
-			select {
-			case slots <- struct{}{}:
-			default:
-				continue
-			}
-			wg.Go(func() {
-				defer func() { <-slots }()
-				t.send(ctx, s, s.body(body))
-			})
+			t.launch(ctx, pick(t.random()), t.random(), slots, &wg)
 		}
+	}
+}
+
+// launch starts the calls of s, all of a burst at once, as long as slots has room for them.
+func (t *traffic) launch(ctx context.Context, s scenario, body float64, slots chan struct{}, wg *sync.WaitGroup) {
+	for range max(1, s.burst) {
+		select {
+		case slots <- struct{}{}:
+		default:
+			return
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			t.send(ctx, s, s.body(body))
+		})
 	}
 }
 
