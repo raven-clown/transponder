@@ -408,6 +408,19 @@ func checkSharedCaps(routes []Route) error {
 			}
 		}
 	}
+	// A target that keeps the caller's model shares slots with a named model of the same
+	// provider whenever a caller names it. A route with no cap counts no slots, so only two
+	// caps can disagree.
+	for _, r := range routes {
+		for i, t := range r.Targets {
+			caller, ok := seen[[2]string{t.Provider, ""}]
+			if t.Model == "" || !ok || caller.n == 0 || t.MaxConcurrency == 0 || caller.n == t.MaxConcurrency {
+				continue
+			}
+			return fmt.Errorf("config: route %q: targets[%d].max_concurrency is %d but route %q sends provider %q the caller's model, which may be %q, with %d; one provider and model shares one cap, so set the same on both",
+				r.Match, i, t.MaxConcurrency, caller.route, t.Provider, t.Model, caller.n)
+		}
+	}
 	return nil
 }
 
