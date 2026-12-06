@@ -217,7 +217,7 @@ routes:
 
 ## Budgets
 
-A budget caps what a subject spends in USD per UTC day or month. A spent budget answers 402 `budget_exceeded`.
+A budget caps what a subject spends in USD per UTC day or month. A spent budget answers 402 `budget_exceeded` to a paid call. A call that costs nothing, such as one to a route whose targets are all free, passes any budget, even one of `0` or one that is spent. A route with a free target and a paid fallback reserves the paid target's price, so its calls need room in the budget.
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
