@@ -22,6 +22,27 @@ After `settings.cooldown_failures` failures in a row (default 3), a target is pu
 | A reload keeps the cooldowns | `TestLoadLiveKeepsCooldowns` in `cmd/transponder/main_test.go`, `TestKeepHealth` in `internal/router/router_test.go` |
 | The record of failing targets stays bounded | `TestHealthIsBounded` in `internal/router/router_test.go` |
 
+## A backend that dies mid-pool
+
+A route whose targets share a tier spreads calls by load. When one server of the pool dies, the calls running on it fail and fall back like any other failure, to the next target of the plan, which is another server of the same tier when there is one. With a `health_check` on the provider, each replica probes it every interval; two failed probes in a row mark it down, and from then on every route puts its targets last, whatever their tier, alongside targets in cooldown, so calls stop reaching it before they wait on it. It is still tried when every other target has failed. One probe that passes marks it up again; a successful call does not, so a server that answers some calls and fails its probe stays last. A provider without a health check relies on the cooldown alone.
+
+| Behaviour | Test |
+|---|---|
+| A down provider's targets go last in every route, and a route with no other target still tries it | `TestPlanDownLast` in `internal/router/probe_test.go` |
+| Two failures in a row mark a provider down, one pass marks it up, and an answer below 500 passes | `TestProbeStates`, `TestProbeConnectFailure` in `internal/router/probe_test.go` |
+| Probes carry no key | `TestProbeSendsNoCredentials` in `internal/router/probe_test.go` |
+| A reload starts, stops and resets probes as providers change | `TestProberSync` in `internal/router/probe_test.go`, `TestLoadLiveSyncsProbes` in `cmd/transponder/main_test.go` |
+| Calls running on a target are counted until their stream ends, and a failed attempt gives its count back | `TestInflightDuringStream` in `internal/server/inflight_test.go`, `TestBeginEnd` in `internal/router/router_test.go` |
+
+## A probe that hangs
+
+A probe gives up after its interval or 10 seconds, whichever is shorter, and counts as a `timeout` failure. Ticks that arrive while a probe is still running are dropped, so a hung server never has probes stacked against it, and calls never wait on a probe: a plan reads the last result only.
+
+| Behaviour | Test |
+|---|---|
+| A hung probe ends at its timeout as a failure | `TestProbeStates` in `internal/router/probe_test.go` |
+| No second probe starts while one hangs | `TestProbeNoOverlap` in `internal/router/probe_test.go` |
+
 ## Upstream slow
 
 `settings.attempt_timeout` (default 1m) bounds how long one target may take to send its response headers, or its first event when streaming. A target past it is skipped as above, with the reason `timeout`. Once the answer has started, a slow body is not cut by the attempt timeout. `settings.request_timeout` (default 10m) bounds the whole call, streaming included, and stops fallback when it runs out. There is no timeout between two events of a stream, since a reasoning model can be silent for minutes: a stream that stalls after its first output runs until `request_timeout`, ends with an error event, and counts as a failure toward the target's cooldown.

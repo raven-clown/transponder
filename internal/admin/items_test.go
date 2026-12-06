@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,58 @@ func TestProviders(t *testing.T) {
 		t.Fatalf("get %d %q", get.Code, get.Header().Get("ETag"))
 	}
 	wantError(t, e.do(auth.RoleViewer, http.MethodGet, "/providers/nobody", nil), http.StatusNotFound, "not_found", "")
+}
+
+func TestProviderHealthCheck(t *testing.T) {
+	e := newEnv(t)
+	rec := e.do(auth.RoleAdmin, http.MethodPost, "/providers", map[string]any{
+		"name": "gpu1", "type": "vllm", "base_url": "http://gpu1:8000/v1", "health_check": map[string]any{"interval": "10s"},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if hc := decodeBody(t, rec)["health_check"]; !reflect.DeepEqual(hc, map[string]any{"interval": "10s"}) {
+		t.Fatalf("health_check %v", hc)
+	}
+	rc, err := Runtime(e.t.Context(), e.db, e.box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hc := rc.Providers[0].HealthCheck; hc == nil || hc.Interval != 10*time.Second || hc.Path != "" {
+		t.Fatalf("runtime health check %+v", hc)
+	}
+
+	rec = e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"health_check": map[string]any{"interval": "1m30s", "path": "/health"}})
+	if hc := decodeBody(t, rec)["health_check"]; !reflect.DeepEqual(hc, map[string]any{"interval": "1m30s", "path": "/health"}) {
+		t.Fatalf("patched health_check %v", hc)
+	}
+	// Leaving it out keeps it; null stops probing.
+	rec = e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"base_url": "http://gpu1:8001/v1"})
+	if hc := decodeBody(t, rec)["health_check"]; hc == nil {
+		t.Fatal("a patch without health_check dropped it")
+	}
+	rec = e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"health_check": nil})
+	if _, ok := decodeBody(t, rec)["health_check"]; ok {
+		t.Fatal("null did not remove the health check")
+	}
+
+	for _, tt := range []struct {
+		hc    any
+		field string
+	}{
+		{map[string]any{"interval": "500ms"}, "health_check.interval"},
+		{map[string]any{"interval": "soon"}, "health_check.interval"},
+		{map[string]any{"interval": "10s", "path": "models"}, "health_check.path"},
+		{"10s", "health_check"},
+		{map[string]any{"interval": "10s", "timeout": "1s"}, "timeout"},
+	} {
+		wantError(t, e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"health_check": tt.hc}), http.StatusBadRequest, "invalid", tt.field)
+	}
+	// A create refuses an unknown key in health_check the same way.
+	rec = e.do(auth.RoleAdmin, http.MethodPost, "/providers", map[string]any{
+		"name": "gpu2", "type": "vllm", "base_url": "http://gpu2:8000/v1", "health_check": map[string]any{"interval": "10s", "timeout": "1s"},
+	})
+	wantError(t, rec, http.StatusBadRequest, "invalid", "timeout")
 }
 
 func TestProviderInUse(t *testing.T) {

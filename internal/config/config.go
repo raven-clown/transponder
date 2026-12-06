@@ -259,6 +259,33 @@ type Provider struct {
 	// the provider's key does, so
 	// every call to this provider fails with it while the rest of the config keeps serving.
 	Unusable error `yaml:"-"`
+	// HealthCheck, when set, probes the provider so its targets go last while it is down.
+	HealthCheck *HealthCheck `yaml:"health_check"`
+}
+
+// HealthCheck probes a provider with GET {base_url}{path} every Interval, without credentials.
+type HealthCheck struct {
+	Interval time.Duration `yaml:"interval"`
+	// Path is joined to base_url. Empty means /models.
+	Path string `yaml:"path"`
+}
+
+// minProbeInterval keeps probes from becoming load on the provider.
+const minProbeInterval = time.Second
+
+// checkHealthCheck checks a provider's health check, if it has one.
+func checkHealthCheck(p Provider) error {
+	h := p.HealthCheck
+	if h == nil {
+		return nil
+	}
+	if h.Interval < minProbeInterval {
+		return fmt.Errorf("config: provider %q: health_check.interval must be at least 1s", p.Name)
+	}
+	if h.Path != "" && !strings.HasPrefix(h.Path, "/") {
+		return fmt.Errorf("config: provider %q: health_check.path must start with /", p.Name)
+	}
+	return nil
 }
 
 // Route sends the models matching Match to its targets.
@@ -699,6 +726,9 @@ func (c *Bootstrap) ValidateRuntime() error {
 			if u, err := url.Parse(p.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return fmt.Errorf("config: provider %q: base_url must be an http or https URL", p.Name)
 			}
+		}
+		if err := checkHealthCheck(p); err != nil {
+			return err
 		}
 		if err := provider.CheckHeaders(p.Headers); err != nil {
 			return fmt.Errorf("config: provider %q: %w", p.Name, err)
