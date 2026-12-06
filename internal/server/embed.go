@@ -72,11 +72,11 @@ func (g *gateway) embedCanonical(c *call) error {
 		return badInput(err)
 	}
 	req.Model = c.resolved.Model
-	resp, err := c.resolved.Provider.Embed(upstreamContext(c), req)
+	resp, err := c.resolved.Provider.Embed(upstreamContext(c), &req.EmbedRequest)
 	if err != nil {
 		return failed(err, false)
 	}
-	body, err := openai.EncodeEmbedResponse(resp)
+	body, err := openai.EncodeEmbedResponse(resp, req.EncodingFormat)
 	if err != nil {
 		writeError(c.w, http.StatusInternalServerError, "api_error", "", "", "could not encode the response")
 		return nil //nolint:nilerr // the 500 above is the answer

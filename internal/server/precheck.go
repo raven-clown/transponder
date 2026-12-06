@@ -71,8 +71,8 @@ func checkChat(ck provider.Checker, req *schema.ChatRequest, model string) error
 }
 
 // checkEmbed checks req as it goes to model, leaving the shared request as it was.
-func checkEmbed(ck provider.Checker, req *schema.EmbedRequest, model string) error {
-	r := *req
+func checkEmbed(ck provider.Checker, req *openai.EmbedCall, model string) error {
+	r := req.EmbedRequest
 	r.Model = model
 	return ck.CheckEmbed(&r)
 }

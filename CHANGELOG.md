@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- `/v1/embeddings` honors `encoding_format: "base64"` on calls translated to Gemini and other non-OpenAI targets: each `embedding` is a base64 string of little-endian float32 values, as OpenAI sends it, instead of a list of floats that the OpenAI SDK decodes as base64. `"float"` or no field gives lists as before, and any other value is refused with 400 `invalid_value` on `encoding_format` (#322).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
