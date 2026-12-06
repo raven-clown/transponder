@@ -25,17 +25,9 @@
 </p>
 
 > [!TIP]
-> **New in v0.3.0:** sign-in with OIDC and roles, access per route, a JSON admin API with an audit log, Postgres with several replicas sharing budgets, Prometheus metrics, OTLP tracing, images in chat, the OpenAI Responses API, and a five-minute demo. It is also faster than v0.2.4 on the same machine:
+> **New in v0.4.0:** pools of self-hosted GPU servers. Spread one model across several vLLM, Ollama or llama.cpp servers with tiers and weights, skip a server its health check finds down, cap the calls each server runs at once with a short wait queue shared by every replica, and set defaults and bounds for `max_tokens`, `temperature` and friends per route. Also new: headers and an attempt timeout per provider, `transponder keys create`, and free calls that pass a USD budget. [The self-hosting guide](docs/self-hosting.md) walks through a whole setup, and the demo runs a pool.
 >
-> | Measured with `bench/` | v0.2.4 | v0.3.0 |
-> |---|---:|---:|
-> | Chat calls a second at full load | 5,836 | **12,235** (2.1 times) |
-> | p99 latency added at full load | 47.0 ms | **11.6 ms** (75% lower) |
-> | Streamed calls that failed at full load | 56% | **0** |
-> | CPU time of one streamed call | 199 µs | **141 µs** (29% lower) |
-> | Allocations of one streamed call | 1,281 | **770** (40% fewer) |
->
-> Method, machine and every number: [docs/benchmarks.md](docs/benchmarks.md). Upgrading from v0.2.4? One change can break a config: `${VAR}` [no longer adds YAML structure](docs/configuration.md#where-settings-come-from).
+> Everything is opt-in: a config without the new keys works as in v0.3.4. Upgrading from v0.3.4? A config file now fails to load if a route names a model that an earlier pattern already matches, or if it sets `auth.oidc` claims or `clock_skew` without an issuer; the error says which route or key to fix. Speed numbers are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Contents
 
