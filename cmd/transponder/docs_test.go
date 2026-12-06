@@ -12,7 +12,7 @@ import (
 )
 
 // docsWithConfig are the pages whose YAML examples are transponder config files.
-var docsWithConfig = []string{"../../README.md", "../../docs/configuration.md"}
+var docsWithConfig = []string{"../../README.md", "../../docs/configuration.md", "../../docs/self-hosting.md"}
 
 // otherFile names the file an example is for on its first line, such as "# prometheus.yml" for a
 // Prometheus scrape config. Only examples for transponder's own file are loaded.
