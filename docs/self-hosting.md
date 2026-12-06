@@ -66,6 +66,7 @@ How the targets are picked:
 - Weight shares out calls that overlap. A call that arrives while nothing is running goes to the heaviest target, so with one call at a time `gpu1` or `gpu2` takes them all.
 - Set `tier` on every target of a route or on none. A route with no tiers tries its targets in the order listed, as before v0.4.0.
 - A target that keeps failing goes last for a while (three failures in a row, 30 seconds, set by `settings.cooldown_failures` and `settings.cooldown`), and a failed call moves on to the next target, as described in [Fallback](../README.md#fallback).
+- A stream that sends no first event within `settings.attempt_timeout`, 1 minute by default, moves on to the next target. A server that loads the model on its first call, as Ollama does after it unloads an idle one, can take longer: give its provider its own, such as `attempt_timeout: 3m`.
 
 The same model in different formats, such as full weights on vLLM and a 4-bit GGUF on llama.cpp, does not answer exactly alike. Keep servers of one quality in one tier, and put a lower quality one in a tier of its own, as `cpu1` is above.
 
