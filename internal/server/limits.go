@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math"
@@ -124,26 +125,64 @@ func maxField(m map[string]json.RawMessage, fields ...string) int64 {
 	return out
 }
 
-// capField lowers a numeric field of the JSON object to limit, setting it when missing if
-// setMissing. Bodies that are not objects come back unchanged.
+// capField lowers a numeric field of the JSON object to limit, setting it when missing or null
+// if setMissing. Every spelling of the field ends up under the exact key.
 func capField(m map[string]json.RawMessage, field string, limit int64, setMissing bool) {
-	// Servers written in Go read JSON keys without regard to case, so a Max_Tokens next to
-	// max_tokens could outrank the cap there.
-	for k := range m {
-		if k != field && strings.EqualFold(k, field) {
+	lowest, found, present := takeLowest(m, field)
+	switch {
+	case found && lowest <= limit:
+		m[field] = json.RawMessage(strconv.FormatInt(lowest, 10))
+	case present || setMissing:
+		m[field] = json.RawMessage(strconv.FormatInt(limit, 10))
+	}
+}
+
+// takeLowest drops every spelling of field but the exact one and returns the lowest number
+// among them, whether one could be read, and whether any was not null.
+func takeLowest(m map[string]json.RawMessage, field string) (lowest int64, found, present bool) {
+	// Servers written in Go read JSON keys without regard to case, so a Max_Tokens may be the
+	// caller's real limit there. The lowest readable spelling is kept, as the strictest ask.
+	for k, raw := range m {
+		if !strings.EqualFold(k, field) {
+			continue
+		}
+		if k != field {
 			delete(m, k)
 		}
+		if isNull(raw) {
+			continue
+		}
+		present = true
+		var n int64
+		if json.Unmarshal(raw, &n) == nil && (!found || n < lowest) {
+			lowest, found = n, true
+		}
 	}
-	raw, ok := m[field]
-	var n int64
-	if ok && json.Unmarshal(raw, &n) == nil && n <= limit {
-		return
-	}
-	if !ok && !setMissing {
-		return
-	}
-	m[field] = json.RawMessage(strconv.FormatInt(limit, 10))
+	return lowest, found, present
 }
+
+// hasField reports whether the object holds field in any letter case.
+func hasField(m map[string]json.RawMessage, field string) bool {
+	for k := range m {
+		if strings.EqualFold(k, field) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasValue reports whether the object holds field in any letter case with a value that is not
+// null.
+func hasValue(m map[string]json.RawMessage, field string) bool {
+	for k, raw := range m {
+		if strings.EqualFold(k, field) && !isNull(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
 func editJSON(body []byte, edit func(map[string]json.RawMessage)) []byte {
 	var m map[string]json.RawMessage
@@ -165,8 +204,13 @@ func capOpenAI(body []byte, providerType string, limit int64) []byte {
 		return body
 	}
 	return editJSON(body, func(m map[string]json.RawMessage) {
-		_, hasCompletion := m["max_completion_tokens"]
-		_, hasMax := m["max_tokens"]
+		// A null field is no limit, so it picks neither: a null max_completion_tokens would raise
+		// the caller's max_tokens to the cap, and OpenAI's reasoning models refuse max_tokens.
+		// Only an exact max_completion_tokens picks it, since servers other than OpenAI read
+		// max_tokens. capField still lowers any spelling of the other field.
+		raw, ok := m["max_completion_tokens"]
+		hasCompletion := ok && !isNull(raw)
+		hasMax := hasValue(m, "max_tokens")
 		switch {
 		case hasCompletion:
 			capField(m, "max_completion_tokens", limit, true)
@@ -205,13 +249,13 @@ func fitThinking(m map[string]json.RawMessage, reasoningLimit int64) {
 	_ = json.Unmarshal(m["max_tokens"], &maxTokens)
 	drop := false
 	m["thinking"] = editJSON(raw, func(t map[string]json.RawMessage) {
-		raw, has := t["budget_tokens"]
-		if !has {
+		if !hasField(t, "budget_tokens") {
 			return
 		}
-		var budget int64
-		if json.Unmarshal(raw, &budget) != nil {
-			drop = reasoningLimit > 0
+		budget, found, present := takeLowest(t, "budget_tokens")
+		if !found {
+			// A null budget reads as none at all, too small to think with.
+			drop = !present || reasoningLimit > 0
 			return
 		}
 		// Anthropic wants the thinking budget under max_tokens and at least 1024.
@@ -226,7 +270,7 @@ func fitThinking(m map[string]json.RawMessage, reasoningLimit int64) {
 			drop = true
 			return
 		}
-		capField(t, "budget_tokens", limit, false)
+		t["budget_tokens"] = json.RawMessage(strconv.FormatInt(limit, 10))
 	})
 	if drop {
 		delete(m, "thinking")
