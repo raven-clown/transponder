@@ -27,7 +27,7 @@
 > [!TIP]
 > **New in v0.4.0:** pools of self-hosted GPU servers. Spread one model across several vLLM, Ollama or llama.cpp servers with tiers and weights, skip a server its health check finds down, cap the calls each server runs at once with a short wait queue shared by every replica, and set defaults and bounds for `max_tokens`, `temperature` and friends per route. Also new: headers and an attempt timeout per provider, `transponder keys create`, and free calls that pass a USD budget. [The self-hosting guide](docs/self-hosting.md) walks through a whole setup, and the demo runs a pool.
 >
-> Everything is opt-in: a config without the new keys works as in v0.3.4. Upgrading from v0.3.4? A config file now fails to load if a route names a model that an earlier pattern already matches, or if it sets `auth.oidc` claims or `clock_skew` without an issuer; the error says which route or key to fix. Speed numbers are in [docs/benchmarks.md](docs/benchmarks.md).
+> The new features are opt-in: a config without the new keys keeps its routes, limits and keys. Some behavior changes without a key, such as redirects to another host no longer followed, a 503 `store_unavailable` while keys cannot be read, and fewer moves counted in `transponder_fallbacks_total`; [the changelog](CHANGELOG.md) lists them. Upgrading from v0.3.4? A config file now fails to load if a route names a model that an earlier pattern already matches, or if it sets `auth.oidc` claims or `clock_skew` without an issuer; the error says which route or key to fix. Speed numbers are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Contents
 
@@ -892,7 +892,7 @@ Released:
 - **v0.2.2** the Anthropic API in and out, Gemini, translation between dialects, Claude Code
 - **v0.2.3** budgets, token limits and request limits
 - **v0.2.4** fallback with a cooldown, `GET /v1/usage`
-- **v0.3.0** OIDC and roles, access per route, the admin API with an audit log, Postgres and several replicas, metrics, tracing, the demo, images, the Responses API, and the speed work above
+- **v0.3.0** OIDC and roles, access per route, the admin API with an audit log, Postgres and several replicas, metrics, tracing, the demo, images, the Responses API, and the speed work in [docs/benchmarks.md](docs/benchmarks.md)
 - **v0.4.0** pools of self-hosted GPU servers: tiers and weights, health checks, a concurrency cap with a wait queue shared across replicas, and defaults and bounds per route ([guide](docs/self-hosting.md))
 
 Next: translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
