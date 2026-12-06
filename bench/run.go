@@ -199,7 +199,7 @@ func runSuite(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	profile := fs.String("profile", "", "scenario to profile through -pprof")
 	profileDir := fs.String("profile-dir", ".", "directory for the profiles")
 	logPath := fs.String("log", "", "file to keep the gateway's log in; it is thrown away by default")
-	pool := fs.Bool("pool", false, "give every route two targets in one tier with caps that never fill; needs a build from v0.3.6 on")
+	pool := fs.Bool("pool", false, "give every route two targets in one tier with caps that never fill; needs a build from v0.4.0 on")
 	up := defaultUpstream()
 	upstreamFlags(fs, &up)
 	if err := fs.Parse(args); err != nil {
@@ -373,7 +373,7 @@ func (t *tail) String() string {
 // one without, and gives every caller a limits profile and a budget high enough never to bite,
 // so each call is checked and settled. With pool, each route has two targets on the same
 // upstream in one tier, with caps and a queue that never fill, so the least-busy order and the
-// slots are on the path of every call; only a build from v0.3.6 on reads that config.
+// slots are on the path of every call; only a build from v0.4.0 on reads that config.
 func gatewayConfig(addr, db, slow, quick string, pool bool) string {
 	routes := `routes:
   - {match: slow-chat, targets: [{provider: slow, model: gpt-4o-mini}]}

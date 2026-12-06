@@ -92,7 +92,7 @@ v0.2.4 has no `/v1/responses`, so `-skip responses` leaves out the two Responses
 
 Runs that follow each other share the machine's local ports: a version that runs out of them leaves sockets waiting to close for a few minutes, which can cost the next run errors. `-log file` keeps a run's gateway log, stderr included, to check.
 
-`-pool` gives every route two targets on the same upstream in one tier, each with a `max_concurrency` and the route a `queue_timeout` that never fill, so every call goes through the least-busy order and takes a slot. Only a build from v0.3.6 on reads that config, so compare it with the plain config of the same build and of the older version.
+`-pool` gives every route two targets on the same upstream in one tier, each with a `max_concurrency` and the route a `queue_timeout` that never fill, so every call goes through the least-busy order and takes a slot. Only a build from v0.4.0 on reads that config, so compare it with the plain config of the same build and of the older version.
 
 The Go benchmarks, with the benchmark files copied into the old tree and the two test binaries of a package taking turns:
 
