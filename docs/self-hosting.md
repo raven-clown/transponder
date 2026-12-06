@@ -25,19 +25,22 @@ Every YAML block on this page is a whole config file. A test loads each of them 
 
 ## One model on several servers
 
-Start each server with the model, and note the name it serves the model under and how many calls it batches at once. You need that number for the cap later.
+Start each server with the model, listening on an address the gateway can reach, and note the name it serves the model under and how many calls it batches at once. You need that number for the cap later.
 
 ```shell
-# vLLM: serves the model as qwen3-32b, at most 16 sequences in one batch
+# vLLM: listens on every address by default; serves the model as qwen3-32b, at most 16 sequences in one batch
 vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --max-num-seqs 16
 
-# Ollama: serves the model as qwen3:32b, 4 calls at once
+# Ollama: listens on 127.0.0.1 unless OLLAMA_HOST says otherwise; 4 calls at once
+OLLAMA_HOST=0.0.0.0 OLLAMA_NUM_PARALLEL=4 ollama serve
+# then, in another shell, fetch the model it serves as qwen3:32b
 ollama pull qwen3:32b
-OLLAMA_NUM_PARALLEL=4 ollama serve
 
-# llama.cpp: 4 slots; it listens on 8080 by default, as transponder does, so move it
-llama-server -m qwen3-32b-q4_k_m.gguf --port 8081 --parallel 4
+# llama.cpp: listens on 127.0.0.1 by default, and on 8080, as transponder does, so move both; 4 slots
+llama-server -m qwen3-32b-q4_k_m.gguf --host 0.0.0.0 --port 8081 --parallel 4
 ```
+
+Where Ollama already runs as a system service, `ollama serve` fails with the address in use: set `OLLAMA_HOST` and `OLLAMA_NUM_PARALLEL` in the service's environment instead, and restart it. Listen on the server's private address rather than `0.0.0.0` when it has a public one too.
 
 Then give each server a provider and put them all in one route. Callers ask for `qwen3-32b`, and each target names the model the way its server knows it:
 
