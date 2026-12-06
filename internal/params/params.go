@@ -247,7 +247,8 @@ func take(m map[string]json.RawMessage, field string) (json.RawMessage, []string
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
 // thinking reports whether a Messages request turns on extended thinking: a thinking object
-// whose type is not disabled.
+// whose type is not disabled. One whose type cannot be read counts as on, on purpose: leaving
+// a default off is safer than adding one Anthropic refuses.
 func thinking(m map[string]json.RawMessage) bool {
 	raw, _ := take(m, "thinking")
 	var t map[string]json.RawMessage
