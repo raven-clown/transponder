@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,6 +140,54 @@ func TestQueueServesFreedSlot(t *testing.T) {
 		`transponder_queued_requests{route="m"} 0`,
 		`transponder_queue_wait_seconds_count{route="m"} 1`,
 	)
+}
+
+// A queued call that gets the slot of its first target gave back its planned count while it
+// waited, so its attempt counts itself again: the target looks as busy as it is.
+func TestQueuedAttemptCounted(t *testing.T) {
+	opened, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	up := countedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(opened)
+			<-finish
+		}
+		status(200, okChat)(w, r)
+	})
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	release := hold(t, r)
+	e := setupMetered(t, nil, withRouter(r))
+	done := make(chan int)
+	go func() { done <- e.chat(t, ping).Code }()
+	waitForMetric(t, e, `transponder_queued_requests{route="m"} 1`)
+	release()
+	<-opened
+	if got := r.Upstreams(); len(got) != 1 || got[0].InFlight != 1 {
+		t.Errorf("upstreams while the queued call runs: %+v", got)
+	}
+	close(finish)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+}
+
+// The request's deadline ends a wait longer than it, with the answer a queue timeout gets.
+func TestQueueEndsAtRequestTimeout(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	defer hold(t, r)()
+	e := setupMetered(t, nil, func(d *server.Deps) { d.Router, d.RequestTimeout = r, 50*time.Millisecond })
+	rec := e.chat(t, ping)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+		t.Fatalf("error code %q", code)
+	}
 }
 
 // A queued call gets one attempt: when the target it waited for fails, it is answered with
