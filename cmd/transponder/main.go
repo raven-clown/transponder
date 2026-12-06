@@ -323,7 +323,10 @@ func loadLive(cfg *config.Bootstrap, client *http.Client, limiters *limiterSourc
 		return live{}, err
 	}
 	l := live{router: rt}
-	if l.limiter, err = limiters.limiter(lc, hasCaps(cfg)); err != nil {
+	// A cap needs the counters only to share its slots; counters in this process would just
+	// put every call through the limiter.
+	sharedCaps := hasCaps(cfg) && cfg.SharedLimits() && cfg.Store.Postgres != ""
+	if l.limiter, err = limiters.limiter(lc, sharedCaps); err != nil {
 		return live{}, err
 	}
 	if s := limiters.slots(); s != nil {
@@ -399,8 +402,8 @@ type limiterSource struct {
 }
 
 // limiter returns a limiter for lc on the kept counters, or nil when nothing is limited and
-// there are no counters yet. capped says a target has max_concurrency, whose slots the
-// counters hold when they are shared. Loads are serialised by the reloader, so it takes no
+// there are no counters yet. capped says a target has max_concurrency and the counters will
+// be shared, so they hold its slots. Loads are serialised by the reloader, so it takes no
 // lock.
 func (s *limiterSource) limiter(lc limits.Config, capped bool) (*limits.Limiter, error) {
 	if s.base == nil {

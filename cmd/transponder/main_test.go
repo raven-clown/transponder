@@ -1074,23 +1074,30 @@ func timeoutConfig(t *testing.T, upURL string) *config.Bootstrap {
 	}
 }
 
-func postChat(t *testing.T, addr, key, body string) (int, []byte) {
-	t.Helper()
+// tryPostChat is postChat for a goroutine other than the test's, where t.Fatal must not be
+// called: it returns the error instead.
+func tryPostChat(addr, key, body string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+addr+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, b, err
+}
+
+func postChat(t *testing.T, addr, key, body string) (int, []byte) {
+	t.Helper()
+	status, b, err := tryPostChat(addr, key, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, b
+	return status, b
 }
 
 func TestAttemptTimeout(t *testing.T) {
@@ -1344,6 +1351,10 @@ func TestServeTwoReplicasShareATargetCap(t *testing.T) {
 	key, stopFirst := startServe(t, cfg, first)
 	defer stopFirst()
 	defer startReplica(t, cfg, second)()
+	// Deferred last, so it runs first: on any failure the calls held upstream end before
+	// the replicas stop, rather than holding them up until their shutdown timeout.
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 
 	type answer struct {
 		status int
@@ -1353,7 +1364,10 @@ func TestServeTwoReplicasShareATargetCap(t *testing.T) {
 	for i := range calls {
 		addr := []net.Listener{first, second}[i%2].Addr().String()
 		go func() {
-			status, body := postChat(t, addr, key, `{"model":"m","messages":[{"role":"user","content":"ping"}]}`)
+			status, body, err := tryPostChat(addr, key, `{"model":"m","messages":[{"role":"user","content":"ping"}]}`)
+			if err != nil {
+				body = []byte(err.Error())
+			}
 			answers <- answer{status, string(body)}
 		}()
 	}
@@ -1367,11 +1381,10 @@ func TestServeTwoReplicasShareATargetCap(t *testing.T) {
 				t.Fatalf("a call over the cap got %d: %s", a.status, a.body)
 			}
 		case <-deadline:
-			close(release)
 			t.Fatalf("%d calls were turned away, want %d; the upstream ran %d at once", i, calls-limit, most.Load())
 		}
 	}
-	close(release)
+	free()
 	for range limit {
 		if a := <-answers; a.status != http.StatusOK {
 			t.Fatalf("a call under the cap got %d: %s", a.status, a.body)
@@ -1518,7 +1531,9 @@ func TestLoadLiveSharesTargetSlots(t *testing.T) {
 		{"no cap and no limits", 0, false, true, false, 0},
 		{"a cap alone", 2, false, true, true, 1},
 		{"a cap and a budget", 2, true, true, true, 1},
-		{"a cap on local counters", 2, false, false, true, 0},
+		// Counters in this process would only put every call through the limiter.
+		{"a cap on local counters", 2, false, false, false, 0},
+		{"a cap and a budget on local counters", 2, true, false, true, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			store := &askedSlots{}
@@ -1536,6 +1551,10 @@ func TestLoadLiveSharesTargetSlots(t *testing.T) {
 			}
 			if tt.budget {
 				cfg.Budgets = []config.BudgetConfig{{Subject: "user:*", Period: "monthly", LimitUSD: 1}}
+			}
+			if tt.shared {
+				// Never dialled: build stands in for opening the counters.
+				cfg.Store.Postgres = "postgres://unused"
 			}
 			l, err := loadLive(cfg, http.DefaultClient, src)
 			if err != nil {
