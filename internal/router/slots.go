@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -42,15 +44,20 @@ func (r *Router) slots() SlotStore {
 const maxKeyModel = 128
 
 // slotKey is t's key in the shared store. A caller's model name has no length bound, and a
-// key the store's index cannot hold would fail as an outage, so a long name is hashed.
+// key the store's index cannot hold would fail as an outage, so a long name is hashed. The
+// provider's length comes first and a name that looks hashed is hashed too, so two targets
+// never share a key.
 func slotKey(t Resolved) string {
 	model := t.Model
-	if len(model) > maxKeyModel {
+	if len(model) > maxKeyModel || strings.HasPrefix(model, hashPrefix) {
 		sum := sha256.Sum256([]byte(model))
-		model = "sha256:" + hex.EncodeToString(sum[:])
+		model = hashPrefix + hex.EncodeToString(sum[:])
 	}
-	return "target:" + t.Provider.Name() + "/" + model
+	name := t.Provider.Name()
+	return "target:" + strconv.Itoa(len(name)) + ":" + name + "/" + model
 }
+
+const hashPrefix = "sha256:"
 
 // waiter is a call queued for a slot on any of several targets. got receives the index of
 // the target whose slot it was handed; served is set, under the table's lock, once it has one

@@ -487,7 +487,7 @@ func TestSharedSlots(t *testing.T) {
 			if _, ok, err := r.Take(t.Context(), gpu); ok || err != nil {
 				t.Fatalf("a take the store refused = %v, %v", ok, err)
 			}
-			want := []slotAsk{{"target:gpu1/m", 2}, {"target:gpu1/m", 2}}
+			want := []slotAsk{{"target:4:gpu1/m", 2}, {"target:4:gpu1/m", 2}}
 			if got := store.asks(); !slices.Equal(got, want) {
 				t.Fatalf("asked %v, want %v", got, want)
 			}
@@ -634,13 +634,13 @@ func TestSlotKey(t *testing.T) {
 	long := strings.Repeat("m", maxKeyModel+1)
 	hashed := func(model string) string {
 		sum := sha256.Sum256([]byte(model))
-		return "target:gpu1/sha256:" + hex.EncodeToString(sum[:])
+		return "target:4:gpu1/sha256:" + hex.EncodeToString(sum[:])
 	}
 	for _, tt := range []struct {
 		name, model, want string
 	}{
-		{"a short name is kept", "qwen3-32b", "target:gpu1/qwen3-32b"},
-		{"a name at the bound is kept", long[:maxKeyModel], "target:gpu1/" + long[:maxKeyModel]},
+		{"a short name is kept", "qwen3-32b", "target:4:gpu1/qwen3-32b"},
+		{"a name at the bound is kept", long[:maxKeyModel], "target:4:gpu1/" + long[:maxKeyModel]},
 		{"a longer name is hashed", long, hashed(long)},
 		{"a huge name is hashed", strings.Repeat("x", 1<<20), hashed(strings.Repeat("x", 1<<20))},
 	} {
@@ -652,6 +652,14 @@ func TestSlotKey(t *testing.T) {
 	}
 	if slotKey(Resolved{Provider: gpu, Model: long}) == slotKey(Resolved{Provider: gpu, Model: long + "x"}) {
 		t.Fatal("two long names share a key")
+	}
+	// Provider names may hold a slash too, and model names often do.
+	if slotKey(Resolved{Provider: echo.New("a/b"), Model: "c"}) == slotKey(Resolved{Provider: echo.New("a"), Model: "b/c"}) {
+		t.Fatal("provider a/b with model c and provider a with model b/c share a key")
+	}
+	// A short name that looks like a hashed one must not take that long name's slots.
+	if fake := strings.TrimPrefix(hashed(long), "target:4:gpu1/"); slotKey(Resolved{Provider: gpu, Model: fake}) == hashed(long) {
+		t.Fatal("a model named like a hash shares the long name's key")
 	}
 }
 
