@@ -1582,6 +1582,11 @@ func TestLoadLiveSharesTargetSlots(t *testing.T) {
 			if built != tt.wantBuilt {
 				t.Fatalf("counters built %v, want %v", built, tt.wantBuilt)
 			}
+			// With nothing to limit, calls skip the limiter and its estimate of the input,
+			// which reads the whole body, even when the counters were made for a cap.
+			if (l.limiter != nil) != tt.budget {
+				t.Fatalf("limiter %v with budget %v", l.limiter != nil, tt.budget)
+			}
 			p, err := l.router.Plan("m")
 			if err != nil {
 				t.Fatal(err)

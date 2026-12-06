@@ -401,8 +401,7 @@ type limiterSource struct {
 	prober *router.Prober
 }
 
-// limiter returns a limiter for lc on the kept counters, or nil when nothing is limited and
-// there are no counters yet. capped says a target has max_concurrency and the counters will
+// limiter returns a limiter for lc on the kept counters, or nil when nothing is limited. capped says a target has max_concurrency and the counters will
 // be shared, so they hold its slots. Loads are serialised by the reloader, so it takes no
 // lock.
 func (s *limiterSource) limiter(lc limits.Config, capped bool) (*limits.Limiter, error) {
@@ -415,6 +414,11 @@ func (s *limiterSource) limiter(lc limits.Config, capped bool) (*limits.Limiter,
 			return nil, err
 		}
 		s.base, s.stop = base, stop
+	}
+	// The counters stay for a limit added back, but with nothing to limit calls skip the
+	// limiter, whose estimate of the input reads the whole body.
+	if lc.Empty() {
+		return nil, nil
 	}
 	return s.base.WithConfig(lc), nil
 }

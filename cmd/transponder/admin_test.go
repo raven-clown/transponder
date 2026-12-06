@@ -189,8 +189,13 @@ func TestLimiterSource(t *testing.T) {
 			t.Fatalf("limiter %v, %v", l, err)
 		}
 	}
-	if l, _ := s.limiter(limits.Config{}, false); l == nil {
-		t.Fatal("once made, the counters stay, so a budget added back starts from them")
+	// Once made, the counters stay, so a budget added back starts from them; with nothing to
+	// limit meanwhile, calls get no limiter.
+	if l, _ := s.limiter(limits.Config{}, true); l != nil || s.base == nil {
+		t.Fatalf("nothing limited after a budget: limiter %v, counters kept %v", l, s.base != nil)
+	}
+	if l, _ := s.limiter(lc, false); l == nil {
+		t.Fatal("a budget added back has no limiter")
 	}
 	s.close()
 	if builds != 1 || stops != 1 {
