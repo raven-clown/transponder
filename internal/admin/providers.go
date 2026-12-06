@@ -144,7 +144,12 @@ func (h *handler) providerSpec() *itemSpec {
 			}
 			if body.HealthCheck != nil {
 				var hc *healthCheckBody
-				if err := json.Unmarshal(body.HealthCheck, &hc); err != nil {
+				// As strict as a create, so an unknown key is named rather than dropped.
+				if err := decodeBytes(body.HealthCheck, &hc); err != nil {
+					var ae *apiError
+					if errors.As(err, &ae) && ae.field != "" {
+						return err
+					}
 					return invalid("health_check", "health_check must be an object with interval and path, or null to stop probing")
 				}
 				b.HealthCheck = hc

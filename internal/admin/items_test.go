@@ -141,9 +141,15 @@ func TestProviderHealthCheck(t *testing.T) {
 		{map[string]any{"interval": "soon"}, "health_check.interval"},
 		{map[string]any{"interval": "10s", "path": "models"}, "health_check.path"},
 		{"10s", "health_check"},
+		{map[string]any{"interval": "10s", "timeout": "1s"}, "timeout"},
 	} {
 		wantError(t, e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"health_check": tt.hc}), http.StatusBadRequest, "invalid", tt.field)
 	}
+	// A create refuses an unknown key in health_check the same way.
+	rec = e.do(auth.RoleAdmin, http.MethodPost, "/providers", map[string]any{
+		"name": "gpu2", "type": "vllm", "base_url": "http://gpu2:8000/v1", "health_check": map[string]any{"interval": "10s", "timeout": "1s"},
+	})
+	wantError(t, rec, http.StatusBadRequest, "invalid", "timeout")
 }
 
 func TestProviderInUse(t *testing.T) {
