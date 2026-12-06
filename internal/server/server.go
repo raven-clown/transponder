@@ -115,6 +115,7 @@ type call struct {
 	refuses  func(router.Resolved) error // the input error a target would give, known without an attempt; may be nil
 	checked  *parsed                     // the canonical request precheck read, kept for the call's other full targets
 	cut      bool                        // the answering target's stream broke after it had started
+	inFlight bool                        // an attempt is running, or was when the call's context ended, so a provider may bill it
 	tried    bool                        // a provider was asked, so the metrics name it
 	span     *telemetry.Span             // the request's span; nil when tracing is off
 	fail     errorFunc

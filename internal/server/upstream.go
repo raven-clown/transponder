@@ -405,7 +405,12 @@ func (g *gateway) attemptOn(c *call, i int, t router.Resolved, attempt func() er
 	defer release()
 	end := g.running(c, i, t)
 	defer end()
-	return attempt()
+	c.inFlight = true
+	err := attempt()
+	// Still set if the call's context ended during the attempt, not after it, such as in the
+	// queue, where no provider had the request.
+	c.inFlight = c.r.Context().Err() != nil
+	return err
 }
 
 // running counts an attempt on t, target i of the plan, as running until the returned
