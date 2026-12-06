@@ -75,6 +75,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "secrets" {
 		return runSecrets(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "keys" {
+		return runKeys(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("transponder", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	showVersion := fs.Bool("version", false, "print the version and exit")
@@ -145,11 +148,8 @@ func serve(ctx context.Context, cfg *config.Bootstrap, ln net.Listener, stdout, 
 	if oidc != nil {
 		ready["oidc"] = oidc
 	}
-	// Someone who signs in as an admin can make keys, so no key is printed for them.
-	if oidc == nil || !oidc.MapsAdmin() {
-		if err := auth.EnsureAdmin(ctx, db, time.Now, stderr); err != nil {
-			return err
-		}
+	if err := bootstrapAdmin(ctx, cfg, db, oidc, logger, stderr); err != nil {
+		return err
 	}
 
 	box, err := openSecrets(cfg)

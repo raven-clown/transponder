@@ -32,7 +32,18 @@ type change struct {
 // change is live before the handler answers.
 func (h *handler) commit(r *http.Request, c change) error {
 	id, _ := auth.FromContext(r.Context())
-	_, err := h.d.Store.UpdateConfig(r.Context(), func(ctx context.Context) error {
+	rec := store.AuditRecord{OrgID: orgOf(id), Time: h.d.Now(), Actor: id.Subject(), RequestID: r.Header.Get("X-Request-ID")}
+	if err := writeAudited(r.Context(), h.d.Store, rec, c); err != nil {
+		return err
+	}
+	h.reload(r)
+	return nil
+}
+
+// writeAudited runs c and its audit record, rec with the action, resource and diff filled in,
+// in one config transaction. commit and writes from outside the API both go through it.
+func writeAudited(ctx context.Context, st Store, rec store.AuditRecord, c change) error {
+	_, err := st.UpdateConfig(ctx, func(ctx context.Context) error {
 		before, after, err := c.apply(ctx)
 		if err != nil {
 			return err
@@ -41,22 +52,10 @@ func (h *handler) commit(r *http.Request, c change) error {
 		if err != nil {
 			return err
 		}
-		return h.d.Store.AddAudit(ctx, store.AuditRecord{
-			OrgID:     orgOf(id),
-			Time:      h.d.Now(),
-			Actor:     id.Subject(),
-			Action:    c.action,
-			Kind:      c.kind,
-			Resource:  c.resource,
-			Diff:      diff,
-			RequestID: r.Header.Get("X-Request-ID"),
-		})
+		rec.Action, rec.Kind, rec.Resource, rec.Diff = c.action, c.kind, c.resource, diff
+		return st.AddAudit(ctx, rec)
 	})
-	if err != nil {
-		return err
-	}
-	h.reload(r)
-	return nil
+	return err
 }
 
 // reload swaps in the committed config. A config that fails to load keeps the old one serving

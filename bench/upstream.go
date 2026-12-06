@@ -109,6 +109,12 @@ func newUpstream(cfg upstreamConfig) (*upstream, error) {
 	return u, nil
 }
 
+// streamTime is how long the upstream spends on a stream of these events: the latency, then
+// one interval before every event but the first, as answer sends them.
+func (u *upstream) streamTime(events [][]byte) time.Duration {
+	return u.cfg.Latency + time.Duration(len(events)-1)*u.cfg.Interval
+}
+
 // buildResponses makes the Responses API answers in the shapes of
 // internal/server/testdata/responses: the same text and usage as chat, and a stream that carries
 // the text in the same number of deltas between the events OpenAI sends around them.

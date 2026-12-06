@@ -44,6 +44,9 @@ type Bootstrap struct {
 	UpdateCheck bool `yaml:"update_check"`
 	// LogRequests logs one info line, call, for each call, with its usage and never its text.
 	LogRequests bool `yaml:"log_requests"`
+	// BootstrapAdminKey makes start create an admin key and print it to stderr when there is
+	// none. Nil means true; Load sets it. Read it through PrintsAdminKey.
+	BootstrapAdminKey *bool `yaml:"bootstrap_admin_key"`
 	// OpsListenAddr serves /healthz, /readyz and /metrics on a port of their own, where
 	// /metrics needs no key. Empty leaves them on ListenAddr only.
 	OpsListenAddr string `yaml:"ops_listen_addr"`
@@ -156,6 +159,12 @@ type sharedProfiles struct {
 	Profiles        []ProfileConfig `yaml:"profiles"`
 	DefaultProfile  string          `yaml:"default_profile"`
 	ProfileBindings []BindingConfig `yaml:"profile_bindings"`
+}
+
+// PrintsAdminKey reports whether start makes an admin key and prints it to stderr when the
+// store has none. It is true unless bootstrap_admin_key is false.
+func (c *Bootstrap) PrintsAdminKey() bool {
+	return c.BootstrapAdminKey == nil || *c.BootstrapAdminKey
 }
 
 // LimitsConfig turns the profiles, bindings and budgets into what the limiter enforces.
@@ -414,6 +423,10 @@ func Load(path string, environ []string) (*Bootstrap, error) {
 	}
 	if c.Store.SQLite == "" && c.Store.Postgres == "" {
 		c.Store.SQLite = "./transponder.db"
+	}
+	if c.BootstrapAdminKey == nil {
+		on := true
+		c.BootstrapAdminKey = &on
 	}
 	if c.ProfilesFile != "" {
 		if err := c.loadProfilesFile(); err != nil {
@@ -825,6 +838,9 @@ func applyEnv(tree map[string]any, environ []string) {
 		}
 		// Left as a string when it does not parse, so the error names what was set.
 		var value any = v
+		if typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
 		switch typ.Kind() {
 		case reflect.Bool:
 			if b, err := strconv.ParseBool(v); err == nil {
