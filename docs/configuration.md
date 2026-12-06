@@ -225,7 +225,7 @@ A budget caps what a subject spends in USD per UTC day or month. A spent budget 
 |---|---|---|---|
 | `budgets[].subject` | none, needed | file only | `user:*` (every user without a rule of their own), `user:<id>`, `team:<name>` or `key:<name>`. |
 | `budgets[].period` | none, needed | file only | `daily` or `monthly`. |
-| `budgets[].limit_usd` | none, needed | file only | The cap in USD. `0` refuses every call, and a spent budget every call until it resets, calls to free targets such as `ollama` included. |
+| `budgets[].limit_usd` | none, needed | file only | The cap in USD. `0` refuses every paid call. |
 
 ## Limit profiles
 
