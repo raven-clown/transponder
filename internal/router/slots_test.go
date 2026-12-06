@@ -283,6 +283,23 @@ func TestUpstreamsCapWhileHeldAcrossReload(t *testing.T) {
 	}
 }
 
+// A reload between a call on the old router reading its cap and taking the lock does not let
+// that call write the old cap back and take a slot over the new one.
+func TestTakeRacingReload(t *testing.T) {
+	old, targets := capped(t, 2)
+	defer take(t, old, targets[0])()
+	beforeTakeLock = func() {
+		beforeTakeLock = nil
+		next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1"), MaxConcurrency: 1}}}})
+		next.KeepHealth(old)
+	}
+	defer func() { beforeTakeLock = nil }()
+	if release, ok, _ := old.Take(t.Context(), targets[0]); ok {
+		release()
+		t.Fatal("a call planned before the reload took a slot over the new cap of 1")
+	}
+}
+
 // recap returns targets with every cap set to n, as a reload that changed the cap would plan
 // them.
 func recap(targets []Resolved, n int) []Resolved {

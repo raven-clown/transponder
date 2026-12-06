@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// beforeTakeLock, when set by a test, runs in Take between reading the cap and taking the
+// lock, where a reload can land.
+var beforeTakeLock func()
+
 // ErrBusy means every target a call has left is at its concurrency cap and none freed a slot
 // in time.
 var ErrBusy = errors.New("router: every target left is at its concurrency cap")
@@ -24,15 +28,23 @@ type waiter struct {
 // Take takes a slot on t for one attempt. ok is false when t is at its cap. A target with no
 // cap always has a slot. release gives the slot back and may be called more than once.
 func (r *Router) Take(_ context.Context, t Resolved) (release func(), ok bool, err error) {
-	n := r.capOf(t)
-	if n <= 0 {
+	if r.capOf(t) <= 0 {
 		return func() {}, true, nil
+	}
+	if beforeTakeLock != nil {
+		beforeTakeLock()
 	}
 	_, _, now := r.settings()
 	tab := r.health
 	key := healthKey(t)
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
+	// Read again under the lock: a reload publishes its router before it locks to apply the
+	// new caps, so a cap read here is never older than the one in force.
+	n := r.capOf(t)
+	if n <= 0 {
+		return func() {}, true, nil
+	}
 	h := tab.entry(key, now)
 	tab.setCap(key, h, n)
 	// A queued call is served before a new one, so a slot freed while calls wait is theirs.
