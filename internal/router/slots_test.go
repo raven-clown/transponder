@@ -180,6 +180,65 @@ func TestUpstreamsCapAfterReload(t *testing.T) {
 	}
 }
 
+// A call planned before a reload takes its slot under the cap of the newest config, so calls
+// still running on the old router neither restore an old cap nor skip a new one.
+func TestOldPlanTakesNewCap(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		model         string
+		oldCap        int
+		newCap        int
+		takenByNew    int
+		oldTakes      int
+		wantLastTaken bool
+	}{
+		{name: "lowered", oldCap: 2, newCap: 1, takenByNew: 1, oldTakes: 1, wantLastTaken: false},
+		{name: "lowered on a named model", model: "x", oldCap: 2, newCap: 1, takenByNew: 1, oldTakes: 1, wantLastTaken: false},
+		{name: "added", oldCap: 0, newCap: 1, takenByNew: 1, oldTakes: 1, wantLastTaken: false},
+		{name: "removed", oldCap: 1, newCap: 0, oldTakes: 3, wantLastTaken: true},
+		{name: "raised", oldCap: 1, newCap: 2, takenByNew: 1, oldTakes: 1, wantLastTaken: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := func(n int) []Route {
+				return []Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1"), Model: tt.model, MaxConcurrency: n}}}}
+			}
+			old := New(routes(tt.oldCap))
+			oldPlan, err := old.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := New(routes(tt.newCap))
+			next.KeepHealth(old)
+			newPlan, err := next.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range tt.takenByNew {
+				defer take(t, next, newPlan.Targets[0])()
+			}
+			var ok bool
+			for range tt.oldTakes {
+				var release func()
+				release, ok, _ = old.Take(t.Context(), oldPlan.Targets[0])
+				if ok {
+					defer release()
+				}
+			}
+			if ok != tt.wantLastTaken {
+				t.Fatalf("the last Take on the old plan = %v, want %v; upstreams %+v", ok, tt.wantLastTaken, next.Upstreams())
+			}
+			if !tt.wantLastTaken {
+				if _, _, err := old.Wait(t.Context(), oldPlan.Targets, 0); !errors.Is(err, ErrBusy) {
+					t.Fatalf("Wait on the old plan = %v, want ErrBusy", err)
+				}
+				if got := next.Upstreams(); len(got) != 1 || got[0].MaxConcurrency != tt.newCap {
+					t.Fatalf("upstreams %+v, want the cap %d", got, tt.newCap)
+				}
+			}
+		})
+	}
+}
+
 // recap returns targets with every cap set to n, as a reload that changed the cap would plan
 // them.
 func recap(targets []Resolved, n int) []Resolved {

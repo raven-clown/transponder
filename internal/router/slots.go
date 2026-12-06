@@ -24,7 +24,8 @@ type waiter struct {
 // Take takes a slot on t for one attempt. ok is false when t is at its cap. A target with no
 // cap always has a slot. release gives the slot back and may be called more than once.
 func (r *Router) Take(_ context.Context, t Resolved) (release func(), ok bool, err error) {
-	if t.MaxConcurrency <= 0 {
+	n := r.capOf(t)
+	if n <= 0 {
 		return func() {}, true, nil
 	}
 	_, _, now := r.settings()
@@ -33,9 +34,9 @@ func (r *Router) Take(_ context.Context, t Resolved) (release func(), ok bool, e
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	h := tab.entry(key, now)
-	tab.setCap(key, h, t.MaxConcurrency)
+	tab.setCap(key, h, n)
 	// A queued call is served before a new one, so a slot freed while calls wait is theirs.
-	if h.slots >= t.MaxConcurrency || len(h.waiters) > 0 {
+	if h.slots >= n || len(h.waiters) > 0 {
 		if h.idle() {
 			delete(tab.m, key)
 		}
@@ -120,14 +121,15 @@ func (r *Router) Wait(ctx context.Context, full []Resolved, timeout time.Duratio
 	w := &waiter{got: make(chan int, 1)}
 	tab.mu.Lock()
 	for i, t := range full {
-		if t.MaxConcurrency <= 0 {
+		n := r.capOf(t)
+		if n <= 0 {
 			tab.mu.Unlock()
 			return full[i], func() {}, nil
 		}
 		key := healthKey(t)
 		h := tab.entry(key, now)
-		tab.setCap(key, h, t.MaxConcurrency)
-		if h.slots < t.MaxConcurrency && len(h.waiters) == 0 {
+		tab.setCap(key, h, n)
+		if h.slots < n && len(h.waiters) == 0 {
 			h.slots++
 			tab.mu.Unlock()
 			return full[i], tab.releaser(key), nil

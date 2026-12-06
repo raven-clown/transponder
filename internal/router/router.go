@@ -109,6 +109,8 @@ func (h *health) idle() bool {
 type healthTable struct {
 	mu sync.Mutex
 	m  map[targetKey]*health
+	// newest is the last router to share the table, whose caps are the ones in force.
+	newest atomic.Pointer[Router]
 	// sweepAt is the size that starts the next sweep, 0 for maxHealth, and sweeps counts them
 	// for tests.
 	sweepAt, sweeps int
@@ -127,6 +129,9 @@ type Router struct {
 	// cool is read on every call, so it is swapped whole instead of guarded by a lock.
 	cool   atomic.Pointer[cooldownSettings]
 	health *healthTable
+	// caps holds the cap of each target that names its model, for calls planned on an older
+	// router to take their slots under.
+	caps   map[targetKey]int
 	intn   func(n int) int
 	prober *Prober
 }
@@ -147,9 +152,18 @@ func New(routes []Route) *Router {
 		routes: make([]Route, len(routes)), globs: make([]*regexp.Regexp, len(routes)),
 		wild: make([]bool, len(routes)), pooled: make([]bool, len(routes)),
 		health: &healthTable{m: map[targetKey]*health{}}, intn: rand.IntN,
+		caps: map[targetKey]int{},
 	}
+	r.health.newest.Store(r)
 	r.cool.Store(&cooldownSettings{failures: DefaultCooldownFailures, cooldown: DefaultCooldown, now: time.Now})
 	for i, rt := range routes {
+		for _, t := range rt.Targets {
+			if t.Model != "" {
+				if _, ok := r.caps[targetKey{t.Provider.Name(), t.Model}]; !ok {
+					r.caps[targetKey{t.Provider.Name(), t.Model}] = t.MaxConcurrency
+				}
+			}
+		}
 		rt.Targets, r.pooled[i] = tiered(rt.Targets)
 		r.routes[i] = rt
 		r.wild[i] = strings.ContainsAny(rt.Match, "*?")
@@ -201,9 +215,41 @@ func (r *Router) SetCooldown(failures int, d time.Duration, now func() time.Time
 func (r *Router) KeepHealth(prev *Router) {
 	if prev == nil {
 		r.health = &healthTable{m: map[targetKey]*health{}}
-		return
+	} else {
+		r.health = prev.health
 	}
-	r.health = prev.health
+	r.health.newest.Store(r)
+}
+
+// capOf is the cap t takes its slot under: the one of the newest router sharing r's table,
+// so a call planned before a reload neither brings back an old cap nor skips a new one.
+func (r *Router) capOf(t Resolved) int {
+	newest := r.health.newest.Load()
+	if newest == nil || newest == r {
+		return t.MaxConcurrency
+	}
+	return newest.capFor(t)
+}
+
+// capFor returns the cap r gives t's provider and model: that of a target naming the model,
+// or else that of a target sending the caller's model on the first route that matches it.
+func (r *Router) capFor(t Resolved) int {
+	name := t.Provider.Name()
+	if n, ok := r.caps[targetKey{name, t.Model}]; ok {
+		return n
+	}
+	for i, g := range r.globs {
+		if !g.MatchString(t.Model) {
+			continue
+		}
+		for _, rt := range r.routes[i].Targets {
+			if rt.Model == "" && rt.Provider.Name() == name {
+				return rt.MaxConcurrency
+			}
+		}
+		return 0
+	}
+	return 0
 }
 
 func (r *Router) settings() (failures int, cooldown time.Duration, now time.Time) {
