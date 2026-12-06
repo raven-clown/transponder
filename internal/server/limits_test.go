@@ -133,16 +133,29 @@ func TestZeroBudgetPassesFreeRoute(t *testing.T) {
 	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, okChat)
 	})
+	local := router.Target{Provider: echo.New("local"), Type: "echo", Free: true}
 	paid := openaiRoute("paid", "gpt-4o-mini", up)
-	free := router.Route{Match: "*", Targets: []router.Target{{Provider: echo.New("local"), Type: "echo", Free: true}}}
+	// A free first target with a paid fallback may bill, so it needs room in the budget.
+	mixed := openaiRoute("mixed", "gpt-4o-mini", up)
+	mixed.Targets = append([]router.Target{local}, mixed.Targets...)
+	free := router.Route{Match: "*", Targets: []router.Target{local}}
 	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 0}}}
-	e := setupLimited(t, []router.Route{paid, free}, cfg)
-	if res := e.post(t, ping); res.status != http.StatusOK {
-		t.Fatalf("free route: status %d: %s", res.status, res.body)
+	e := setupLimited(t, []router.Route{paid, mixed, free}, cfg)
+	for name, res := range map[string]result{
+		"chat":       e.post(t, ping),
+		"stream":     e.post(t, `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		"messages":   e.messages(t, nil, `{"model":"m","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`),
+		"embeddings": e.embed(t, e.auth(), `{"model":"m","input":"hi"}`),
+	} {
+		if res.status != http.StatusOK {
+			t.Fatalf("free route, %s: status %d: %s", name, res.status, res.body)
+		}
 	}
-	res := e.post(t, `{"model":"paid","messages":[{"role":"user","content":"hi"}]}`)
-	if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" {
-		t.Fatalf("paid route: status %d: %s", res.status, res.body)
+	for _, model := range []string{"paid", "mixed"} {
+		res := e.post(t, `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`)
+		if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" {
+			t.Fatalf("%s route: status %d: %s", model, res.status, res.body)
+		}
 	}
 }
 
