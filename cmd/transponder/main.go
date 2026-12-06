@@ -322,11 +322,13 @@ func loadLive(cfg *config.Bootstrap, client *http.Client, limiters *limiterSourc
 	if err != nil {
 		return live{}, err
 	}
-	rt.KeepHealth(limiters.router)
 	l := live{router: rt}
 	if l.limiter, err = limiters.limiter(lc); err != nil {
 		return live{}, err
 	}
+	// Last, since from here the routes' caps are the ones calls on the old router take
+	// their slots under.
+	rt.KeepHealth(limiters.router)
 	limiters.router = rt
 	if p := limiters.prober; p != nil {
 		rt.SetProber(p)

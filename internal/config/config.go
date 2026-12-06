@@ -368,19 +368,109 @@ func checkTiers(r Route) error {
 	return nil
 }
 
-// checkConcurrency checks the caps of a route's targets and how long its calls may queue. A
-// queue longer than the request could never end in a slot. requestTimeout is zero when no
-// settings were given, and then bounds nothing.
-func checkConcurrency(r Route, requestTimeout time.Duration) error {
+// checkConcurrency checks the caps of a route's targets and how long its calls may queue.
+func checkConcurrency(r Route) error {
 	for i, t := range r.Targets {
 		if t.MaxConcurrency < 0 {
-			return fmt.Errorf("config: route %q: targets[%d].max_concurrency must be 1 or more", r.Match, i)
+			return fmt.Errorf("config: route %q: targets[%d].max_concurrency must be 0 (no cap) or more", r.Match, i)
 		}
 	}
-	if r.QueueTimeout < 0 || (requestTimeout > 0 && r.QueueTimeout > requestTimeout) {
-		return fmt.Errorf("config: route %q: queue_timeout must be from 0s to settings.request_timeout (%s)", r.Match, requestTimeout)
+	// No upper bound: settings.request_timeout is each replica's own, and the request's
+	// deadline ends a longer wait anyway.
+	if r.QueueTimeout < 0 {
+		return fmt.Errorf("config: route %q: queue_timeout must be 0s or more", r.Match)
 	}
 	return nil
+}
+
+// checkSharedCaps refuses two caps for one provider and model: the slots are counted per
+// provider and upstream model, so routes that disagree on the cap would block each other's
+// calls. A target that names its model reaches that model on every call. One that keeps the
+// caller's model reaches only the names its route is the first to match, so two such targets
+// never meet, but one meets a named model its route would receive.
+func checkSharedCaps(routes []Route) error {
+	type capOf struct {
+		route string
+		n     int
+	}
+	// Two targets of one route that keep the caller's model on one provider send it the same
+	// model, so they share slots.
+	for _, r := range routes {
+		first := map[string]int{}
+		for i, t := range r.Targets {
+			if t.Model != "" {
+				continue
+			}
+			j, ok := first[t.Provider]
+			if !ok {
+				first[t.Provider] = i
+				continue
+			}
+			if r.Targets[j].MaxConcurrency != t.MaxConcurrency {
+				return fmt.Errorf("config: route %q: targets[%d].max_concurrency is %d but targets[%d] sends provider %q the same model with %d; one provider and model shares one cap, so set the same on both",
+					r.Match, i, t.MaxConcurrency, j, t.Provider, r.Targets[j].MaxConcurrency)
+			}
+		}
+	}
+	named := map[[2]string]capOf{}
+	for _, r := range routes {
+		for i, t := range r.Targets {
+			if t.Model == "" {
+				continue
+			}
+			key := [2]string{t.Provider, t.Model}
+			first, ok := named[key]
+			if !ok {
+				named[key] = capOf{r.Match, t.MaxConcurrency}
+				continue
+			}
+			if first.n != t.MaxConcurrency {
+				return fmt.Errorf("config: route %q: targets[%d].max_concurrency is %d but route %q gives provider %q model %q %d; one provider and model shares one cap, so set the same on every route",
+					r.Match, i, t.MaxConcurrency, first.route, t.Provider, t.Model, first.n)
+			}
+		}
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	globs := make([]*regexp.Regexp, len(routes))
+	for j, r := range routes {
+		globs[j] = matchPattern(r.Match)
+	}
+	receiver := func(name string) int {
+		for j, g := range globs {
+			if g.MatchString(name) {
+				return j
+			}
+		}
+		return -1
+	}
+	for j, r := range routes {
+		for i, t := range r.Targets {
+			if t.Model != "" {
+				continue
+			}
+			for _, o := range routes {
+				for _, ot := range o.Targets {
+					if ot.Provider != t.Provider || ot.Model == "" || ot.MaxConcurrency == t.MaxConcurrency || receiver(ot.Model) != j {
+						continue
+					}
+					return fmt.Errorf("config: route %q: targets[%d] sends provider %q the caller's model, which may be %q, with max_concurrency %d, but route %q gives that model %d; one provider and model shares one cap, so set the same on both",
+						r.Match, i, t.Provider, ot.Model, t.MaxConcurrency, o.Match, ot.MaxConcurrency)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// matchPattern compiles a route's match the way the router does: * is any run of characters
+// and ? any one.
+func matchPattern(match string) *regexp.Regexp {
+	re := regexp.QuoteMeta(match)
+	re = strings.ReplaceAll(re, `\*`, ".*")
+	re = strings.ReplaceAll(re, `\?`, ".")
+	return regexp.MustCompile("^" + re + "$")
 }
 
 // Store selects the database. Exactly one of the fields is set.
@@ -762,9 +852,12 @@ func (c *Bootstrap) ValidateRuntime() error {
 		if err := checkTiers(r); err != nil {
 			return err
 		}
-		if err := checkConcurrency(r, c.Settings.RequestTimeout); err != nil {
+		if err := checkConcurrency(r); err != nil {
 			return err
 		}
+	}
+	if err := checkSharedCaps(c.Routes); err != nil {
+		return err
 	}
 	return checkDuplicateLimits(c.Budgets, c.ProfileBindings)
 }

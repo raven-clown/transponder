@@ -270,12 +270,17 @@ func setUsage(s *telemetry.Span, rec *store.UsageRecord) {
 	}
 }
 
-// fellBack counts the move from target i of the plan to the one after it, if there is one.
-func (g *gateway) fellBack(c *call, i int, reason string) {
-	if i+1 >= len(c.plan.Targets) {
-		return
+// landed counts the moves to target i of the plan from the targets the call left since its
+// last attempt. A target that was full or could not take the request is not left for one
+// ahead of it in the plan: the call never ran there, and came back to wait for the earlier one.
+func (g *gateway) landed(c *call, s *runState, i int) {
+	for _, l := range s.left {
+		if l.at == i || l.at > i && (l.reason == "busy" || l.reason == "unsupported") {
+			continue
+		}
+		g.d.Metrics.Fallback(c.plan.Route, c.plan.Targets[l.at].Provider.Name(), c.plan.Targets[i].Provider.Name(), l.reason)
 	}
-	g.d.Metrics.Fallback(c.plan.Route, c.plan.Targets[i].Provider.Name(), c.plan.Targets[i+1].Provider.Name(), reason)
+	s.left = s.left[:0]
 }
 
 // fallbackReason sorts the error that made a call leave a target into a few fixed names.

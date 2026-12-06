@@ -1181,9 +1181,26 @@ func TestRouteConcurrencyValidate(t *testing.T) {
 		{name: "max_concurrency 0 is unset", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 0}]}\n"},
 		{name: "a cap and a queue", route: "  - {match: m, queue_timeout: 20s, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
 		{name: "queue as long as the request", route: "  - {match: m, queue_timeout: 1m, targets: [{provider: gpu1}]}\n"},
-		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 1 or more`},
-		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout must be from 0s to settings.request_timeout (1m0s)`},
+		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 0 (no cap) or more`},
+		// The request's deadline ends the wait, and request_timeout differs per replica.
+		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n"},
 		{name: "negative queue", route: "  - {match: m, queue_timeout: -1s, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout`},
+		{name: "one cap on two routes", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n"},
+		{name: "two caps for other models", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: y, max_concurrency: 2}]}\n"},
+		{name: "two caps for one model", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 2}]}\n", want: `route "b": targets[0].max_concurrency is 2 but route "a" gives provider "gpu1" model "x" 4`},
+		{name: "a cap and none for one model", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x}]}\n", want: `route "b": targets[0].max_concurrency is 0 but route "a" gives provider "gpu1" model "x" 4`},
+		{name: "a wildcard that receives a named model", route: "  - {match: \"qwen*\", targets: [{provider: gpu1, max_concurrency: 16}]}\n  - {match: b, targets: [{provider: gpu1, model: qwen3-32b, max_concurrency: 4}]}\n", want: `route "qwen*": targets[0] sends provider "gpu1" the caller's model, which may be "qwen3-32b", with max_concurrency 16, but route "b" gives that model 4`},
+		{name: "an exact route and the same model named", route: "  - {match: x, targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 2}]}\n", want: `route "x": targets[0] sends provider "gpu1" the caller's model, which may be "x", with max_concurrency 4, but route "b" gives that model 2`},
+		{name: "a wildcard that cannot match the named model", route: "  - {match: \"llama*\", targets: [{provider: gpu1, max_concurrency: 16}]}\n  - {match: b, targets: [{provider: gpu1, model: qwen3, max_concurrency: 4}]}\n"},
+		{name: "a catch-all after the route that takes the model", route: "  - {match: big, targets: [{provider: gpu1, model: big, max_concurrency: 2}]}\n  - {match: \"*\", targets: [{provider: gpu1}]}\n"},
+		{name: "exact routes are their own models", route: "  - {match: llama3, targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: qwen3, targets: [{provider: gpu1, max_concurrency: 2}]}\n"},
+		{
+			name:  "one route sends the caller's model to one provider with two caps",
+			route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 2}, {provider: gpu1, max_concurrency: 4}]}\n",
+			want:  `route "m": targets[1].max_concurrency is 4 but targets[0] sends provider "gpu1" the same model with 2`,
+		},
+		{name: "one route sends the caller's model to one provider with one cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 2}, {provider: gpu1, max_concurrency: 2}]}\n"},
+		{name: "wildcards with the caller's model", route: "  - {match: \"qwen*\", targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: \"*\", targets: [{provider: gpu1, max_concurrency: 2}]}\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
