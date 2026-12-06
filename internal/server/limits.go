@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math"
@@ -124,26 +125,48 @@ func maxField(m map[string]json.RawMessage, fields ...string) int64 {
 	return out
 }
 
-// capField lowers a numeric field of the JSON object to limit, setting it when missing if
-// setMissing. Bodies that are not objects come back unchanged.
+// capField lowers a numeric field of the JSON object to limit, setting it when missing or null
+// if setMissing. Every spelling of the field ends up under the exact key.
 func capField(m map[string]json.RawMessage, field string, limit int64, setMissing bool) {
-	// Servers written in Go read JSON keys without regard to case, so a Max_Tokens next to
-	// max_tokens could outrank the cap there.
-	for k := range m {
-		if k != field && strings.EqualFold(k, field) {
+	// Servers written in Go read JSON keys without regard to case, so a Max_Tokens may be the
+	// caller's real limit there. The lowest readable spelling is kept, as the strictest ask.
+	var lowest int64
+	found, present := false, false
+	for k, raw := range m {
+		if !strings.EqualFold(k, field) {
+			continue
+		}
+		if k != field {
 			delete(m, k)
 		}
+		if isNull(raw) {
+			continue
+		}
+		present = true
+		var n int64
+		if json.Unmarshal(raw, &n) == nil && (!found || n < lowest) {
+			lowest, found = n, true
+		}
 	}
-	raw, ok := m[field]
-	var n int64
-	if ok && json.Unmarshal(raw, &n) == nil && n <= limit {
-		return
+	switch {
+	case found && lowest <= limit:
+		m[field] = json.RawMessage(strconv.FormatInt(lowest, 10))
+	case present || setMissing:
+		m[field] = json.RawMessage(strconv.FormatInt(limit, 10))
 	}
-	if !ok && !setMissing {
-		return
-	}
-	m[field] = json.RawMessage(strconv.FormatInt(limit, 10))
 }
+
+// hasField reports whether the object holds field in any letter case.
+func hasField(m map[string]json.RawMessage, field string) bool {
+	for k := range m {
+		if strings.EqualFold(k, field) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
 func editJSON(body []byte, edit func(map[string]json.RawMessage)) []byte {
 	var m map[string]json.RawMessage
@@ -165,8 +188,10 @@ func capOpenAI(body []byte, providerType string, limit int64) []byte {
 		return body
 	}
 	return editJSON(body, func(m map[string]json.RawMessage) {
+		// Only the exact max_completion_tokens picks it: servers other than OpenAI read
+		// max_tokens, and capField still lowers any spelling of the other field.
 		_, hasCompletion := m["max_completion_tokens"]
-		_, hasMax := m["max_tokens"]
+		hasMax := hasField(m, "max_tokens")
 		switch {
 		case hasCompletion:
 			capField(m, "max_completion_tokens", limit, true)

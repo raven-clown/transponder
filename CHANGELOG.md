@@ -27,6 +27,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- A profile's `max_output_tokens` keeps a caller's lower limit sent in another letter case, such as `Max_Tokens: 100`, as `max_tokens: 100`. Before, the field was dropped, or raised to the cap, which servers written in Go such as Ollama then used. A `max_tokens: null` now gets the cap too, instead of passing with no limit (#278).
 - The load suite in `bench/` takes off the time its fake provider really spends on a stream, worked out from the events it sends, when it reports the latency the gateway added to `chat stream`, `messages stream, translated` and `responses stream`. With `-interval` above zero the chat and messages rows were one interval off, and every stream row was further off when `-size` is not a multiple of `-chunks`, since the provider then sends fewer text chunks than `-chunks`. The default `-interval 0` and the published numbers are not affected.
 
 ## [0.3.4] - 2026-11-29
