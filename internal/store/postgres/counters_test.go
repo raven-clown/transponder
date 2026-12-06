@@ -91,9 +91,9 @@ func TestTwoLimitersShareABudget(t *testing.T) {
 		t.Fatalf("only %d calls admitted, %d nano-USD left unused", admitted.Load(), left)
 	}
 	for _, l := range replicas {
-		st := l.Status(context.Background(), limits.Caller{User: "ua", Teams: []string{"ml"}})
-		if len(st) != 1 || st[0].Used != spent.Load() {
-			t.Fatalf("status %+v, want %d used on every replica", st, spent.Load())
+		st, err := l.Status(context.Background(), limits.Caller{User: "ua", Teams: []string{"ml"}})
+		if err != nil || len(st) != 1 || st[0].Used != spent.Load() {
+			t.Fatalf("status %+v, %v, want %d used on every replica", st, err, spent.Load())
 		}
 	}
 }

@@ -79,13 +79,47 @@ func (a *Adapter) read(ctx context.Context, path string, body []byte) ([]byte, e
 	return out, nil
 }
 
-// Chat calls generateContent.
-func (a *Adapter) Chat(ctx context.Context, req *schema.ChatRequest) (*schema.ChatResponse, error) {
+// encodeChat converts req into a body and the path of method, or returns the refusal.
+func encodeChat(req *schema.ChatRequest, method string) ([]byte, string, error) {
 	body, err := wire.EncodeRequest(req)
 	if err != nil {
-		return nil, provider.CannotCarry(err)
+		return nil, "", provider.CannotCarry(err)
 	}
-	p, err := path(req.Model, "generateContent")
+	p, err := path(req.Model, method)
+	if err != nil {
+		return nil, "", err
+	}
+	return body, p, nil
+}
+
+// encodeEmbed converts req into a body and its path, or returns the refusal.
+func encodeEmbed(req *schema.EmbedRequest) ([]byte, string, error) {
+	p, err := path(req.Model, "batchEmbedContents")
+	if err != nil {
+		return nil, "", err
+	}
+	body, err := wire.EncodeEmbedRequest(req.Model, req.Input)
+	if err != nil {
+		return nil, "", err
+	}
+	return body, p, nil
+}
+
+// CheckChat returns the error Chat and ChatStream would give req before sending it.
+func (a *Adapter) CheckChat(req *schema.ChatRequest) error {
+	_, _, err := encodeChat(req, "generateContent")
+	return err
+}
+
+// CheckEmbed returns the error Embed would give req before sending it.
+func (a *Adapter) CheckEmbed(req *schema.EmbedRequest) error {
+	_, _, err := encodeEmbed(req)
+	return err
+}
+
+// Chat calls generateContent.
+func (a *Adapter) Chat(ctx context.Context, req *schema.ChatRequest) (*schema.ChatResponse, error) {
+	body, p, err := encodeChat(req, "generateContent")
 	if err != nil {
 		return nil, err
 	}
@@ -105,11 +139,7 @@ func (a *Adapter) Chat(ctx context.Context, req *schema.ChatRequest) (*schema.Ch
 
 // ChatStream calls streamGenerateContent with server-sent events.
 func (a *Adapter) ChatStream(ctx context.Context, req *schema.ChatRequest) (schema.Stream, error) {
-	body, err := wire.EncodeRequest(req)
-	if err != nil {
-		return nil, provider.CannotCarry(err)
-	}
-	p, err := path(req.Model, "streamGenerateContent?alt=sse")
+	body, p, err := encodeChat(req, "streamGenerateContent?alt=sse")
 	if err != nil {
 		return nil, err
 	}
@@ -122,11 +152,7 @@ func (a *Adapter) ChatStream(ctx context.Context, req *schema.ChatRequest) (sche
 
 // Embed calls batchEmbedContents.
 func (a *Adapter) Embed(ctx context.Context, req *schema.EmbedRequest) (*schema.EmbedResponse, error) {
-	p, err := path(req.Model, "batchEmbedContents")
-	if err != nil {
-		return nil, err
-	}
-	body, err := wire.EncodeEmbedRequest(req.Model, req.Input)
+	body, p, err := encodeEmbed(req)
 	if err != nil {
 		return nil, err
 	}
@@ -167,4 +193,7 @@ func (s *stream) Recv() (schema.Event, error) {
 
 func (s *stream) Close() error { return s.body.Close() }
 
-var _ provider.Provider = (*Adapter)(nil)
+var (
+	_ provider.Provider = (*Adapter)(nil)
+	_ provider.Checker  = (*Adapter)(nil)
+)

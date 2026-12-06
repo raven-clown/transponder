@@ -42,6 +42,9 @@ type Estimate struct {
 	CostNUSD     int64
 	// Price, when set, prices the estimate once the output cap is applied, and replaces CostNUSD.
 	Price func(inputTokens, outputTokens int64) int64
+	// Free is set when every target the call may use is free, so it records no cost and no
+	// budget applies. A cost of 0 alone is not enough: a paid model with no price has one too.
+	Free bool
 }
 
 // Denied says why a call may not run.
@@ -200,6 +203,10 @@ func (l *Limiter) Admit(ctx context.Context, c Caller, est Estimate) (*Ticket, *
 	for _, ch := range checks {
 		amount := tokens
 		if ch.usd {
+			if est.Free {
+				// A budget limits spending, so a call to free targets passes even a spent one.
+				continue
+			}
 			amount = est.CostNUSD
 		}
 		r, err := l.store.Add(ctx, ch.key, amount, ch.limit, ch.window, now)
@@ -241,10 +248,13 @@ func (t *Ticket) take(ctx context.Context, name, key string, amount int64, r Rat
 	return nil
 }
 
+// OverloadedMessage says the limits cannot be checked, for a refused call and for /v1/usage alike.
+const OverloadedMessage = "the limits cannot be checked right now; retry shortly"
+
 // overloaded is the answer when the limits cannot be checked and on_store_error is deny.
 func overloaded(subj string) *Denied {
 	return &Denied{Status: http.StatusServiceUnavailable, Code: "overloaded", Subject: subj, RetryAfter: time.Second,
-		Message: "the limits cannot be checked right now; retry shortly"}
+		Message: OverloadedMessage}
 }
 
 func (l *Limiter) budgetsFor(c Caller) []Budget {
@@ -442,18 +452,22 @@ type RuleStatus struct {
 	Reset   time.Time
 }
 
-// Status reports every token allowance and budget that applies to c.
-func (l *Limiter) Status(ctx context.Context, c Caller) []RuleStatus {
+// Status reports every token allowance and budget that applies to c. It fails when a counter
+// cannot be read, rather than report it as unused.
+func (l *Limiter) Status(ctx context.Context, c Caller) ([]RuleStatus, error) {
 	now := l.now()
 	p, hasProfile := l.Profile(c)
 	var out []RuleStatus
 	for _, ch := range l.checks(c, p, hasProfile) {
-		used, _ := l.store.Used(ctx, ch.key, ch.window, now)
+		used, err := l.store.Used(ctx, ch.key, ch.window, now)
+		if err != nil {
+			return nil, err
+		}
 		kind := "tokens"
 		if ch.usd {
 			kind = "budget"
 		}
 		out = append(out, RuleStatus{Kind: kind, Subject: ch.subject, Window: ch.window, Limit: ch.limit, Used: used, Reset: ch.window.Reset(now)})
 	}
-	return out
+	return out, nil
 }
