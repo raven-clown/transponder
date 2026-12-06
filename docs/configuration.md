@@ -100,8 +100,29 @@ Each item of `providers` is one backend. The [provider table](../README.md#provi
 | `providers[].base_url` | the type's own | file only | Where the API is. Needed for `cloudflare`. |
 | `providers[].api_key` | none | file only | The key sent to the provider. Use `${VAR}` to keep it out of the file. With a `base_url` on plain `http`, as for a local server, it goes over the wire in the clear. |
 | `providers[].headers` | none | file only | Headers sent on every call to the provider, as a map of name to value, such as `cf-aig-authorization: Bearer ${CF_AIG_TOKEN}` for an authenticated Cloudflare AI Gateway or `X-Title` for OpenRouter. They travel with `api_key`, so a secret one belongs behind `https` too. A call that already carries a header of the same name, such as an `anthropic-beta` the caller sent, keeps its own. A header transponder or Go's HTTP client sets itself (`Authorization`, `x-api-key`, `x-goog-api-key`, `anthropic-version`, `Content-Type`, `Content-Length`, `Transfer-Encoding`, `Accept-Encoding`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`, `TE`, `Trailer`, `Upgrade`, `Host`, `X-Request-Id`, `traceparent`, `tracestate`), a name that is not an HTTP token, or a value with a line break is refused at load. A version without `providers[].headers` sends no headers set through the admin API, but still reads the provider's key. |
+| `providers[].health_check.interval` | no health check | file only | How often each replica probes the provider, at least `1s`. A probe is `GET {base_url}{path}` with no key and none of `headers`, and gives up after the interval or 10s, whichever is shorter. |
+| `providers[].health_check.path` | `/models` | file only | The path probed, starting with `/`, joined to `base_url` (or the type's default). |
 
 Calls to a provider follow a redirect only to the same host and port (a port left out counts as the scheme's default, and `http` on 80 may move to `https` on 443), and never from `https` to `http`, so neither `api_key` nor `headers` reaches another server. A redirect elsewhere fails that attempt like an unreachable provider, and the route moves on to its next target.
+
+A probe passes on any answer below 500, so an API that refuses a probe without a key is still up. Two failed probes in a row (no answer, a timeout or a 5xx) mark the provider down, and its targets go last in every route until one probe passes. A provider starts up, so a gateway that starts before its servers does not refuse the first calls. `transponder_upstream_up{provider}` is 1 or 0 for each probed provider, and `GET /admin/v1/status` shows the last probe in `upstreams`.
+
+```yaml
+providers:
+  - name: gpu1
+    type: vllm
+    base_url: "http://10.0.0.11:8000/v1"
+    health_check: {interval: 10s}
+  - name: local
+    type: ollama
+    base_url: "http://10.0.0.12:11434/v1"
+    health_check: {interval: 5s}
+routes:
+  - match: qwen3-32b
+    targets:
+      - {provider: gpu1, tier: 1}
+      - {provider: local, model: "qwen3:32b", tier: 1}
+```
 
 ## Routes
 

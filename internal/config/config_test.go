@@ -433,31 +433,31 @@ func TestRouteTiersValidate(t *testing.T) {
 	}
 }
 
-func TestRouteConcurrencyValidate(t *testing.T) {
-	base := "providers:\n  - {name: gpu1, type: echo}\nsettings: {request_timeout: 1m}\nroutes:\n"
+func TestHealthCheckValidate(t *testing.T) {
 	tests := []struct {
-		name  string
-		route string
-		want  string
+		name string
+		hc   string
+		want string
 	}{
-		{name: "max_concurrency 0 is unset", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 0}]}\n"},
-		{name: "a cap and a queue", route: "  - {match: m, queue_timeout: 20s, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
-		{name: "queue as long as the request", route: "  - {match: m, queue_timeout: 1m, targets: [{provider: gpu1}]}\n"},
-		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 1 or more`},
-		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout must be from 0s to settings.request_timeout (1m0s)`},
-		{name: "negative queue", route: "  - {match: m, queue_timeout: -1s, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout`},
+		{name: "interval below a second", hc: "{interval: 500ms}", want: `provider "gpu1": health_check.interval must be at least 1s`},
+		{name: "no interval", hc: "{path: /models}", want: `provider "gpu1": health_check.interval`},
+		{name: "path without a slash", hc: "{interval: 10s, path: models}", want: `provider "gpu1": health_check.path must start with /`},
+		{name: "interval only", hc: "{interval: 10s}"},
+		{name: "interval and path", hc: "{interval: 1s, path: /health}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := Load(writeFile(t, base+tt.route), nil)
+			body := "providers:\n  - {name: gpu1, type: vllm, base_url: 'http://gpu1:8000/v1', health_check: " + tt.hc + "}\n" +
+				"routes:\n  - {match: m, targets: [{provider: gpu1}]}\n"
+			cfg, err := Load(writeFile(t, body), nil)
 			if tt.want == "" {
-				if err != nil {
+				if err != nil || cfg.Providers[0].HealthCheck == nil {
 					t.Fatalf("Load: %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("error %v does not contain %q (config %+v)", err, tt.want, cfg)
+				t.Fatalf("error %v does not contain %q", err, tt.want)
 			}
 		})
 	}
@@ -1152,5 +1152,35 @@ func TestLoadProfilesFileRejectsUnknownKeys(t *testing.T) {
 	}
 	if _, err := Load(writeFile(t, "profiles_file: "+filepath.ToSlash(shared)+"\n"), nil); err == nil || !strings.Contains(err.Error(), "profile_binding") {
 		t.Fatalf("a misspelt key in the profiles file was accepted: %v", err)
+	}
+}
+
+func TestRouteConcurrencyValidate(t *testing.T) {
+	base := "providers:\n  - {name: gpu1, type: echo}\nsettings: {request_timeout: 1m}\nroutes:\n"
+	tests := []struct {
+		name  string
+		route string
+		want  string
+	}{
+		{name: "max_concurrency 0 is unset", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 0}]}\n"},
+		{name: "a cap and a queue", route: "  - {match: m, queue_timeout: 20s, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
+		{name: "queue as long as the request", route: "  - {match: m, queue_timeout: 1m, targets: [{provider: gpu1}]}\n"},
+		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 1 or more`},
+		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout must be from 0s to settings.request_timeout (1m0s)`},
+		{name: "negative queue", route: "  - {match: m, queue_timeout: -1s, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Load(writeFile(t, base+tt.route), nil)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %v does not contain %q (config %+v)", err, tt.want, cfg)
+			}
+		})
 	}
 }

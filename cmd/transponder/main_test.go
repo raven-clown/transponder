@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -1407,6 +1408,48 @@ func TestLoadLive(t *testing.T) {
 	badAllow := &config.Bootstrap{Providers: []config.Provider{{Name: "p", Type: "echo"}}, Routes: []config.Route{{Match: "*", Allow: []string{"group:x"}, Targets: []config.Target{{Provider: "p"}}}}}
 	if _, err := loadLive(badAllow, http.DefaultClient, &limiterSource{}); err == nil {
 		t.Fatal("a route with an unknown allow entry loaded")
+	}
+}
+
+// Each load gives the prober the providers with a health check, at their base URL or the
+// type's default, and a reload that drops one stops its probes.
+func TestLoadLiveSyncsProbes(t *testing.T) {
+	prober := router.NewProber(http.DefaultClient, time.Now, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	t.Cleanup(prober.Close)
+	src := &limiterSource{prober: prober}
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{
+			{Name: "gpu1", Type: "vllm", BaseURL: "http://192.0.2.1:8000/v1", HealthCheck: &config.HealthCheck{Interval: time.Hour}},
+			{Name: "openai", Type: "openai", HealthCheck: &config.HealthCheck{Interval: time.Hour, Path: "/health"}},
+			{Name: "plain", Type: "vllm", BaseURL: "http://192.0.2.2:8000/v1"},
+		},
+		Routes: []config.Route{{Match: "*", Targets: []config.Target{{Provider: "gpu1"}, {Provider: "openai"}, {Provider: "plain"}}}},
+	}
+	if _, err := loadLive(cfg, http.DefaultClient, src); err != nil {
+		t.Fatal(err)
+	}
+	got := probeTargets(cfg, http.DefaultClient)
+	want := []router.ProbeTarget{
+		{Provider: "gpu1", URL: "http://192.0.2.1:8000/v1/models", Interval: time.Hour},
+		{Provider: "openai", URL: "https://api.openai.com/v1/health", Interval: time.Hour},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("probe targets %+v", got)
+	}
+	for _, name := range []string{"gpu1", "openai"} {
+		if _, ok := prober.State(name); !ok {
+			t.Fatalf("%s is not probed", name)
+		}
+	}
+	if _, ok := prober.State("plain"); ok {
+		t.Fatal("a provider without a health check is probed")
+	}
+	cfg.Providers[0].HealthCheck = nil
+	if _, err := loadLive(cfg, http.DefaultClient, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := prober.State("gpu1"); ok {
+		t.Fatal("a reload that dropped the health check kept probing")
 	}
 }
 

@@ -476,6 +476,8 @@ routes:
 
 Set `tier` on every target of a route or on none. `GET /admin/v1/routes/resolve?model=qwen3-32b` shows the order a call would try now. See [configuration](docs/configuration.md#routes).
 
+A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. Two failed probes in a row put its targets last in every route until a probe passes, so calls stop reaching a dead server before they wait on it. See [configuration](docs/configuration.md#providers).
+
 The [demo](demo/README.md#a-pool-of-two-servers) runs such a pool of two fake servers with `max_concurrency`, a queue and health checks, and its dashboard shows the calls running on each server, the calls waiting for a slot and the servers that are down:
 
 <a href="demo/README.md#a-pool-of-two-servers"><img src="demo/pool.jpg" alt="The pool panels of the demo dashboard: attempts running on gpu-fast, gpu-slow and the cloud fallback, the health checks of both servers with gpu-slow down for a while, calls waiting for a slot and how long they waited." width="100%"></a>
@@ -802,6 +804,7 @@ ops_listen_addr: ":9464"
 | `transponder_cost_usd_total` | `provider`, `model` | Cost in US dollars. |
 | `transponder_upstream_duration_seconds` | `provider`, `model` | Histogram of the time one attempt on a provider took. |
 | `transponder_upstream_inflight` | `provider`, `model` | Attempts running on a target on this replica, from their start to the end of the answer or stream. |
+| `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once two in a row have failed. Only providers with a `health_check` have a series. |
 | `transponder_queued_requests` | `route` | Calls on this replica waiting for a slot because every target of their route is at its `max_concurrency`. |
 | `transponder_queue_wait_seconds` | `route` | Histogram of how long a call waited before a target took it. Calls that gave up are not counted. |
 | `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves to the next target of a route. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported`, `busy` (the target was at its `max_concurrency`) or `error`. |
