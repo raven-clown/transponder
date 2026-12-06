@@ -44,6 +44,13 @@ func TestCapsKeepLowerLimitInAnyCase(t *testing.T) {
 			`{"max_completion_tokens":null,"max_tokens":100}`, map[string]string{"max_completion_tokens": "null", "max_tokens": "100"}},
 		{"a null completion limit does not raise a variant", func(b []byte) []byte { return capOpenAI(b, "openai", limit) },
 			`{"max_completion_tokens":null,"Max_Tokens":100}`, map[string]string{"max_completion_tokens": "null", "max_tokens": "100"}},
+		// OpenAI's reasoning models refuse max_tokens, so a null one must not pick it.
+		{"a null max_tokens to openai caps max_completion_tokens", func(b []byte) []byte { return capOpenAI(b, "openai", limit) },
+			`{"max_tokens":null}`, map[string]string{"max_tokens": "null", "max_completion_tokens": "2048"}},
+		{"a null max_tokens variant to openai caps max_completion_tokens", func(b []byte) []byte { return capOpenAI(b, "openai", limit) },
+			`{"Max_Tokens":null}`, map[string]string{"max_completion_tokens": "2048"}},
+		{"a null max_tokens to other servers caps max_tokens", func(b []byte) []byte { return capOpenAI(b, "vllm", limit) },
+			`{"max_tokens":null}`, map[string]string{"max_tokens": "2048"}},
 		{"a null completion limit alone gets the cap", func(b []byte) []byte { return capOpenAI(b, "openai", limit) },
 			`{"max_completion_tokens":null}`, map[string]string{"max_completion_tokens": "2048"}},
 		{"a null responses limit gets the cap", func(b []byte) []byte { return capResponses(b, limit) },

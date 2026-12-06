@@ -171,6 +171,17 @@ func hasField(m map[string]json.RawMessage, field string) bool {
 	return false
 }
 
+// hasValue reports whether the object holds field in any letter case with a value that is not
+// null.
+func hasValue(m map[string]json.RawMessage, field string) bool {
+	for k, raw := range m {
+		if strings.EqualFold(k, field) && !isNull(raw) {
+			return true
+		}
+	}
+	return false
+}
+
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
 func editJSON(body []byte, edit func(map[string]json.RawMessage)) []byte {
@@ -193,12 +204,13 @@ func capOpenAI(body []byte, providerType string, limit int64) []byte {
 		return body
 	}
 	return editJSON(body, func(m map[string]json.RawMessage) {
-		// Only an exact max_completion_tokens that is not null picks it: servers other than
-		// OpenAI read max_tokens, and a null one would raise the caller's max_tokens to the cap.
-		// capField still lowers any spelling of the other field.
+		// A null field is no limit, so it picks neither: a null max_completion_tokens would raise
+		// the caller's max_tokens to the cap, and OpenAI's reasoning models refuse max_tokens.
+		// Only an exact max_completion_tokens picks it, since servers other than OpenAI read
+		// max_tokens. capField still lowers any spelling of the other field.
 		raw, ok := m["max_completion_tokens"]
 		hasCompletion := ok && !isNull(raw)
-		hasMax := hasField(m, "max_tokens")
+		hasMax := hasValue(m, "max_tokens")
 		switch {
 		case hasCompletion:
 			capField(m, "max_completion_tokens", limit, true)
