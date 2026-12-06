@@ -80,7 +80,7 @@ func (c *call) unclaim() {
 // recordCall settles the call's reservations to its real usage and stores the usage record.
 func (g *gateway) recordCall(ctx context.Context, c *call) {
 	beforeAnswer := c.rec.Status >= http.StatusInternalServerError || (c.rec.Status == statusCallerGone && !c.cut)
-	if c.ticket != nil && c.r.Context().Err() != nil && beforeAnswer {
+	if c.ticket != nil && c.inFlight && c.r.Context().Err() != nil && beforeAnswer {
 		// The caller left before the answer; the provider may still have done and billed the work.
 		c.ticket.Keep()
 	}
@@ -134,7 +134,8 @@ func maxField(m map[string]json.RawMessage, fields ...string) int64 {
 func capField(m map[string]json.RawMessage, field string, limit int64, setMissing bool) {
 	lowest, found, present := takeLowest(m, field)
 	switch {
-	case found && lowest <= limit:
+	// Ollama and llama.cpp read a limit below one as none at all, so it gets the cap.
+	case found && lowest >= 1 && lowest <= limit:
 		m[field] = json.RawMessage(strconv.FormatInt(lowest, 10))
 	case present || setMissing:
 		m[field] = json.RawMessage(strconv.FormatInt(limit, 10))

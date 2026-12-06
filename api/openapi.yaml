@@ -131,7 +131,9 @@ paths:
       summary: Change a key's role, teams, expiry or disabled flag. Fields left out keep their value.
       description: |
         Disabling, expiring or demoting the last usable admin key is 409 `last_admin`, unless
-        `auth.oidc.role_mapping` names an `admin`.
+        `auth.oidc.role_mapping` names an `admin`. Any of these, or setting an expiry on an
+        admin key or moving one sooner, is refused the same way unless another admin key works
+        at least as long as this key did: forever, when it had no expiry.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -157,7 +159,8 @@ paths:
       operationId: deleteKey
       summary: Delete a key. Calls made with it fail from then on.
       description: |
-        Deleting the last usable admin key is 409 `last_admin`, unless
+        Deleting a usable admin key is 409 `last_admin` unless another admin key works at
+        least as long as this key did (forever, when it had no expiry), or
         `auth.oidc.role_mapping` names an `admin`.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
