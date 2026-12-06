@@ -11,6 +11,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/anthropic"
 	"github.com/raven-clown/transponder/internal/provider/echo"
 	"github.com/raven-clown/transponder/internal/router"
+	"github.com/raven-clown/transponder/internal/tokens"
 )
 
 func anthropicRoute(match, model string, up *httptest.Server) router.Route {
@@ -295,11 +296,37 @@ func TestCountTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.status != http.StatusNotFound || anthropicErrorType(t, res) != "not_found_error" {
-		t.Fatalf("status %d: %s", res.status, res.body)
+	if res.status != http.StatusOK || res.header.Get("Transponder-Estimated") != "true" {
+		t.Fatalf("status %d, headers %v: %s", res.status, res.header, res.body)
 	}
 	if n := len(e.usage(t)); n != 0 {
 		t.Fatalf("count_tokens wrote %d usage records", n)
+	}
+}
+
+func TestCountTokensWithoutAnthropicTarget(t *testing.T) {
+	oa := countedUpstream(t, status(200, okChat))
+	e := setupRoutes(t, route("*", oaTarget("b", "", oa)))
+	body := `{"model":"m","system":"Be brief.","messages":[{"role":"user","content":[{"type":"text","text":"hello there"},{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}]}`
+	res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.status != http.StatusOK || res.header.Get("Transponder-Estimated") != "true" || oa.calls.Load() != 0 {
+		t.Fatalf("status %d, headers %v, upstream calls %d: %s", res.status, res.header, oa.calls.Load(), res.body)
+	}
+	var got struct {
+		InputTokens int64 `json:"input_tokens"`
+	}
+	if err := json.Unmarshal(res.body, &got); err != nil || got.InputTokens < tokens.Image {
+		t.Fatalf("input_tokens %d (%v), want at least one image: %s", got.InputTokens, err, res.body)
+	}
+	res, err = e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"m","messages":"nope"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("invalid body: status %d: %s", res.status, res.body)
 	}
 }
 

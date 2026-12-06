@@ -250,8 +250,9 @@ func (g *gateway) messagesStreamTranslated(c *call) error {
 	return nil
 }
 
-// countTokens forwards a token count to the route's Anthropic target. Other providers have no
-// equivalent, so a route without one answers 404. Counts are free and not recorded as usage.
+// countTokens forwards a token count to the route's Anthropic target. A route without one gets a
+// local estimate, marked with Transponder-Estimated, since the target's tokenizer is unknown.
+// Counts are free and not recorded as usage.
 func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	c := g.beginWith(w, r, "messages.count_tokens", writeAnthropicError)
 	if c == nil {
@@ -277,7 +278,11 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !native {
-		writeAnthropicError(w, http.StatusNotFound, "", "", "", "the route for "+peek.Model+" has no Anthropic target, so it cannot count tokens")
+		// The same estimate the usage records use: an image counts tokens.Image whatever its size.
+		w.Header().Set("Transponder-Estimated", "true")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"input_tokens":%d}`, estimateInput(c.body))
 		return
 	}
 	body, err := openai.RewriteRequest(c.body, c.resolved.Model, false)
