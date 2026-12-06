@@ -257,6 +257,7 @@ func TestLoadRejects(t *testing.T) {
 		body    string
 		environ []string
 		path    string
+		noFile  bool
 		want    string
 		hidden  string
 	}{
@@ -314,11 +315,16 @@ func TestLoadRejects(t *testing.T) {
 		{name: "target unknown provider", body: "providers:\n  - {name: a, type: echo}\nroutes:\n  - match: x\n    targets: [{provider: z}]\n", want: `"z"`},
 		{name: "two daily budgets for one subject", body: "budgets:\n  - {subject: \"user:alice\", period: daily, limit_usd: 1}\n  - {subject: \"user:alice\", period: daily, limit_usd: 5}\n", want: `budgets[1] repeats the daily budget of user:alice in budgets[0]`},
 		{name: "two bindings for one key", body: "profile_bindings:\n  - {subject: \"key:batch\", profile: a}\n  - {subject: \"key:batch\", profile: b}\nprofiles:\n  - {name: a}\n  - {name: b}\n", want: `profile_bindings[1] gives key:batch a second profile, profile_bindings[0]`},
+		{name: "oidc audience without an issuer", body: "auth:\n  oidc:\n    audience: transponder\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc user claim without an issuer", body: "auth:\n  oidc:\n    user_claim: email\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc teams claim without an issuer", body: "auth:\n  oidc:\n    teams_claim: groups\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc clock skew without an issuer", body: "auth:\n  oidc:\n    clock_skew: 2m\n", want: "auth.oidc.issuer is empty"},
+		{name: "oidc user claim from the environment without an issuer", noFile: true, environ: []string{"TRANSPONDER_AUTH__OIDC__USER_CLAIM=email"}, want: "auth.oidc.issuer is empty"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := tt.path
-			if p == "" {
+			if p == "" && !tt.noFile {
 				p = writeFile(t, tt.body)
 			}
 			_, err := Load(p, tt.environ)

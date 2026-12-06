@@ -27,6 +27,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- A config that sets `auth.oidc.user_claim`, `teams_claim` or `clock_skew` without `auth.oidc.issuer`, in the file or through `TRANSPONDER_AUTH__OIDC__*`, is refused with `config: auth.oidc is set but auth.oidc.issuer is empty`, as one with `audience` or `roles_claim` already was. Before, it loaded and the keys did nothing (#279).
 - The load suite in `bench/` takes off the time its fake provider really spends on a stream, worked out from the events it sends, when it reports the latency the gateway added to `chat stream`, `messages stream, translated` and `responses stream`. With `-interval` above zero the chat and messages rows were one interval off, and every stream row was further off when `-size` is not a multiple of `-chunks`, since the provider then sends fewer text chunks than `-chunks`. The default `-interval 0` and the published numbers are not affected.
 
 ## [0.3.4] - 2026-11-29

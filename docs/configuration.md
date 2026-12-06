@@ -76,7 +76,7 @@ transponder --config-test --config transponder.yaml
 
 ## Sign-in with OIDC
 
-API keys always work. These keys let callers also sign in with a token from an OpenID Connect provider. Sign-in is off while `auth.oidc.issuer` is empty.
+API keys always work. These keys let callers also sign in with a token from an OpenID Connect provider. Sign-in is off while `auth.oidc.issuer` is empty, and setting any other `auth.oidc` key without it is refused at start.
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
