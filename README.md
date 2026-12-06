@@ -803,7 +803,7 @@ ops_listen_addr: ":9464"
 | `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once two in a row have failed. Only providers with a `health_check` have a series. |
 | `transponder_queued_requests` | `route` | Calls on this replica waiting for a slot because every target of their route is at its `max_concurrency`. |
 | `transponder_queue_wait_seconds` | `route` | Histogram of how long a call waited before a target took it. Calls that gave up are not counted. |
-| `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves from one target of a route to another, counted when the call starts its attempt on the other, so `to` is the target that took it. A call that ends with no other attempt counts no move. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported`, `busy` (the target was at its `max_concurrency`) or `error`. |
+| `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves from one target of a route to another, counted once the other has run an attempt for the call, whether it answers or fails, so `to` is the target that took it; one that refuses the request before sending it is passed over. A call that ends with no other attempt counts no move. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported`, `busy` (the target was at its `max_concurrency`) or `error`. |
 | `transponder_unpriced_requests_total` | | Calls on a model that has no price. |
 | `transponder_config_reloads_total` | `result` | Reloads of the runtime config: `ok` for a new version swapped in, `failed` for one that could not be read or loaded, counted on every check while it stays that way. |
 | `transponder_build_info` | `version` | Always 1. |

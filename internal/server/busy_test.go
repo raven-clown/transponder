@@ -444,6 +444,29 @@ func TestServerRefusalKeepsSameTypeInQueue(t *testing.T) {
 	}
 }
 
+// A target whose adapter refuses the request inside the attempt never took the call, so the
+// moves count into the target after it that did.
+func TestAdapterRefusalIsNoLanding(t *testing.T) {
+	a := countedUpstream(t, status(200, okChat))
+	gm := countedUpstream(t, status(200, okGenerate))
+	c := countedUpstream(t, status(200, okChat))
+	r := router.New(route("m", oneSlot(oaTarget("a", "", a)), gmTarget(gm), oaTarget("c", "", c)))
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	rec := e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage)
+	if rec.Code != http.StatusOK || c.calls.Load() != 1 || gm.calls.Load() != 0 {
+		t.Fatalf("status %d, calls c %d, gemini %d: %s", rec.Code, c.calls.Load(), gm.calls.Load(), rec.Body)
+	}
+	got := e.scrape(t)
+	wantMetrics(t, got,
+		`transponder_fallbacks_total{route="m",from="a",to="c",reason="busy"} 1`,
+		`transponder_fallbacks_total{route="m",from="gem",to="c",reason="unsupported"} 1`,
+	)
+	if strings.Contains(got, `to="gem"`) {
+		t.Fatalf("a move into the refusing target was counted:\n%s", got)
+	}
+}
+
 // A target refused before its attempt was never run, so the call moved nowhere when it is
 // served by the full target ahead of it.
 func TestRefusedTargetCountsNoFallback(t *testing.T) {

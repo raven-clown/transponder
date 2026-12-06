@@ -231,10 +231,10 @@ type leave struct {
 func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt func() error, release func()) (answered, stop bool) {
 	ctx := c.r.Context()
 	g.use(c, t, i)
-	g.landed(c, s, i)
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)
 	if err == nil {
+		g.landed(c, s, i)
 		try.answered()
 		// A stream that broke after its first byte cannot fall back, but it still counts
 		// against the target, unless it broke because the caller left. One that stalled
@@ -251,10 +251,12 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	if !errors.As(err, &ae) {
 		ae = &attemptError{err: err}
 	}
+	// A refused target never took the call, so the moves wait for the target that does.
 	if ae.input {
 		g.skip(s, i, t, try, ae)
 		return false, false
 	}
+	g.landed(c, s, i)
 	try.failed(ae.err)
 	s.upstream, s.failedTarget, s.failedAt = ae, t, i
 	if at, ok := rateLimitWait(ae.err); ok {
