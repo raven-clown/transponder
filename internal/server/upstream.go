@@ -158,7 +158,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 				c.unclaim()
 			}
 			// A full target whose adapter would refuse the request is passed over now, not
-			// waited for, and its type is not waited for either.
+			// waited for, and neither are full targets of its type and model.
 			if ae := precheck(c, t); ae != nil {
 				g.use(c, t, i)
 				g.skip(&s, i, t, g.try(c, i), ae)
@@ -177,6 +177,8 @@ func (g *gateway) run(c *call, attempt func() error) {
 			break
 		}
 	}
+	// Every full target has been checked, so the parsed request is not kept through the wait.
+	c.checked = nil
 	if len(full) > 0 {
 		answered, busy := g.queue(c, &s, full, fullAt, attempt)
 		if answered {
