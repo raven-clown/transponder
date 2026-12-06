@@ -131,9 +131,12 @@ type Router struct {
 	health *healthTable
 	// caps holds the cap of each target that names its model, for calls planned on an older
 	// router to take their slots under.
-	caps   map[targetKey]int
-	intn   func(n int) int
-	prober *Prober
+	caps map[targetKey]int
+	// beforeTakeLock, set only by a test, runs in Take between reading the cap and taking
+	// the lock, where a reload can land.
+	beforeTakeLock func()
+	intn           func(n int) int
+	prober         *Prober
 }
 
 type cooldownSettings struct {

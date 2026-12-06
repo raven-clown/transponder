@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-// beforeTakeLock, when set by a test, runs in Take between reading the cap and taking the
-// lock, where a reload can land.
-var beforeTakeLock func()
-
 // ErrBusy means every target a call has left is at its concurrency cap and none freed a slot
 // in time.
 var ErrBusy = errors.New("router: every target left is at its concurrency cap")
@@ -31,8 +27,8 @@ func (r *Router) Take(_ context.Context, t Resolved) (release func(), ok bool, e
 	if r.capOf(t) <= 0 {
 		return func() {}, true, nil
 	}
-	if beforeTakeLock != nil {
-		beforeTakeLock()
+	if r.beforeTakeLock != nil {
+		r.beforeTakeLock()
 	}
 	_, _, now := r.settings()
 	tab := r.health

@@ -288,12 +288,10 @@ func TestUpstreamsCapWhileHeldAcrossReload(t *testing.T) {
 func TestTakeRacingReload(t *testing.T) {
 	old, targets := capped(t, 2)
 	defer take(t, old, targets[0])()
-	beforeTakeLock = func() {
-		beforeTakeLock = nil
+	old.beforeTakeLock = func() {
 		next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1"), MaxConcurrency: 1}}}})
 		next.KeepHealth(old)
 	}
-	defer func() { beforeTakeLock = nil }()
 	if release, ok, _ := old.Take(t.Context(), targets[0]); ok {
 		release()
 		t.Fatal("a call planned before the reload took a slot over the new cap of 1")
