@@ -88,7 +88,7 @@ routes:
 ```
 
 - The cloud target is tried when both servers have failed on this call, or are at their cap (next section). A call never moves on after output has reached the caller.
-- Its calls are priced, so they count against [budgets](#keys-budgets-and-token-allowances). `X-Transponder-Provider` on the answer and the `provider` of the usage record say which target served.
+- Its calls are priced, so they count against [budgets](#keys-budgets-and-token-allowances). With budgets on, every call on the route reserves at the cloud model's price before it runs, even one your own servers end up serving for free. `X-Transponder-Provider` on the answer and the `provider` of the usage record say which target served.
 - Pick a cloud model that takes the same request fields as your own, or set [route params](#route-params) with it in mind. OpenAI's reasoning models, such as `gpt-5-mini`, refuse `temperature` and `max_tokens`.
 - To keep a route on your own servers only, leave the cloud target out. A caller then gets the last server's error, or 429 `upstream_busy` when they were all full.
 
@@ -120,16 +120,12 @@ routes:
 
 ### Caps with several replicas
 
-With Postgres and `limits.store: sql`, the default with `store.postgres`, the replicas take a target's slots from the database, so the cap holds across all of them: `max_concurrency: 16` means 16 calls on that server, however many replicas send them. If Postgres cannot be reached, `limits.on_store_error: local` lets each replica run its share of the cap, `max_concurrency` divided by the replicas seen in the last 30 seconds and at least 1, and `deny` answers 503 `overloaded` instead.
-
-With `limits.store: memory`, each replica counts its own slots, as with a single SQLite replica. Divide the cap by the number of replicas: for three replicas in front of a server that batches 16, set `max_concurrency: 5`, and the server sees at most 15.
+Each replica counts its own slots, with Postgres as with SQLite and whatever `limits.store` is. Three replicas with `max_concurrency: 16` can send a server 48 calls at once. Divide the cap by the number of replicas: for three replicas in front of a server that batches 16, set `max_concurrency: 5`, and the server sees at most 15.
 
 ```yaml
 store:
   postgres: postgres://transponder:${PGPASSWORD}@db.internal:5432/transponder?sslmode=require
 secrets_key: ${SECRETS_KEY}
-limits:
-  store: memory
 providers:
   - {name: gpu1, type: vllm, base_url: "http://10.0.0.11:8000/v1"}
   - {name: gpu2, type: vllm, base_url: "http://10.0.0.12:8000/v1"}
@@ -142,9 +138,11 @@ routes:
       - {provider: gpu2, tier: 1, weight: 1, max_concurrency: 2}
 ```
 
-`limits.store: memory` keeps budgets, token allowances and rates in each process too, so each replica allows the whole of each limit. Use it with several replicas only when you do not need those limits to hold across them.
+Count the replicas that run at once during a rolling update too, or leave some room under the batch size for them.
 
-The queue is always per replica: a call waits on the replica it reached.
+Budgets, token allowances and rates are different: with Postgres they are shared by every replica, unless you set `limits.store: memory`, which keeps them in each process so that each replica allows the whole of each limit.
+
+The queue is per replica too: a call waits on the replica it reached.
 
 ## Health checks
 
@@ -267,7 +265,7 @@ profile_bindings:
 ```
 
 - `allow` says who may call the route at all. Others get 403 `route_forbidden`.
-- **Budgets** cap spend in USD. Calls served by your own servers are free, so a budget meets only the cloud tier: above, each user may spend $5 a month on the fallback, and the research team $200 together. A spent budget is 402 `budget_exceeded`.
+- **Budgets** cap spend in USD. Calls served by your own servers cost nothing, but a budget still gates them. A call reserves the price of the route's dearest target before it runs, here `gpt-4.1-mini`, and settles at what the target that answered cost, so every call on a route with a cloud tier needs room in the budget for one cloud call. And once a budget is spent, every call of that user, team or key gets 402 `budget_exceeded` until it resets, on every route, your own servers included. Above, the cloud fallback can cost each user $5 a month and the research team $200 together, and reaching either stops those callers until the month turns. Set budgets as a ceiling on cloud spend you do not expect to reach, and share GPU time with token allowances.
 - **Token allowances** (`llm.tokens`) count every call, your own servers included, so they are how you share GPU time. A spent allowance is 402 `quota_exceeded`.
 - **`requests.concurrency`** caps the calls one caller runs at once, so one person's batch job cannot take every slot of the pool. Over it: 429 `concurrency_limited`.
 - A caller gets the profile bound to their key, else to their user, else to the first of their teams that has one, else `default_profile`. Above, `alice` and `bob` get `research` from their team, `ci-bot` gets `batch` from its key before its team is looked at, and everyone else gets `member`.
@@ -303,8 +301,9 @@ routes:
     params:
       max_tokens: {default: 1024, max: 4096}
     targets:
-      - {provider: gpu1, tier: 1, weight: 2, max_concurrency: 16}
-      - {provider: gpu2, tier: 1, weight: 1, max_concurrency: 8}
+      # two replicas, each with half of what the servers batch: 16 and 8
+      - {provider: gpu1, tier: 1, weight: 2, max_concurrency: 8}
+      - {provider: gpu2, tier: 1, weight: 1, max_concurrency: 4}
       - {provider: openai, model: gpt-4.1-mini, tier: 2}
 budgets:
   - {subject: "user:*", period: monthly, limit_usd: 5}
@@ -322,11 +321,11 @@ Put both behind one load balancer that checks `/readyz`. What the replicas share
 |---|---|
 | API keys, usage records and the audit log | The calls running on each target, which pick the least busy one |
 | Providers, routes, budgets and profiles made through the admin API, live on both within 2 seconds | Cooldowns and health checks: each replica probes every provider itself |
-| Budgets, token allowances, rates and concurrency per caller | The queue: a call waits on the replica it reached |
-| The slots of each target's `max_concurrency` | |
+| Budgets, token allowances, rates and concurrency per caller | The slots of each target's `max_concurrency`, so divide it by the replicas |
+| | The queue: a call waits on the replica it reached |
 
 - `secrets_key` seals provider keys stored through the admin API. Generate one with `openssl rand -base64 32` and give every replica the same value.
-- `limits.on_store_error: local`, the default, keeps serving when Postgres is unreachable, with each replica counting its share of every limit and cap. `deny` answers 503 `overloaded` instead.
+- `limits.on_store_error: local`, the default, keeps serving when Postgres is unreachable, with each replica counting its share of every budget, allowance and per-caller limit. `deny` answers 503 `overloaded` instead.
 - `settings.shutdown_delay` keeps a stopping replica serving while `/readyz` answers 503, so the load balancer moves callers to the other one first. Set it a little above how long your load balancer takes to notice.
 - Each replica probes each server, so two replicas with `interval: 10s` send a probe about every 5 seconds between them.
 
