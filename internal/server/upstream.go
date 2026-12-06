@@ -137,7 +137,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 				c.unclaim()
 			}
 			full, fullAt = append(full, t), append(fullAt, i)
-			g.fellBack(c, i, "busy")
+			s.left = append(s.left, leave{i, "busy"})
 			continue
 		}
 		answered, stop := g.tryOn(c, &s, i, t, attempt, release)
@@ -188,6 +188,15 @@ type runState struct {
 	busy bool
 	// last says the attempt running is the call's last, so a failure moves on to nothing.
 	last bool
+	// left holds the targets the call left since its last attempt, counted as fallbacks only
+	// once it lands on another.
+	left []leave
+}
+
+// leave is target at of the plan, left for reason.
+type leave struct {
+	at     int
+	reason string
 }
 
 // tryOn runs one attempt on t, target i of the plan, holding a slot on it that release
@@ -196,6 +205,7 @@ type runState struct {
 func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt func() error, release func()) (answered, stop bool) {
 	ctx := c.r.Context()
 	g.use(c, t, i)
+	g.landed(c, s, i)
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)
 	if err == nil {
@@ -221,7 +231,7 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 		// told that every provider is rate limiting when one of them was skipped.
 		s.rateLimited = false
 		try.skipped()
-		g.fellBack(c, i, "unsupported")
+		s.left = append(s.left, leave{i, "unsupported"})
 		return false, false
 	}
 	try.failed(ae.err)
@@ -241,7 +251,7 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 	if i < len(c.plan.Targets)-1 {
 		g.d.Logger.WarnContext(ctx, "falling back", "route", c.plan.Route, "provider", c.rec.Provider, "model", t.Model, "err", ae.err)
 	}
-	g.fellBack(c, i, fallbackReason(ae.err))
+	s.left = append(s.left, leave{i, fallbackReason(ae.err)})
 	return false, false
 }
 

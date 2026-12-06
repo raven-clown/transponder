@@ -260,6 +260,100 @@ func TestQueueSkipsFailingTarget(t *testing.T) {
 	}
 }
 
+// A fallback is counted once the call lands on another target, from each target it left on
+// the way to the one that took it. A call that waits on two full targets and gets the first
+// moved nowhere.
+func TestFallbackCountedWhereCallLands(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		statuses []int
+		full     []bool
+		queue    bool
+		// free lists the targets whose slot is given back, in order, once the call is queued.
+		free   []int
+		code   int
+		want   []string
+		absent []string
+	}{
+		{
+			name: "two full targets skipped", statuses: []int{200, 200, 200}, full: []bool{true, true, false}, code: 200,
+			want: []string{
+				`transponder_fallbacks_total{route="m",from="a",to="c",reason="busy"} 1`,
+				`transponder_fallbacks_total{route="m",from="b",to="c",reason="busy"} 1`,
+			},
+			absent: []string{`to="b"`},
+		},
+		{
+			name: "queued and served by the first", statuses: []int{200, 200}, full: []bool{true, true}, queue: true, free: []int{0}, code: 200,
+			absent: []string{`transponder_fallbacks_total{`},
+		},
+		{
+			name: "queued and served by the second", statuses: []int{200, 200}, full: []bool{true, true}, queue: true, free: []int{1}, code: 200,
+			want: []string{`transponder_fallbacks_total{route="m",from="a",to="b",reason="busy"} 1`},
+		},
+		{
+			name: "queued, failed and served by the other", statuses: []int{503, 200}, full: []bool{true, true}, queue: true, free: []int{0, 1}, code: 200,
+			want:   []string{`transponder_fallbacks_total{route="m",from="a",to="b",reason="server_error"} 1`},
+			absent: []string{`reason="busy"`},
+		},
+		{
+			name: "failed with only a full target after it", statuses: []int{503, 200}, full: []bool{false, true}, code: 502,
+			absent: []string{`transponder_fallbacks_total{`},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var targets []router.Target
+			for k, code := range tt.statuses {
+				target := oaTarget(string(rune('a'+k)), "", countedUpstream(t, status(code, okChat)))
+				if tt.full[k] {
+					target = oneSlot(target)
+				}
+				targets = append(targets, target)
+			}
+			routes := route("m", targets...)
+			if tt.queue {
+				routes[0].QueueTimeout = time.Minute
+			}
+			r := router.New(routes)
+			p, err := r.Plan("m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			releases := map[int]func(){}
+			for k, full := range tt.full {
+				if !full {
+					continue
+				}
+				release, ok, _ := r.Take(t.Context(), p.Targets[k])
+				if !ok {
+					t.Fatalf("Take %d refused", k)
+				}
+				releases[k] = release
+				defer release()
+			}
+			e := setupMetered(t, nil, withRouter(r))
+			done := make(chan int)
+			go func() { done <- e.chat(t, ping).Code }()
+			if tt.queue {
+				waitQueued(t, e)
+			}
+			for _, k := range tt.free {
+				releases[k]()
+			}
+			if code := <-done; code != tt.code {
+				t.Fatalf("status %d", code)
+			}
+			got := e.scrape(t)
+			wantMetrics(t, got, tt.want...)
+			for _, s := range tt.absent {
+				if strings.Contains(got, s) {
+					t.Errorf("metrics hold %s:\n%s", s, got)
+				}
+			}
+		})
+	}
+}
+
 // A target that failed upstream outranks one that was full: the caller learns of the outage.
 func TestUpstreamErrorBeatsBusy(t *testing.T) {
 	a := countedUpstream(t, status(503, "down"))
