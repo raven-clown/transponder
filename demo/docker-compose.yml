@@ -39,6 +39,19 @@ services:
     command: ["/sim", "upstream", "-addr", ":9000", "-fail", "0.35"]
     healthcheck: *upstream-health
 
+  # Two servers of your own behind the route local-pool, standing in for GPU servers that run
+  # one model, the second about three times slower than the first. check.sh stops gpu-slow to
+  # show the gateway's health checks taking it out of the pool.
+  gpu-fast:
+    <<: *demo
+    command: ["/sim", "upstream", "-addr", ":9000", "-min-latency", "300ms", "-max-latency", "900ms"]
+    healthcheck: *upstream-health
+
+  gpu-slow:
+    <<: *demo
+    command: ["/sim", "upstream", "-addr", ":9000", "-min-latency", "1s", "-max-latency", "2500ms"]
+    healthcheck: *upstream-health
+
   transponder:
     <<: *demo
     command: ["/transponder", "--config", "/etc/transponder/transponder.yaml"]
@@ -54,13 +67,18 @@ services:
         condition: service_healthy
       flaky:
         condition: service_healthy
+      gpu-fast:
+        condition: service_healthy
+      gpu-slow:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "/sim", "probe", "http://localhost:9464/readyz"]
       interval: 3s
       timeout: 4s
       retries: 10
 
-  # Sends about four calls a second: chat, streams, embeddings, and a few that are refused.
+  # Sends about four calls a second: chat, streams, embeddings, a burst to the pool now and
+  # then, and a few that are refused.
   traffic:
     <<: *demo
     command: ["/sim", "traffic", "-url", "http://transponder:8080", "-rate", "4"]
