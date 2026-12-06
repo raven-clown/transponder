@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /v1/models` lists a model only when the first route matching its name is one the caller may use, so the list agrees with what a call does. A model after a pattern route the caller is refused by no longer shows up as callable (#315).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
