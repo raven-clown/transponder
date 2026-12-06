@@ -1,4 +1,4 @@
-# The gateway of the demo. Both providers are the fake one in demo/sim, so no real key is
+# The gateway of the demo. Every provider is the fake one in demo/sim, so no real key is
 # needed and no call leaves your machine.
 
 listen_addr: ":8080"
@@ -16,6 +16,11 @@ providers:
   - {name: steady, type: openai, base_url: "http://upstream:9000/v1", api_key: demo}
   # Answers 503 about a third of the time.
   - {name: flaky, type: openai, base_url: "http://flaky:9000/v1", api_key: demo}
+  # Two servers of your own running one model, as vLLM would, one about three times faster
+  # than the other. Each replica probes them every 2 seconds, and a server that fails two
+  # probes in a row goes last in every route until one passes.
+  - {name: gpu-fast, type: vllm, base_url: "http://gpu-fast:9000/v1", health_check: {interval: 2s}}
+  - {name: gpu-slow, type: vllm, base_url: "http://gpu-slow:9000/v1", health_check: {interval: 2s}}
 
 routes:
   # Chat, streamed chat and the Responses API all use this route.
@@ -27,6 +32,16 @@ routes:
     targets:
       - {provider: flaky, model: gpt-5}
       - {provider: steady, model: gpt-4o}
+  # The pool: the two servers share tier 1, the fast one taking two calls for each one on the
+  # slow one, and each takes no more at once than it can serve. When both are full, calls go
+  # to the cloud in tier 2, which takes two at a time too. When all three are full, a call
+  # waits up to 5 seconds for a slot. The demo sends 20 calls at once now and then to show it.
+  - match: local-pool
+    queue_timeout: 5s
+    targets:
+      - {provider: gpu-fast, model: qwen3-32b, tier: 1, weight: 2, max_concurrency: 4}
+      - {provider: gpu-slow, model: qwen3-32b, tier: 1, weight: 1, max_concurrency: 2}
+      - {provider: steady, model: gpt-5-mini, tier: 2, max_concurrency: 2}
   - match: embed
     targets:
       - {provider: steady, model: text-embedding-3-small}
@@ -36,7 +51,7 @@ routes:
     targets:
       - {provider: steady, model: gpt-4o-mini}
 
-# The key "batch" may make 10 calls a minute. The demo sends it about 31, so most get 429
+# The key "batch" may make 10 calls a minute. The demo sends it about 26, so most get 429
 # once the first few have gone through.
 profiles:
   - name: batch

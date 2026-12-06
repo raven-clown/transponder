@@ -480,6 +480,10 @@ A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/m
 
 `max_concurrency` on a target caps the attempts running on it at once on each replica, so a server gets no more calls than it batches well. A call that finds it full moves on to the next target. With `queue_timeout: 20s` on the route, a call that finds every target full waits up to 20 seconds for a slot, first in, first out; with none in time, or with no `queue_timeout`, it gets 429 `upstream_busy` with `Retry-After: 1`. Give a provider and model the same cap on every route that names it. See [configuration](docs/configuration.md#routes).
 
+The [demo](demo/README.md#a-pool-of-two-servers) runs such a pool of two fake servers with `max_concurrency`, a queue and health checks, and its dashboard shows the calls running on each server, the calls waiting for a slot and the servers that are down:
+
+<a href="demo/README.md#a-pool-of-two-servers"><img src="demo/pool.jpg" alt="The pool panels of the demo dashboard: attempts running on gpu-fast, gpu-slow and the cloud fallback, the health checks of both servers with gpu-slow down for a while, calls waiting for a slot and how long they waited." width="100%"></a>
+
 ### Images
 
 Chat requests can carry images on both endpoints: `image_url` parts on `/v1/chat/completions`, as a URL or a `data:image/...;base64,` URL, and image blocks on `/v1/messages`, as a `url` or `base64` source. Text and images reach the provider in the order they were sent.

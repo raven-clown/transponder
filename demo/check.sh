@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks a running demo from outside: the gateway's metrics pass Prometheus's own linter,
 # Prometheus has every number the dashboard shows, Grafana has the dashboard and Jaeger has
-# the traces. CI runs this after `docker compose up`; you can too.
+# the traces. Then it stops gpu-slow, checks that the pool serves calls without it, and starts
+# it again. CI runs this after `docker compose up`; you can too.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -28,6 +29,15 @@ wait_for() {
 # above_zero <promql> succeeds when the query has a result greater than zero.
 above_zero() {
   curl -fsS "$prometheus/api/v1/query" --data-urlencode "query=($1) > 0" | grep -q '"result":\[{'
+}
+
+# upstream_up <provider> <0|1> succeeds when transponder_upstream_up{provider="..."} is that
+# value on every replica: 1 while its health checks pass, 0 once they have failed.
+upstream_up() {
+  local agg=min
+  [ "$2" = 0 ] && agg=max
+  curl -fsS "$prometheus/api/v1/query" \
+    --data-urlencode "query=$agg(transponder_upstream_up{provider=\"$1\"}) == $2" | grep -q '"result":\[{'
 }
 
 status() {
@@ -68,5 +78,33 @@ echo "ok: promtool accepts the gateway's metrics"
 wait_for 30 "Grafana has the dashboard" curl -fsS "$grafana/api/dashboards/uid/transponder"
 wait_for 60 "Jaeger has traces from transponder" bash -c "curl -fsS '$jaeger/api/v3/services' | grep -q '\"transponder\"'"
 wait_for 60 "Jaeger has Responses API calls with tokens and cost" traced_with_usage "POST /v1/responses"
+
+# The pool: both servers serve calls of local-pool, and the bursts fill it until calls wait.
+wait_for 180 "gpu-fast served calls" above_zero 'sum(transponder_upstream_duration_seconds_count{provider="gpu-fast"})'
+wait_for 180 "gpu-slow served calls" above_zero 'sum(transponder_upstream_duration_seconds_count{provider="gpu-slow"})'
+wait_for 180 "Prometheus has calls that waited for a slot" above_zero 'sum(transponder_queue_wait_seconds_count{route="local-pool"})'
+wait_for 30 "the health checks find gpu-fast up" upstream_up gpu-fast 1
+wait_for 30 "the health checks find gpu-slow up" upstream_up gpu-slow 1
+
+# pool_call succeeds when a call to local-pool gets 200 from a server other than gpu-slow.
+pool_call() {
+  local headers
+  headers=$(curl -fsS -o /dev/null -D - "$gateway/v1/chat/completions" -H "Authorization: Bearer tp_demo_alice" \
+    -d '{"model":"local-pool","max_tokens":20,"messages":[{"role":"user","content":"hello"}]}') || return 1
+  grep -qi '^x-transponder-provider: ' <<<"$headers" && ! grep -qi '^x-transponder-provider: gpu-slow' <<<"$headers"
+}
+
+# Stop gpu-slow, and start it again however this script ends, so the demo goes on as before.
+trap 'docker compose start gpu-slow >/dev/null 2>&1 || true' EXIT
+docker compose stop gpu-slow >/dev/null 2>&1 || { echo "FAILED: docker compose stop gpu-slow" >&2; exit 1; }
+echo "ok: gpu-slow stopped"
+wait_for 60 "the health checks find gpu-slow down" upstream_up gpu-slow 0
+for i in 1 2 3 4 5; do
+  pool_call || { echo "FAILED: call $i to local-pool with gpu-slow down" >&2; exit 1; }
+done
+echo "ok: calls to local-pool succeed on the rest of the pool with gpu-slow down"
+docker compose start gpu-slow >/dev/null 2>&1 || { echo "FAILED: docker compose start gpu-slow" >&2; exit 1; }
+trap - EXIT
+wait_for 60 "the health checks find gpu-slow up again" upstream_up gpu-slow 1
 
 echo "the demo works"
