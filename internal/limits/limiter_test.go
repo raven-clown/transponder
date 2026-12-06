@@ -41,7 +41,7 @@ func TestWithConfig(t *testing.T) {
 	tk.Settle(0, 60)
 	tk.Release()
 	raised := l.WithConfig(budget(200))
-	if st := raised.Status(ctx, alice); len(st) != 1 || st[0].Used != 60 || st[0].Limit != 200 {
+	if st, _ := raised.Status(ctx, alice); len(st) != 1 || st[0].Used != 60 || st[0].Limit != 200 {
 		t.Fatalf("status after the new config %+v", st)
 	}
 	if _, d := raised.Admit(ctx, alice, Estimate{CostNUSD: 100, NoOutput: true}); d != nil {
@@ -302,7 +302,10 @@ func TestStatus(t *testing.T) {
 	})
 	tk := mustAdmit(t, l, alice, Estimate{InputTokens: 10, OutputTokens: 10, CostNUSD: 7})
 	tk.Settle(300, 1_500_000_000)
-	got := l.Status(ctx, alice)
+	got, d := l.Status(ctx, alice)
+	if d != nil {
+		t.Fatalf("denied %+v", d)
+	}
 	want := []RuleStatus{
 		{Kind: "tokens", Subject: "user:alice", Window: Day, Limit: 1000, Used: 300, Reset: Day.Reset(t0)},
 		{Kind: "budget", Subject: "user:alice", Window: Month, Limit: 5_000_000_000, Used: 1_500_000_000, Reset: Month.Reset(t0)},
@@ -311,7 +314,7 @@ func TestStatus(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("status\n got %+v\nwant %+v", got, want)
 	}
-	if s := limiter(t, Config{}).Status(ctx, alice); len(s) != 0 {
+	if s, _ := limiter(t, Config{}).Status(ctx, alice); len(s) != 0 {
 		t.Fatalf("status with no limits %+v", s)
 	}
 	if alice.Subject() != "user:alice" || (Caller{Key: "ci"}).Subject() != "key:ci" {

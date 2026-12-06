@@ -37,24 +37,28 @@ func (g *gateway) admit(c *call, estimate func() limits.Estimate) bool {
 	t, d := c.limiter.Admit(c.r.Context(), c.caller, est)
 	if d != nil {
 		g.d.Metrics.Limited(d.Code)
-		if d.RetryAfter > 0 {
-			c.w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(d.RetryAfter.Seconds())), 10))
-		}
-		errType := "invalid_request_error"
-		switch d.Status {
-		case http.StatusTooManyRequests:
-			errType = "rate_limit_error"
-		case http.StatusPaymentRequired:
-			errType = "insufficient_quota"
-		case http.StatusServiceUnavailable:
-			errType = "server_error"
-		}
-		c.fail(c.w, d.Status, errType, d.Code, "", d.Message)
+		writeDenied(c, d)
 		return false
 	}
 	c.ticket = t
 	t.SetHeaders(c.w.Header())
 	return true
+}
+
+func writeDenied(c *call, d *limits.Denied) {
+	if d.RetryAfter > 0 {
+		c.w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(d.RetryAfter.Seconds())), 10))
+	}
+	errType := "invalid_request_error"
+	switch d.Status {
+	case http.StatusTooManyRequests:
+		errType = "rate_limit_error"
+	case http.StatusPaymentRequired:
+		errType = "insufficient_quota"
+	case http.StatusServiceUnavailable:
+		errType = "server_error"
+	}
+	c.fail(c.w, d.Status, errType, d.Code, "", d.Message)
 }
 
 // done gives back whatever the call reserved and did not settle, and frees its slot.

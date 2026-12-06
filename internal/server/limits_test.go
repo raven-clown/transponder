@@ -100,9 +100,18 @@ func TestLimitStoreDown(t *testing.T) {
 		t.Fatalf("deny messages: status %d: %s", res.status, res.body)
 	}
 
+	// A usage that cannot be read must not show the budget as unspent.
+	res, err := deny.doPath(http.MethodGet, "/v1/usage", deny.auth(), "")
+	if err != nil || res.status != http.StatusServiceUnavailable || errorCode(t, res) != "overloaded" || res.header.Get("Retry-After") != "1" {
+		t.Fatalf("deny usage: status %d, headers %v: %s %v", res.status, res.header, res.body, err)
+	}
+
 	local := setupLimitedStore(t, routes, cfg, &limits.Failover{Shared: downStore{}, Local: limits.NewMemoryStore()})
 	if res := local.post(t, ping); res.status != http.StatusOK {
 		t.Fatalf("local: status %d: %s", res.status, res.body)
+	}
+	if res, err := local.doPath(http.MethodGet, "/v1/usage", local.auth(), ""); err != nil || res.status != http.StatusOK {
+		t.Fatalf("local usage: status %d: %s %v", res.status, res.body, err)
 	}
 }
 

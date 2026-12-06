@@ -125,6 +125,28 @@ func TestFailoverDeny(t *testing.T) {
 	}
 }
 
+// Status must not read a count it could not get as nothing used.
+func TestStatusStoreDown(t *testing.T) {
+	cfg := Config{Budgets: []Budget{{Subject: "user:*", Window: Month, LimitNUSD: 10e9}}}
+	for _, deny := range []bool{true, false} {
+		shared := &brokenStore{MemoryStore: NewMemoryStore()}
+		l := New(cfg, &Failover{Shared: shared, Local: NewMemoryStore(), Deny: deny}, func() time.Time { return t0 })
+		mustAdmit(t, l, alice, Estimate{InputTokens: 10, CostNUSD: 7}).Settle(10, 5)
+		shared.down = true
+		st, d := l.Status(ctx, alice)
+		if deny {
+			if d == nil || d.Status != http.StatusServiceUnavailable || d.Code != "overloaded" || d.RetryAfter != time.Second || st != nil {
+				t.Fatalf("deny: status %+v, denied %+v", st, d)
+			}
+			continue
+		}
+		// Counting locally, the replica shows what it counts now, which starts empty.
+		if d != nil || len(st) != 1 || st[0].Used != 0 {
+			t.Fatalf("local: status %+v, denied %+v", st, d)
+		}
+	}
+}
+
 // A reservation is settled in the store that took it, so a call that spans the shared store
 // going down or coming back neither takes spend off the shared count nor off another call's
 // local reservation.
