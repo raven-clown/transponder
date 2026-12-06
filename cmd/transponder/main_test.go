@@ -617,6 +617,22 @@ func TestBuildRouterUnusableProvider(t *testing.T) {
 	}
 }
 
+func TestWarnQueueTimeout(t *testing.T) {
+	routes := []config.Route{
+		{Match: "pool", QueueTimeout: 20 * time.Second, Targets: []config.Target{{Provider: "gpu"}}},
+		{Match: "capped", QueueTimeout: 20 * time.Second, Targets: []config.Target{{Provider: "gpu", MaxConcurrency: 2}}},
+	}
+	var logs bytes.Buffer
+	warnQueueTimeout(slog.New(slog.NewJSONHandler(&logs, nil)), routes)
+	got := logs.String()
+	if !strings.Contains(got, `route \"pool\" sets queue_timeout`) {
+		t.Fatalf("logs %s; want a warning naming the route", got)
+	}
+	if strings.Contains(got, "capped") {
+		t.Fatalf("logs %s; want no warning for the route with a capped target", got)
+	}
+}
+
 func TestBuildRouterLmstudioDefault(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Providers: []config.Provider{{Name: "lmstudio", Type: "lmstudio", APIKey: "k"}},
@@ -1779,6 +1795,20 @@ routes:
       - provider: p2
 `)
 
+	unusedQueueTimeoutCfg := writeYAML("queue_timeout_no_cap.yaml", fmt.Sprintf(`
+listen_addr: ":8080"
+store:
+  sqlite: %q
+providers:
+  - name: my-echo
+    type: echo
+routes:
+  - match: "pool"
+    queue_timeout: 20s
+    targets:
+      - provider: my-echo
+`, dbPath))
+
 	badEnvCfg := writeYAML("bad_env.yaml", `
 listen_addr: ${UNDEFINED_TRANSPONDER_VAR}
 `)
@@ -1811,6 +1841,13 @@ listen_addr: "8080"
 			args:       []string{"--config-test", "--config", missingProviderCfg},
 			wantCode:   1,
 			wantStderr: "uses provider \"p2\", which is not declared",
+		},
+		{
+			name:       "a queue_timeout with no capped target warns and still succeeds",
+			args:       []string{"--config-test", "--config", unusedQueueTimeoutCfg},
+			wantCode:   0,
+			wantStdout: "transponder: config ok",
+			wantStderr: `queue_timeout 20s but no target has max_concurrency`,
 		},
 		{
 			name:       "bad env expansion in config fails",

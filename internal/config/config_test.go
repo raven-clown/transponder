@@ -1244,3 +1244,37 @@ func TestRouteConcurrencyValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestQueueTimeoutWarnings(t *testing.T) {
+	tests := []struct {
+		name  string
+		route Route
+		want  []string
+	}{
+		{
+			name:  "no capped target",
+			route: Route{Match: "local-pool", QueueTimeout: 20 * time.Second, Targets: []Target{{Provider: "gpu"}}},
+			want:  []string{`route "local-pool" sets queue_timeout 20s but no target has max_concurrency, so its calls never wait for a slot`},
+		},
+		{
+			name:  "a cap on one target",
+			route: Route{Match: "pool", QueueTimeout: 20 * time.Second, Targets: []Target{{Provider: "a"}, {Provider: "b", MaxConcurrency: 4}}},
+		},
+		{
+			name:  "queue_timeout unset",
+			route: Route{Match: "pool", Targets: []Target{{Provider: "a"}}},
+		},
+		{
+			name:  "queue_timeout unset with no cap",
+			route: Route{Match: "pool", QueueTimeout: 0, Targets: []Target{{Provider: "a"}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := QueueTimeoutWarnings([]Route{tt.route})
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("QueueTimeoutWarnings = %#v; want %#v", got, tt.want)
+			}
+		})
+	}
+}
