@@ -134,7 +134,8 @@ func maxField(m map[string]json.RawMessage, fields ...string) int64 {
 func capField(m map[string]json.RawMessage, field string, limit int64, setMissing bool) {
 	lowest, found, present := takeLowest(m, field)
 	switch {
-	case found && lowest <= limit:
+	// Ollama and llama.cpp read a limit below one as none at all, so it gets the cap.
+	case found && lowest >= 1 && lowest <= limit:
 		m[field] = json.RawMessage(strconv.FormatInt(lowest, 10))
 	case present || setMissing:
 		m[field] = json.RawMessage(strconv.FormatInt(limit, 10))

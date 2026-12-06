@@ -192,14 +192,16 @@ routes:
 | Field | Takes | Acts on |
 |---|---|---|
 | `max_tokens` | `default`, `max`, whole numbers of 1 or more | Chat Completions `max_tokens` and `max_completion_tokens` (the default goes in `max_tokens`), Responses `max_output_tokens`, Messages `max_tokens` |
-| `temperature` | `default`, `min`, `max` | `temperature` in all three |
-| `top_p` | `default`, `min`, `max` | `top_p` in all three |
+| `temperature` | `default`, `min`, `max`, 0 or more | `temperature` in all three |
+| `top_p` | `default`, `min`, `max`, 0 to 1 | `top_p` in all three |
 | `top_k` | `default`, `min`, `max`, whole numbers | `top_k` in Chat Completions and Messages |
 | `reasoning_effort` | `default`, `max`, one of `minimal`, `low`, `medium`, `high` | Chat Completions `reasoning_effort`, Responses `reasoning.effort`. A caller's effort above `max`, or one the gateway does not know, is set to `max` |
 
 - Params apply once per call, before limits estimate it, so a default `max_tokens` is what limits reserve. A profile's `llm.max_output_tokens` and `llm.max_reasoning_tokens` apply after, so the lower of the two wins.
 - A field is found in any case (`Max_Tokens` too), as servers written in Go read JSON, and other spellings are dropped when it is changed. A `null` counts as not sent, unless another spelling holds a value.
 - A number sent as text, such as `"1.8"`, is bounded like the number, since some servers read it as one. Any other value that is not a number, or not text for `reasoning_effort`, is set to `max`, else `default`, else `min`.
+- A caller's `max_tokens` below 1, or `top_k` of 0 or less, is set to `max` when the route has one, since Ollama, llama.cpp and vLLM read those as no limit. A profile's `llm.max_output_tokens` does the same for the output limit.
+- On Messages with extended thinking on, the `temperature`, `top_p` and `top_k` defaults are not added, since Anthropic refuses them next to thinking. Values the caller sent are still bounded.
 - On Messages, a `max_tokens` lowered under the extended thinking budget lowers the budget to fit, as Anthropic asks. When that leaves less than Anthropic's minimum budget of 1024 tokens, the `thinking` block is removed and the call runs without extended thinking.
 - `reasoning_effort` does not bound Anthropic's extended thinking, which Messages sets as a token budget. Bound that per caller with a profile's `llm.max_reasoning_tokens`.
 - Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API. `temperature` and `top_p` are not sent on a call translated for an Anthropic target, since current Claude models refuse them; they reach Anthropic only from a Messages caller.
