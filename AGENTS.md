@@ -32,6 +32,13 @@ cd demo && docker compose up --build -d --wait && ./check.sh
 docker compose down -v
 ```
 
+The same demo with two replicas on Postgres:
+
+```shell
+cd demo && docker compose -f docker-compose.yml -f docker-compose.replicas.yml up --build -d --wait && ./check.sh && ./check-replicas.sh
+docker compose -f docker-compose.yml -f docker-compose.replicas.yml down -v
+```
+
 Measure speed (see `docs/benchmarks.md`): the Go benchmarks of the hot paths, and the load suite against a built binary:
 
 ```shell
@@ -66,7 +73,7 @@ Planned in `docs/design.md` section 4. Update this list as packages land, and li
 - `internal/runtime`: the live config and its reload. Each replica checks `config_version` every 2 seconds and swaps in a new snapshot; a call keeps the snapshot it started with. A write to the runtime config goes through `store.ConfigStore.UpdateConfig`, which raises the version in the same transaction
 - `internal/telemetry`: the JSON logger, the Prometheus registry and gateway metrics served on `/metrics`, and the tracer with its OTLP/HTTP exporter. `internal/server/observe.go` is where requests, attempts and fallbacks are reported to them. Nothing that goes on a span or a label may hold prompt, completion or provider error text
 - `internal/secrets`: provider keys sealed with AES-256-GCM under `secrets_key`, bound to the item they belong to. With SQLite and no `secrets_key`, `transponder.key` next to the database holds a generated one
-- Runtime config in the store: providers, routes, budgets and profiles are rows of `config_items` (kind, id, JSON body, sealed secret, version, source). At start `admin.SyncFile` writes the file's items there as `source: file`, and every reload builds the router and limits from `admin.Runtime`, which reads the store and keeps the file's provider keys out of it. An admin write that would leave a config `Runtime` cannot load is rolled back with 400 `invalid_config`
+- Runtime config in the store: providers, routes, budgets and profiles are rows of `config_items` (kind, id, JSON body, sealed secret, a provider's sealed header values in `secret_headers`, version, source). At start `admin.SyncFile` writes the file's items there as `source: file`, and every reload builds the router and limits from `admin.Runtime`, which reads the store and keeps the file's provider keys out of it. An admin write that would leave a config `Runtime` cannot load is rolled back with 400 `invalid_config`
 - `api/openapi.yaml`: the admin API description, embedded by package `api` and served at `/admin/v1/openapi.yaml`
 - `bench/`: the load suite, a fake upstream with fixed latency and body size and a fixed-rate load tool; not part of the gateway. Hot-path Go benchmarks live next to their code in `*_bench_test.go` and use only APIs v0.2.4 has too, so the same files run on the old tag; `internal/auth/oidc_bench_test.go` and `internal/dialect/openai/responses_bench_test.go` measure what v0.2.4 lacks and are left out of that copy, and `bench run -skip responses` leaves out the load scenarios v0.2.4 cannot answer. `cmd/transponder/pprof.go` serves pprof only in a build with `-tags pprof`
 - `docs/`: `design.md` is the approved plan, `architecture.md` the code as built and why, `configuration.md` every config key. `TestConfigReference` in `internal/config` fails when a key, its environment variable or its default is missing from `configuration.md`, and `TestDocsConfigExamples` in `cmd/transponder` loads every YAML example in it with `--config-test`

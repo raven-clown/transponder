@@ -28,6 +28,9 @@ import (
 	oaprovider "github.com/raven-clown/transponder/internal/provider/openai"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
+	"github.com/raven-clown/transponder/internal/store"
+	"github.com/raven-clown/transponder/internal/store/postgres"
+	"github.com/raven-clown/transponder/internal/store/postgres/pgtest"
 	"github.com/raven-clown/transponder/internal/store/sqlite"
 	"github.com/raven-clown/transponder/internal/telemetry"
 )
@@ -286,22 +289,25 @@ func TestUpstreamStopsWhenTheCallerLeaves(t *testing.T) {
 	}
 }
 
-func TestSeedIsIdempotent(t *testing.T) {
+// checkSeeded runs seed twice on one store and checks every key it should make works, with
+// its role, and that an admin key is there only when one was asked for.
+func checkSeeded(t *testing.T, to seedTarget, open func() (store.KeyStore, func())) {
+	t.Helper()
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "t.db")
-	for i, want := range []int{len(demoKeys), 0} {
-		created, err := seed(ctx, path, time.Now())
+	keys := demoKeys
+	if to.admin {
+		keys = append(slices.Clone(demoKeys), adminKey)
+	}
+	for i, want := range []int{len(keys), 0} {
+		created, err := seed(ctx, to, time.Now())
 		if err != nil || created != want {
 			t.Fatalf("run %d: %d keys created, err %v; want %d", i+1, created, err, want)
 		}
 	}
-	db, err := sqlite.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
+	db, closeDB := open()
+	defer closeDB()
 	authn := auth.NewAuthenticator(db, time.Now)
-	for _, k := range demoKeys {
+	for _, k := range keys {
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 		req.Header.Set("Authorization", "Bearer "+k.secret())
 		id, err := authn.Authenticate(req)
@@ -309,13 +315,40 @@ func TestSeedIsIdempotent(t *testing.T) {
 			t.Errorf("key %s: identity %+v, err %v", k.name, id, err)
 		}
 	}
-	// The gateway still makes its own admin key at first start: the demo adds none.
-	if has, err := db.HasAdminKey(ctx, "default", time.Now()); err != nil || has {
-		t.Fatalf("an admin key was seeded: %v, err %v", has, err)
+	// Without -admin the gateway makes its own admin key at first start.
+	if has, err := db.HasAdminKey(ctx, store.DefaultOrg, time.Now()); err != nil || has != to.admin {
+		t.Fatalf("admin key seeded: %v, err %v; want %v", has, err, to.admin)
 	}
-	if _, err := seed(ctx, filepath.Join(t.TempDir(), "missing", "t.db"), time.Now()); err == nil {
+}
+
+func TestSeedSQLite(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("admin %v", admin), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "t.db")
+			checkSeeded(t, seedTarget{sqlite: path, admin: admin}, func() (store.KeyStore, func()) {
+				db, err := sqlite.Open(context.Background(), path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return db, func() { _ = db.Close() }
+			})
+		})
+	}
+	if _, err := seed(context.Background(), seedTarget{sqlite: filepath.Join(t.TempDir(), "missing", "t.db")}, time.Now()); err == nil {
 		t.Fatal("seeding a store in a folder that does not exist returned no error")
 	}
+}
+
+// The replicas setup seeds Postgres, admin key included, before either replica starts.
+func TestSeedPostgres(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	checkSeeded(t, seedTarget{postgres: dsn, admin: true}, func() (store.KeyStore, func()) {
+		db, err := postgres.Open(context.Background(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db, func() { _ = db.Close() }
+	})
 }
 
 // demoGateway is transponder with the routes of the demo, in front of one fake upstream.
@@ -325,7 +358,7 @@ func demoGateway(t *testing.T) (http.Handler, *telemetry.Metrics) {
 	up := httptest.NewServer(quick(0).handler())
 	t.Cleanup(up.Close)
 	path := filepath.Join(t.TempDir(), "t.db")
-	if _, err := seed(ctx, path, time.Now()); err != nil {
+	if _, err := seed(ctx, seedTarget{sqlite: path}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sqlite.Open(ctx, path)
@@ -481,6 +514,29 @@ func TestDemoBatchCallsAMinute(t *testing.T) {
 	}
 }
 
+// check-replicas.sh checks the spend of trial against its budget, so the two must agree.
+func TestCheckReplicasUsesTheTrialBudget(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "transponder.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cfg.Budgets, func(b config.BudgetConfig) bool { return b.Subject == "key:trial" })
+	if i < 0 {
+		t.Fatal("transponder.yaml has no budget for key:trial")
+	}
+	script, err := os.ReadFile(filepath.Join("..", "check-replicas.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`used <= ([0-9.]+)`).FindSubmatch(script)
+	if m == nil {
+		t.Fatal("check-replicas.sh does not compare the spend of trial with a limit")
+	}
+	if limit, err := strconv.ParseFloat(string(m[1]), 64); err != nil || limit != cfg.Budgets[i].LimitUSD {
+		t.Errorf("check-replicas.sh checks trial against %s, its budget is %v", m[1], cfg.Budgets[i].LimitUSD)
+	}
+}
+
 // The demo shows access per route: a route only some keys may use, a call that gets in and a
 // call that gets 403.
 func TestDemoPrivateRoute(t *testing.T) {
@@ -519,6 +575,23 @@ func TestDemoPrivateRoute(t *testing.T) {
 	}
 	if allowed == 0 || refused == 0 {
 		t.Fatalf("the traffic sends %d allowed and %d refused calls to the private route; want some of each", allowed, refused)
+	}
+}
+
+// The replicas demo runs on the Postgres CI tests the store against.
+func TestReplicasUseThePostgresOfCI(t *testing.T) {
+	image := regexp.MustCompile(`postgres:\S+@sha256:[0-9a-f]+`)
+	read := func(path string) string {
+		raw, err := os.ReadFile(path) //nolint:gosec // files of this repository
+		if err != nil {
+			t.Fatal(err)
+		}
+		return image.FindString(string(raw))
+	}
+	ci := read(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	demo := read(filepath.Join("..", "docker-compose.replicas.yml"))
+	if ci == "" || demo != ci {
+		t.Fatalf("docker-compose.replicas.yml runs %q, CI tests against %q", demo, ci)
 	}
 }
 
@@ -671,14 +744,21 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// The traffic goes to every gateway it is given, as with two replicas.
 func TestTraffic(t *testing.T) {
-	g := &gateway{paths: map[string]int{}, keys: map[string]int{}, full: make(chan struct{}), want: 300}
-	srv := httptest.NewServer(g)
-	defer srv.Close()
+	var gateways []*gateway
+	var bases []string
+	for range 2 {
+		g := &gateway{paths: map[string]int{}, keys: map[string]int{}, full: make(chan struct{}), want: 150}
+		srv := httptest.NewServer(g)
+		defer srv.Close()
+		gateways = append(gateways, g)
+		bases = append(bases, srv.URL)
+	}
 	var out bytes.Buffer
 	n := 0
 	tr := &traffic{
-		base: srv.URL, client: srv.Client(), rate: 1000, out: &out, report: time.Hour,
+		bases: bases, client: http.DefaultClient, rate: 1000, out: &out, report: time.Hour,
 		// Walks through every scenario and prompt in turn.
 		random: func() float64 { n++; return float64(n%97) / 97 },
 	}
@@ -691,22 +771,33 @@ func TestTraffic(t *testing.T) {
 		defer close(done)
 		tr.run(ctx)
 	}()
-	select {
-	case <-g.full:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the traffic did not reach 300 calls")
+	for i, g := range gateways {
+		select {
+		case <-g.full:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("gateway %d did not get 150 calls", i+1)
+		}
 	}
 	cancel()
 	<-done
 	tr.summary()
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.paths["/v1/chat/completions"] == 0 || g.paths["/v1/embeddings"] == 0 || g.paths["/v1/responses"] == 0 {
-		t.Fatalf("paths called: %v", g.paths)
+	paths, keys := map[string]int{}, map[string]int{}
+	for _, g := range gateways {
+		g.mu.Lock()
+		for k, v := range g.paths {
+			paths[k] += v
+		}
+		for k, v := range g.keys {
+			keys[k] += v
+		}
+		g.mu.Unlock()
+	}
+	if paths["/v1/chat/completions"] == 0 || paths["/v1/embeddings"] == 0 || paths["/v1/responses"] == 0 {
+		t.Fatalf("paths called: %v", paths)
 	}
 	for _, s := range scenarios {
-		if g.keys[s.key] == 0 {
+		if keys[s.key] == 0 {
 			t.Errorf("no call was made with the key of scenario %q", s.name)
 		}
 	}
@@ -720,7 +811,7 @@ func TestTrafficWaitsForTheGateway(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer down.Close()
-	tr := &traffic{base: down.URL, client: down.Client()}
+	tr := &traffic{bases: []string{down.URL}, client: down.Client()}
 	if err := tr.waitReady(context.Background(), time.Millisecond); err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("err = %v, want it to say the gateway was not ready", err)
 	}
@@ -794,11 +885,16 @@ func TestRun(t *testing.T) {
 		{"seed", nil, []string{"seed", "-db", db}, 0, "5 of 5 demo keys created"},
 		{"seed again", nil, []string{"seed", "-db", db}, 0, "0 of 5 demo keys created"},
 		{"seed nowhere", nil, []string{"seed", "-db", filepath.Join(t.TempDir(), "missing", "t.db")}, 1, "sim:"},
+		{"seed with the admin key", nil, []string{"seed", "-db", filepath.Join(t.TempDir(), "admin.db"), "-admin"}, 0, "6 of 6 demo keys created"},
+		{"seed a Postgres that is not there", nil, []string{"seed", "-postgres", "postgres://nobody@127.0.0.1:1/none?connect_timeout=1"}, 1, "sim:"},
 		{"upstream with a bad rate", nil, []string{"upstream", "-fail", "2"}, 1, "-fail must be between 0 and 1"},
 		{"upstream with a bad address", nil, []string{"upstream", "-addr", "not-an-address"}, 1, "sim:"},
 		{"upstream until stopped", stopped, []string{"upstream", "-addr", "127.0.0.1:0", "-min-latency", "0", "-max-latency", "0"}, 0, "upstream: listening on"},
 		{"traffic with a bad rate", nil, []string{"traffic", "-rate", "0"}, 1, "-rate must be"},
 		{"traffic stopped while waiting", stopped, []string{"traffic", "-url", refusing.URL}, 1, "sim:"},
+		{"traffic with an empty URL", nil, []string{"traffic", "-url", ok.URL + ","}, 1, "-url"},
+		{"traffic with a URL that does not parse", nil, []string{"traffic", "-url", ok.URL + ",http://[::1"}, 1, `"http://[::1"`},
+		{"traffic with a URL that has no host", nil, []string{"traffic", "-url", "localhost:8080"}, 1, `"localhost:8080"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

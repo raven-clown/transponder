@@ -1,0 +1,10 @@
+# Scrapes the ops port of both replicas of docker-compose.replicas.yml. The dashboard sums
+# over them, so it shows the two as one gateway.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: transponder
+    static_configs:
+      - targets: ["transponder:9464", "transponder-2:9464"]

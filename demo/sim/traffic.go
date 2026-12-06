@@ -10,9 +10,11 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -88,14 +90,16 @@ func (s scenario) body(r float64) []byte {
 	return b
 }
 
-// traffic sends calls to a gateway at a steady rate and counts the answers by status.
+// traffic sends calls to one gateway, or to several replicas in turn, at a steady rate and
+// counts the answers by status.
 type traffic struct {
-	base   string
+	bases  []string
 	client *http.Client
 	rate   float64 // calls per second
 	random func() float64
 	out    io.Writer
 	report time.Duration
+	next   atomic.Uint64
 
 	mu     sync.Mutex
 	counts map[int]int
@@ -104,7 +108,7 @@ type traffic struct {
 func runTraffic(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("traffic", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	base := fs.String("url", "http://localhost:8080", "base URL of transponder")
+	urls := fs.String("url", "http://localhost:8080", "base URL of transponder, or of each replica separated by commas")
 	rate := fs.Float64("rate", 4, "calls per second")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -112,42 +116,59 @@ func runTraffic(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if *rate <= 0 || *rate > 1000 {
 		return errors.New("traffic: -rate must be between 0 and 1000 calls per second")
 	}
+	var bases []string
+	for u := range strings.SplitSeq(*urls, ",") {
+		u = strings.TrimSuffix(strings.TrimSpace(u), "/")
+		if u == "" {
+			return fmt.Errorf("traffic: -url %q has an empty URL", *urls)
+		}
+		// Caught here, or a bad URL would only show as a gateway that never got ready.
+		if p, err := url.Parse(u); err != nil || p.Scheme == "" || p.Host == "" {
+			return fmt.Errorf("traffic: %q in -url is not a URL like http://host:port", u)
+		}
+		bases = append(bases, u)
+	}
 	t := &traffic{
-		base: strings.TrimSuffix(*base, "/"), client: &http.Client{Timeout: time.Minute}, rate: *rate,
+		bases: bases, client: &http.Client{Timeout: time.Minute}, rate: *rate,
 		random: rand.Float64, out: stdout, report: 10 * time.Second,
 	}
 	if err := t.waitReady(ctx, time.Minute); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stdout, "traffic: sending %.1f calls a second to %s\n", *rate, t.base)
+	_, _ = fmt.Fprintf(stdout, "traffic: sending %.1f calls a second to %s\n", *rate, strings.Join(bases, " and "))
 	t.run(ctx)
 	return nil
 }
 
-// waitReady waits until the gateway's /readyz answers 200.
+// waitReady waits until /readyz answers 200 on every gateway.
 func (t *traffic) waitReady(ctx context.Context, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
-	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.base+"/readyz", nil)
-		if err != nil {
-			return err
-		}
-		resp, err := t.client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
+	for _, base := range t.bases {
+		for !t.ready(ctx, base) {
+			if time.Now().After(deadline) {
+				return fmt.Errorf("transponder at %s was not ready within %s", base, limit)
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(500 * time.Millisecond):
 			}
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("transponder at %s was not ready within %s", t.base, limit)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
 	}
+	return nil
+}
+
+func (t *traffic) ready(ctx context.Context, base string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/readyz", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // run sends calls until ctx ends, then waits for the ones in flight.
@@ -183,7 +204,8 @@ func (t *traffic) run(ctx context.Context) {
 
 // send makes one call and reads the whole answer, as a client of a stream would.
 func (t *traffic) send(ctx context.Context, s scenario, body []byte) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.base+s.path, bytes.NewReader(body))
+	base := t.bases[t.next.Add(1)%uint64(len(t.bases))]
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+s.path, bytes.NewReader(body))
 	if err != nil {
 		return
 	}

@@ -12,17 +12,18 @@ import (
 
 // Item returns a config item with every field set, for tests.
 func Item(kind, id string, position int64) store.ConfigItem {
-	return store.ConfigItem{
-		OrgID:     store.DefaultOrg,
-		Kind:      kind,
-		ID:        id,
-		Position:  position,
-		Body:      []byte(`{"type":"openai","base_url":"https://api.example.com/v1"}`),
-		Secret:    "v1.sealed",
-		Version:   1,
-		Source:    store.SourceAPI,
-		CreatedAt: time.UnixMilli(1_700_000_000_000),
-		UpdatedAt: time.UnixMilli(1_700_000_000_000),
+	return store.ConfigItem{ //nolint:gosec // placeholder sealed values, not credentials
+		OrgID:         store.DefaultOrg,
+		Kind:          kind,
+		ID:            id,
+		Position:      position,
+		Body:          []byte(`{"type":"openai","base_url":"https://api.example.com/v1"}`),
+		Secret:        "v1.sealed",
+		SecretHeaders: `{"Cf-Aig-Authorization":"v1.sealed-header"}`,
+		Version:       1,
+		Source:        store.SourceAPI,
+		CreatedAt:     time.UnixMilli(1_700_000_000_000),
+		UpdatedAt:     time.UnixMilli(1_700_000_000_000),
 	}
 }
 
@@ -74,7 +75,7 @@ func testUpdateConfigItem(t *testing.T, open Opener) {
 	}
 	it := Item("providers", "p", 5)
 	it.Body = []byte(`{"type":"ollama"}`)
-	it.Secret = ""
+	it.Secret, it.SecretHeaders = "", ""
 	it.Source = store.SourceFile
 	it.UpdatedAt = time.UnixMilli(1_800_000_000_000)
 	got, err := db.UpdateConfigItem(ctx, it, 1)

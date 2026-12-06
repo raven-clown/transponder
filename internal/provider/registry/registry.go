@@ -36,6 +36,9 @@ type Settings struct {
 	BaseURL string
 	APIKey  string
 	Client  *http.Client
+	// Headers are sent on every call, next to the adapter's own. They are checked with
+	// provider.CheckHeaders when the config loads.
+	Headers map[string]string
 }
 
 // Spec describes one provider type.
@@ -44,6 +47,12 @@ type Spec struct {
 	NeedsBaseURL bool
 	Free         bool
 	New          func(Settings) provider.Provider
+}
+
+// Build makes a provider of this type from s, with s.Headers on its client.
+func (sp Spec) Build(s Settings) provider.Provider {
+	s.Client = provider.WithHeaders(s.Client, s.Headers)
+	return sp.New(s)
 }
 
 var specs = []Spec{

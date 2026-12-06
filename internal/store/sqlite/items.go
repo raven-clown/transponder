@@ -13,7 +13,7 @@ import (
 
 var _ store.ConfigItemStore = (*DB)(nil)
 
-const itemColumns = `org_id, kind, id, position, body, secret, version, source, created_at, updated_at`
+const itemColumns = `org_id, kind, id, position, body, secret, secret_headers, version, source, created_at, updated_at`
 
 // ListConfigItems implements store.ConfigItemStore.
 func (db *DB) ListConfigItems(ctx context.Context, orgID, kind string) ([]store.ConfigItem, error) {
@@ -47,8 +47,8 @@ func (db *DB) CreateConfigItem(ctx context.Context, it store.ConfigItem) error {
 		updated = it.CreatedAt
 	}
 	_, err := db.writer(ctx).ExecContext(ctx, `INSERT INTO config_items (`+itemColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-		it.OrgID, it.Kind, it.ID, it.Position, string(it.Body), it.Secret, cmp.Or(it.Source, store.SourceAPI),
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+		it.OrgID, it.Kind, it.ID, it.Position, string(it.Body), it.Secret, it.SecretHeaders, cmp.Or(it.Source, store.SourceAPI),
 		it.CreatedAt.UnixMilli(), updated.UnixMilli())
 	if isConstraint(err) {
 		return fmt.Errorf("%s %q: %w", it.Kind, it.ID, store.ErrConflict)
@@ -59,9 +59,9 @@ func (db *DB) CreateConfigItem(ctx context.Context, it store.ConfigItem) error {
 // UpdateConfigItem implements store.ConfigItemStore.
 func (db *DB) UpdateConfigItem(ctx context.Context, it store.ConfigItem, version int64) (store.ConfigItem, error) {
 	res, err := db.writer(ctx).ExecContext(ctx, `UPDATE config_items SET position = ?, body = ?, secret = ?,
-		source = ?, updated_at = ?, version = version + 1
+		secret_headers = ?, source = ?, updated_at = ?, version = version + 1
 		WHERE org_id = ? AND kind = ? AND id = ? AND (? = 0 OR version = ?)`,
-		it.Position, string(it.Body), it.Secret, cmp.Or(it.Source, store.SourceAPI), it.UpdatedAt.UnixMilli(),
+		it.Position, string(it.Body), it.Secret, it.SecretHeaders, cmp.Or(it.Source, store.SourceAPI), it.UpdatedAt.UnixMilli(),
 		it.OrgID, it.Kind, it.ID, version, version)
 	if err := db.changed(ctx, res, err, `SELECT 1 FROM config_items WHERE org_id = ? AND kind = ? AND id = ?`, it.OrgID, it.Kind, it.ID); err != nil {
 		return store.ConfigItem{}, err
@@ -82,7 +82,7 @@ func scanItem(row scanner) (store.ConfigItem, error) {
 		body             string
 		created, updated int64
 	)
-	err := row.Scan(&it.OrgID, &it.Kind, &it.ID, &it.Position, &body, &it.Secret, &it.Version, &it.Source, &created, &updated)
+	err := row.Scan(&it.OrgID, &it.Kind, &it.ID, &it.Position, &body, &it.Secret, &it.SecretHeaders, &it.Version, &it.Source, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ConfigItem{}, store.ErrNotFound
 	}
