@@ -507,6 +507,21 @@ func TestSharedSlots(t *testing.T) {
 				t.Fatalf("asked the store %d times for a target with no cap", n)
 			}
 		}},
+		{"a call planned before the reload that brings the store counts in it", func(t *testing.T) {
+			// The first config had no cap, so no counters and no store; a reload adds both.
+			old, targets := capped(t, 0)
+			store := &fakeSlots{free: 1}
+			next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1"), MaxConcurrency: 2}}}})
+			next.SetSlotStore(store)
+			next.KeepHealth(old)
+			take(t, old, targets[0])
+			if _, _, err := old.Wait(t.Context(), targets, 0); !errors.Is(err, ErrBusy) {
+				t.Fatalf("Wait = %v with the store's one slot taken", err)
+			}
+			if n := len(store.asks()); n != 2 {
+				t.Fatalf("the store was asked %d times, want 2", n)
+			}
+		}},
 		{"a store error goes back to the caller of Take", func(t *testing.T) {
 			r, gpu, store, _ := shared(t, 1)
 			store.set(1, errDown)

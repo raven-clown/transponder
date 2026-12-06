@@ -28,6 +28,16 @@ const pollEvery = 250 * time.Millisecond
 // Without one, each replica counts its own.
 func (r *Router) SetSlotStore(s SlotStore) { r.slotStore = s }
 
+// slots is the store the newest router sharing r's table counts in, so a call planned
+// before the reload that first made the store, which takes its cap from that router too,
+// counts there as well.
+func (r *Router) slots() SlotStore {
+	if newest := r.health.newest.Load(); newest != nil {
+		return newest.slotStore
+	}
+	return r.slotStore
+}
+
 // maxKeyModel is the longest model name a slot key holds as it is.
 const maxKeyModel = 128
 
@@ -71,14 +81,14 @@ func (r *Router) Take(ctx context.Context, t Resolved) (release func(), ok bool,
 	if r.beforeTakeLock != nil {
 		r.beforeTakeLock()
 	}
-	if r.slotStore != nil {
+	if store := r.slots(); store != nil {
 		// Read again, as the local count does under its lock: a reload may have landed
 		// since, and a cap it removed asks the store for nothing.
 		n := r.capOf(t)
 		if n <= 0 {
 			return func() {}, true, nil
 		}
-		ok, release, err := r.slotStore.Acquire(ctx, slotKey(t), int64(n))
+		ok, release, err := store.Acquire(ctx, slotKey(t), int64(n))
 		if err != nil && ctx.Err() != nil {
 			return nil, false, ctx.Err()
 		}
@@ -181,8 +191,8 @@ func (tab *healthTable) unqueue(w *waiter, except targetKey) {
 // has passed, and the context's error when it ends first. Calls are served first in, first
 // out on this replica.
 func (r *Router) Wait(ctx context.Context, full []Resolved, timeout time.Duration) (Resolved, func(), error) {
-	if r.slotStore != nil {
-		return r.waitShared(ctx, full, timeout)
+	if store := r.slots(); store != nil {
+		return r.waitShared(ctx, store, full, timeout)
 	}
 	_, _, now := r.settings()
 	tab := r.health
@@ -248,7 +258,7 @@ func (r *Router) Wait(ctx context.Context, full []Resolved, timeout time.Duratio
 // waitShared is Wait with the slots in the shared store. It asks the store for each target in
 // plan order, then again on every poll and whenever a slot of one is given back here. Calls
 // queued on several replicas are not served in order.
-func (r *Router) waitShared(ctx context.Context, full []Resolved, timeout time.Duration) (Resolved, func(), error) {
+func (r *Router) waitShared(ctx context.Context, store SlotStore, full []Resolved, timeout time.Duration) (Resolved, func(), error) {
 	var w *waiter
 	var tick, expired <-chan time.Time
 	if timeout > 0 {
@@ -267,7 +277,7 @@ func (r *Router) waitShared(ctx context.Context, full []Resolved, timeout time.D
 			if n <= 0 {
 				return full[i], func() {}, nil
 			}
-			ok, release, err := r.slotStore.Acquire(ctx, slotKey(t), int64(n))
+			ok, release, err := store.Acquire(ctx, slotKey(t), int64(n))
 			if err != nil {
 				if ctx.Err() != nil {
 					return Resolved{}, nil, ctx.Err()
