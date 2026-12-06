@@ -113,6 +113,7 @@ A caller that disconnects ends the call: the upstream request is cancelled throu
 | A caller who left during the key lookup is not logged as an error, and is counted as 499 | `TestCallerLeavesDuringKeyLookup` in `internal/server/oidc_test.go`, `TestStoreDownWhileAuthenticating` in `internal/admin/admin_test.go` |
 | Only an outage is `store_unavailable`; a broken key row or query stays a 500 | `KeyByHashUnavailable` in `internal/store/storetest`, `TestOutage`, `TestOutageSQLiteCodes` (a busy file, a file that cannot be opened and a syntax error, from the driver) and `TestKeyByHashBrokenRowIsNotAnOutage` in `internal/store/sqlite/outage_test.go`, `TestOutage` in `internal/store/postgres/outage_test.go`, `TestAuthenticateStoreError` in `internal/auth/auth_test.go` |
 | Limit store down, local and deny | `TestLimitStoreDown` in `internal/server/limits_test.go`, `TestFailoverLocalShare`, `TestFailoverDeny`, `TestAdmitWhenTheStoreFails` in `internal/limits/failover_test.go` |
+| A call to free targets runs under `deny` while the store is down | `TestFreeCallWhenTheStoreFails` in `internal/limits/failover_test.go` |
 | A reservation settles where it was counted | `TestFailoverSettlesWhereReserved` in `internal/limits/failover_test.go` |
 | Migrations on an old file and a failed migration | `TestMigrationKeepsUsage` in `internal/store/sqlite/usage_test.go`, `TestMigrateRollsBack`, `TestMigrationsExpandAndContract` in `internal/store/sqlite/sqlite_test.go` |
 | A reload when the store cannot be read | `internal/runtime/runtime_test.go` |

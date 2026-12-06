@@ -249,7 +249,7 @@ The limits a profile can hold:
 | `llm.tokens.per_day` | `100000` | Tokens per UTC day. Spent: 402 `quota_exceeded`. |
 | `llm.tokens.per_month` | `2000000` | Tokens per UTC month. |
 | `llm.cost_usd.per_day` | `1` | USD per UTC day. Spent: 402 `budget_exceeded`. Like a budget, it does not apply to a call whose targets are all free. |
-| `llm.cost_usd.per_month` | `5` | USD per UTC month. |
+| `llm.cost_usd.per_month` | `5` | USD per UTC month. Like a budget, it does not apply to a call whose targets are all free. |
 | `llm.max_input_tokens` | `8192` | The estimated prompt. Over it: 400 `input_too_large`. |
 | `llm.max_output_tokens` | `2048` | Lowers `max_tokens`, `max_completion_tokens` or `max_output_tokens`, never raises them. |
 | `llm.max_reasoning_tokens` | `4096` | Lowers Anthropic's thinking budget. |
