@@ -477,3 +477,16 @@ func TestReservationCoversTheDearestTarget(t *testing.T) {
 		t.Fatalf("status %d, local %d, paid %d: %s", res.status, local.calls.Load(), paid.calls.Load(), res.body)
 	}
 }
+
+// A budget of 0 refuses a route whose only target is free, as docs/self-hosting.md says; change
+// that page with this (#287).
+func TestZeroBudgetRefusesFreeRoute(t *testing.T) {
+	local := countedUpstream(t, status(200, okChat))
+	free := router.Target{Provider: oaprovider.New(oaprovider.Options{Name: "local", BaseURL: local.srv.URL}), Type: "ollama", Free: true}
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 0}}}
+	e := setupLimited(t, route("*", free), cfg)
+	res := e.post(t, `{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
+	if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" || local.calls.Load() != 0 {
+		t.Fatalf("status %d, local %d: %s", res.status, local.calls.Load(), res.body)
+	}
+}
