@@ -412,6 +412,25 @@ func TestLastAdminKeyKeepsTheReach(t *testing.T) {
 	}
 }
 
+// Keys rotated on a fixed date often share an expiry: one that ends at the same instant works
+// as long, so the other may go.
+func TestLastAdminKeySameExpiry(t *testing.T) {
+	e := newEnv(t)
+	at := map[string]any{"expires_at": testNow.Add(48 * time.Hour).Format(time.RFC3339)}
+	for _, s := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin", "expires_at": at["expires_at"]}},
+		{http.MethodPatch, "/keys/the-admin", at},
+		{http.MethodDelete, "/keys/spare", nil},
+	} {
+		if rec := e.do(auth.RoleAdmin, s.method, s.path, s.body); rec.Code >= 300 {
+			t.Fatalf("%s %s: status %d; body %s", s.method, s.path, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestLastAdminKeyOnlyGuardsALoss(t *testing.T) {
 	// A store with no usable admin key can still have its keys changed: only a write that
 	// takes the count to zero is refused. The caller is checked against the env's own store.

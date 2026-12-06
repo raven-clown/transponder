@@ -280,7 +280,8 @@ func (h *handler) changeKey(r *http.Request, name string, version int64, action 
 				return nil, nil, err
 			}
 			// An expiry brought closer shortens the key's life as disabling it does, just later.
-			shortened := wasAdmin && (!h.usableAdmin(updated) || lifeEnd(updated).Before(oldEnd))
+			// Compared in the milliseconds the store keeps, so the key cannot count for itself.
+			shortened := wasAdmin && (!h.usableAdmin(updated) || lifeEnd(updated).UnixMilli() < oldEnd.UnixMilli())
 			if err := h.keepAnAdmin(ctx, k.OrgID, shortened, oldEnd); err != nil {
 				return nil, nil, err
 			}
@@ -316,7 +317,8 @@ func (h *handler) keepAnAdmin(ctx context.Context, org string, shortened bool, o
 	if !shortened || h.d.OIDC != nil && h.d.OIDC.MapsAdmin() {
 		return nil
 	}
-	has, err := h.d.Store.HasAdminKey(ctx, org, oldEnd)
+	// The key's last working millisecond, so another key that ends at the same instant counts.
+	has, err := h.d.Store.HasAdminKey(ctx, org, oldEnd.Truncate(time.Millisecond).Add(-time.Millisecond))
 	if err != nil {
 		return err
 	}
