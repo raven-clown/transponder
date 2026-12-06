@@ -55,16 +55,21 @@ func (r *Router) Take(ctx context.Context, t Resolved) (release func(), ok bool,
 	if r.capOf(t) <= 0 {
 		return func() {}, true, nil
 	}
+	if r.beforeTakeLock != nil {
+		r.beforeTakeLock()
+	}
 	if r.slotStore != nil {
+		// Read again, as the local count does under its lock: a reload may have landed
+		// since, and a cap it removed asks the store for nothing.
 		n := r.capOf(t)
+		if n <= 0 {
+			return func() {}, true, nil
+		}
 		ok, release, err := r.slotStore.Acquire(ctx, slotKey(t), int64(n))
 		if err != nil || !ok {
 			return nil, false, err
 		}
 		return r.held(t, n, release), true, nil
-	}
-	if r.beforeTakeLock != nil {
-		r.beforeTakeLock()
 	}
 	_, _, now := r.settings()
 	tab := r.health

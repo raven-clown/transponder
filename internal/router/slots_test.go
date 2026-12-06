@@ -416,7 +416,8 @@ func (f *fakeSlots) Acquire(_ context.Context, key string, limit int64) (bool, f
 	if f.err != nil {
 		return false, func() {}, f.err
 	}
-	if f.free <= 0 {
+	// A cap of 0 has no slot to give, as the Postgres count finds.
+	if f.free <= 0 || limit <= 0 {
 		return false, func() {}, nil
 	}
 	f.free--
@@ -486,6 +487,21 @@ func TestSharedSlots(t *testing.T) {
 			want := []slotAsk{{"target:gpu1/m", 2}, {"target:gpu1/m", 2}}
 			if got := store.asks(); !slices.Equal(got, want) {
 				t.Fatalf("asked %v, want %v", got, want)
+			}
+		}},
+		{"a reload that removes the cap during take frees the call", func(t *testing.T) {
+			r, gpu, store, _ := shared(t, 1)
+			r.beforeTakeLock = func() {
+				next := New([]Route{{Match: "m", Targets: []Target{{Provider: echo.New("gpu1")}}}})
+				next.KeepHealth(r)
+			}
+			release, ok, err := r.Take(t.Context(), gpu)
+			if !ok || err != nil {
+				t.Fatalf("Take = %v, %v after the cap was removed", ok, err)
+			}
+			release()
+			if n := len(store.asks()); n != 0 {
+				t.Fatalf("asked the store %d times for a target with no cap", n)
 			}
 		}},
 		{"a store error goes back to the caller of Take", func(t *testing.T) {
