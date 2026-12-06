@@ -152,13 +152,21 @@ func TestStreamDecoder(t *testing.T) {
 }
 
 func TestEmbed(t *testing.T) {
-	b, err := EncodeEmbedRequest("gemini-embedding-001", []string{"a", "bb"})
+	b, err := EncodeEmbedRequest("gemini-embedding-001", []string{"a", "bb"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `{"requests":[{"model":"models/gemini-embedding-001","content":{"parts":[{"text":"a"}]}},{"model":"models/gemini-embedding-001","content":{"parts":[{"text":"bb"}]}}]}`
 	if string(b) != want {
 		t.Fatalf("got %s", b)
+	}
+	b, err = EncodeEmbedRequest("gemini-embedding-001", []string{"a"}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"requests":[{"model":"models/gemini-embedding-001","content":{"parts":[{"text":"a"}]},"outputDimensionality":256}]}`
+	if string(b) != want {
+		t.Fatalf("got %s, want %s", b, want)
 	}
 	resp, err := DecodeEmbedResponse([]byte(`{"embeddings":[{"values":[0.1,0.2]},{"values":[0.3]}]}`), "gemini-embedding-001", []string{"a", "bb"})
 	if err != nil || len(resp.Vectors) != 2 || resp.Vectors[1][0] != 0.3 || resp.Usage.InputTokens != 2 || resp.Model != "gemini-embedding-001" {

@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- /v1/embeddings passes dimensions to Gemini targets as outputDimensionality on each request of the batch, so vectors come back at the size the caller asked for, scaled to unit length as OpenAI vectors are. A value that is not a positive integer gets 400 invalid_request_error with param: dimensions (#323).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed

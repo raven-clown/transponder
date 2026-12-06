@@ -98,7 +98,7 @@ func encodeEmbed(req *schema.EmbedRequest) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	body, err := wire.EncodeEmbedRequest(req.Model, req.Input)
+	body, err := wire.EncodeEmbedRequest(req.Model, req.Input, req.Dimensions)
 	if err != nil {
 		return nil, "", err
 	}

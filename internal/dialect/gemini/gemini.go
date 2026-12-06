@@ -407,19 +407,21 @@ func ModelPath(model string) (string, error) {
 	return "models/" + name, nil
 }
 
-// EncodeEmbedRequest renders a batchEmbedContents body.
-func EncodeEmbedRequest(model string, input []string) ([]byte, error) {
+// EncodeEmbedRequest renders a batchEmbedContents body. A positive dims is sent as
+// outputDimensionality on each request, and zero leaves the field out.
+func EncodeEmbedRequest(model string, input []string, dims int) ([]byte, error) {
 	path, err := ModelPath(model)
 	if err != nil {
 		return nil, err
 	}
 	type embedReq struct {
-		Model   string  `json:"model"`
-		Content content `json:"content"`
+		Model                string  `json:"model"`
+		Content              content `json:"content"`
+		OutputDimensionality int     `json:"outputDimensionality,omitempty"`
 	}
 	reqs := make([]embedReq, len(input))
 	for i, in := range input {
-		reqs[i] = embedReq{Model: path, Content: content{Parts: []part{{Text: in}}}}
+		reqs[i] = embedReq{Model: path, Content: content{Parts: []part{{Text: in}}}, OutputDimensionality: dims}
 	}
 	return json.Marshal(struct {
 		Requests []embedReq `json:"requests"`
