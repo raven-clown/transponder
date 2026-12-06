@@ -97,11 +97,14 @@ type health struct {
 	slots   int
 	cap     int
 	waiters []*waiter
+	// pollers are the calls queued for a slot in the shared store, woken when one held
+	// here is given back.
+	pollers []*waiter
 }
 
 // idle reports whether the entry holds nothing worth keeping once its cooldown is over.
 func (h *health) idle() bool {
-	return h.inflight <= 0 && h.fails == 0 && h.slots <= 0 && len(h.waiters) == 0
+	return h.inflight <= 0 && h.fails == 0 && h.slots <= 0 && len(h.waiters) == 0 && len(h.pollers) == 0
 }
 
 // healthTable is the failure record and the running attempts of targets, which routers built
@@ -137,6 +140,10 @@ type Router struct {
 	beforeTakeLock func()
 	intn           func(n int) int
 	prober         *Prober
+	// slotStore, when set, counts the target slots of every replica sharing it.
+	slotStore SlotStore
+	// newTicker, set only by a test, replaces the clock a call queued on slotStore polls by.
+	newTicker func(d time.Duration) (<-chan time.Time, func())
 }
 
 type cooldownSettings struct {
@@ -233,6 +240,10 @@ func (r *Router) KeepHealth(prev *Router) {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	for key, h := range tab.m {
+		// Calls queued on the shared store ask it again under the new cap.
+		for _, w := range h.pollers {
+			w.wake()
+		}
 		if len(h.waiters) == 0 && h.slots <= 0 {
 			continue
 		}
@@ -534,8 +545,8 @@ func (r *Router) Upstreams() []Upstream {
 		u := Upstream{Provider: k.provider, Model: k.model, InFlight: h.inflight}
 		// With no slot held and no call waiting, the cap last asked for may be one a reload
 		// has removed.
-		if h.slots > 0 || len(h.waiters) > 0 {
-			u.MaxConcurrency, u.Queued = h.cap, len(h.waiters)
+		if h.slots > 0 || len(h.waiters) > 0 || len(h.pollers) > 0 {
+			u.MaxConcurrency, u.Queued = h.cap, len(h.waiters)+len(h.pollers)
 		}
 		if st, ok := states[k.provider]; ok {
 			u.Health = &st
