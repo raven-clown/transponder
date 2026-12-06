@@ -1178,6 +1178,12 @@ func TestRouteConcurrencyValidate(t *testing.T) {
 		{name: "a wildcard that cannot match the named model", route: "  - {match: \"llama*\", targets: [{provider: gpu1, max_concurrency: 16}]}\n  - {match: b, targets: [{provider: gpu1, model: qwen3, max_concurrency: 4}]}\n"},
 		{name: "a catch-all after the route that takes the model", route: "  - {match: big, targets: [{provider: gpu1, model: big, max_concurrency: 2}]}\n  - {match: \"*\", targets: [{provider: gpu1}]}\n"},
 		{name: "exact routes are their own models", route: "  - {match: llama3, targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: qwen3, targets: [{provider: gpu1, max_concurrency: 2}]}\n"},
+		{
+			name:  "one route sends the caller's model to one provider with two caps",
+			route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 2}, {provider: gpu1, max_concurrency: 4}]}\n",
+			want:  `route "m": targets[1].max_concurrency is 4 but targets[0] sends provider "gpu1" the same model with 2`,
+		},
+		{name: "one route sends the caller's model to one provider with one cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: 2}, {provider: gpu1, max_concurrency: 2}]}\n"},
 		{name: "wildcards with the caller's model", route: "  - {match: \"qwen*\", targets: [{provider: gpu1, max_concurrency: 4}]}\n  - {match: \"*\", targets: [{provider: gpu1, max_concurrency: 2}]}\n"},
 	}
 	for _, tt := range tests {

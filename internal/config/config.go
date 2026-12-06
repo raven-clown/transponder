@@ -390,6 +390,25 @@ func checkSharedCaps(routes []Route) error {
 		route string
 		n     int
 	}
+	// Two targets of one route that keep the caller's model on one provider send it the same
+	// model, so they share slots.
+	for _, r := range routes {
+		first := map[string]int{}
+		for i, t := range r.Targets {
+			if t.Model != "" {
+				continue
+			}
+			j, ok := first[t.Provider]
+			if !ok {
+				first[t.Provider] = i
+				continue
+			}
+			if r.Targets[j].MaxConcurrency != t.MaxConcurrency {
+				return fmt.Errorf("config: route %q: targets[%d].max_concurrency is %d but targets[%d] sends provider %q the same model with %d; one provider and model shares one cap, so set the same on both",
+					r.Match, i, t.MaxConcurrency, j, t.Provider, r.Targets[j].MaxConcurrency)
+			}
+		}
+	}
 	named := map[[2]string]capOf{}
 	for _, r := range routes {
 		for i, t := range r.Targets {
