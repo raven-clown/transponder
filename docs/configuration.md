@@ -200,7 +200,7 @@ routes:
 - A number sent as text, such as `"1.8"`, is bounded like the number, since some servers read it as one. Any other value that is not a number, or not text for `reasoning_effort`, is set to `max`, else `default`, else `min`.
 - On Messages, a `max_tokens` lowered under the extended thinking budget lowers the budget to fit, as Anthropic asks. When that leaves less than Anthropic's minimum budget of 1024 tokens, the `thinking` block is removed and the call runs without extended thinking.
 - `reasoning_effort` does not bound Anthropic's extended thinking, which Messages sets as a token budget. Bound that per caller with a profile's `llm.max_reasoning_tokens`.
-- Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API.
+- Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API. `temperature` and `top_p` are not sent on a call translated for an Anthropic target, since current Claude models refuse them; they reach Anthropic only from a Messages caller.
 - Defaults go to every target of the route, fallbacks included, so set only fields every target takes. OpenAI's reasoning models, for example, refuse `temperature` and `max_tokens`.
 - Embeddings and token counts are left alone.
 - An unknown field, an unknown key in a field, a `min` above its `max`, or a `default` outside them is refused at load and by the admin API, naming the route and the field.
