@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `GET /v1/models/{model}` answers one model in the same shape as an item of `/v1/models`, so the OpenAI SDKs' `models.retrieve` and tools that check a model before use work. A name the caller's `/v1/models` list does not have, because no exact route names it or the route's `allow` refuses the caller, is 404 `model_not_found`. Names with a `/`, such as `meta-llama/Llama-3.1-8B`, work (#316).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
