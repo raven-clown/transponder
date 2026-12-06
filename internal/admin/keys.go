@@ -273,13 +273,19 @@ func (h *handler) changeKey(r *http.Request, name string, version int64, action 
 				return nil, nil, err
 			}
 			before := toKeyJSON(k)
-			wasAdmin := h.usableAdmin(k)
+			wasAdmin, oldExpiry := h.usableAdmin(k), k.ExpiresAt
 			edit(&k)
 			k.UpdatedAt = h.d.Now()
 			if updated, err = h.d.Store.UpdateKey(ctx, k, k.Version); err != nil {
 				return nil, nil, err
 			}
-			if err := h.keepAnAdmin(ctx, k.OrgID, wasAdmin && !h.usableAdmin(updated)); err != nil {
+			lost, at := wasAdmin && !h.usableAdmin(updated), h.d.Now()
+			// An expiry brought closer takes the key away then, so another admin key must still
+			// work at that time, or the write would leave none a moment later.
+			if wasAdmin && !lost && !updated.ExpiresAt.IsZero() && (oldExpiry.IsZero() || updated.ExpiresAt.Before(oldExpiry)) {
+				lost, at = true, updated.ExpiresAt
+			}
+			if err := h.keepAnAdmin(ctx, k.OrgID, lost, at); err != nil {
 				return nil, nil, err
 			}
 			return before, toKeyJSON(updated), nil
@@ -293,15 +299,15 @@ func (h *handler) usableAdmin(k store.APIKey) bool {
 }
 
 // keepAnAdmin runs inside a key write's transaction, after the write, and refuses a write that
-// took away a usable admin key when none is left. The count is read in the transaction, which
+// took away a usable admin key when none is left at at. The count is read in the transaction, which
 // config writes take one at a time, so two admins removing each other's keys cannot both pass.
 // With a role mapping that names admin, someone is expected to sign in as admin, so a key is
 // not needed.
-func (h *handler) keepAnAdmin(ctx context.Context, org string, lostOne bool) error {
+func (h *handler) keepAnAdmin(ctx context.Context, org string, lostOne bool, at time.Time) error {
 	if !lostOne || h.d.OIDC != nil && h.d.OIDC.MapsAdmin() {
 		return nil
 	}
-	has, err := h.d.Store.HasAdminKey(ctx, org, h.d.Now())
+	has, err := h.d.Store.HasAdminKey(ctx, org, at)
 	if err != nil {
 		return err
 	}
@@ -329,7 +335,7 @@ func (h *handler) deleteKey(w http.ResponseWriter, r *http.Request) {
 			if err := h.d.Store.DeleteKey(ctx, k.OrgID, k.Name, k.Version); err != nil {
 				return nil, nil, err
 			}
-			return toKeyJSON(k), nil, h.keepAnAdmin(ctx, k.OrgID, h.usableAdmin(k))
+			return toKeyJSON(k), nil, h.keepAnAdmin(ctx, k.OrgID, h.usableAdmin(k), h.d.Now())
 		}})
 	if err != nil {
 		h.fail(w, r, "key "+name, err)

@@ -288,6 +288,8 @@ func TestLastAdminKey(t *testing.T) {
 		{"disable", http.MethodPatch, "/keys/the-admin", map[string]any{"disabled": true}},
 		{"past expiry", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(-time.Minute).Format(time.RFC3339)}},
 		{"expiry now", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Format(time.RFC3339)}},
+		// A key that expires a second later leaves no admin just the same.
+		{"future expiry", http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(time.Second).Format(time.RFC3339)}},
 		{"demote to viewer", http.MethodPatch, "/keys/the-admin", map[string]any{"role": "viewer"}},
 		{"demote to member", http.MethodPatch, "/keys/the-admin", map[string]any{"role": "member"}},
 	}
@@ -351,6 +353,23 @@ func TestLastAdminKeyLeavesOtherWritesAlone(t *testing.T) {
 	// Changing the teams of the only admin key leaves it usable.
 	if rec := e.do(auth.RoleAdmin, http.MethodPatch, "/keys/the-admin", map[string]any{"teams": []string{"platform"}}); rec.Code != http.StatusOK {
 		t.Fatalf("teams: status %d; body %s", rec.Code, rec.Body)
+	}
+	// With a second admin key the only one can be given an expiry; once that key is gone,
+	// moving the expiry later or taking it away leaves the key usable longer.
+	steps := []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/keys", map[string]any{"name": "spare", "role": "admin"}},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(48 * time.Hour).Format(time.RFC3339)}},
+		{http.MethodDelete, "/keys/spare", nil},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": testNow.Add(72 * time.Hour).Format(time.RFC3339)}},
+		{http.MethodPatch, "/keys/the-admin", map[string]any{"expires_at": nil}},
+	}
+	for _, s := range steps {
+		if rec := e.do(auth.RoleAdmin, s.method, s.path, s.body); rec.Code >= 300 {
+			t.Fatalf("%s %s %v: status %d; body %s", s.method, s.path, s.body, rec.Code, rec.Body)
+		}
 	}
 	// Rotating keeps the key usable. It changes the caller's own secret, so it goes last.
 	if rec := e.do(auth.RoleAdmin, http.MethodPost, "/keys/the-admin/rotate", nil); rec.Code != http.StatusOK {
