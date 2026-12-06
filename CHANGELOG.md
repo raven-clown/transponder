@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- A provider `api_key` set through `/admin/v1/providers` shows its last four characters only when it is 12 characters or more, the same rule as header values, so a short key is no longer mostly shown to viewers and in audit diffs. A key stored before this keeps its old `last4` until it is set again (#304).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

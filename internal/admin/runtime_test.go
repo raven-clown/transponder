@@ -269,7 +269,7 @@ func TestNewIDAndLast4(t *testing.T) {
 	if a == b || len(a) != len("rt_")+13 || strings.ToLower(a) != a {
 		t.Fatalf("ids %q %q", a, b)
 	}
-	if last4("abcd") != "" || last4("abcde") != "bcde" {
+	if last4("abcd") != "" || last4("abcdefg1234") != "" || last4("abcdefgh1234") != "1234" {
 		t.Fatal("last4")
 	}
 }

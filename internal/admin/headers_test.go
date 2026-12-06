@@ -249,6 +249,31 @@ func TestHeaderLast4(t *testing.T) {
 	}
 }
 
+// An api_key shows its last four characters by the same rule as a header value (issue #304).
+func TestProviderKeyLast4(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, last4 string
+	}{
+		{"five", "ab123", ""},
+		{"eight", "abcd1234", ""},
+		{"eleven", "abcdefg1234", ""},
+		{"twelve", "abcdefgh1234", "1234"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			created := e.create(t, "/providers", map[string]any{"name": "p", "type": "openai", "api_key": tc.key})
+			read := decodeBody(t, e.do(auth.RoleAdmin, http.MethodGet, "/providers/p", nil))
+			for when, body := range map[string]map[string]any{"write": created, "read": read} {
+				k := body["api_key"].(map[string]any)
+				got, _ := k["last4"].(string)
+				if k["set"] != true || got != tc.last4 {
+					t.Fatalf("%s: api_key %v; want set and last4 %q", when, k, tc.last4)
+				}
+			}
+		})
+	}
+}
+
 func TestProviderHeadersRefused(t *testing.T) {
 	e := newEnv(t)
 	for _, tt := range []struct {
