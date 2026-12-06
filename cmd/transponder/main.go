@@ -323,8 +323,11 @@ func loadLive(cfg *config.Bootstrap, client *http.Client, limiters *limiterSourc
 		return live{}, err
 	}
 	l := live{router: rt}
-	if l.limiter, err = limiters.limiter(lc); err != nil {
+	if l.limiter, err = limiters.limiter(lc, hasCaps(cfg)); err != nil {
 		return live{}, err
+	}
+	if s := limiters.slots(); s != nil {
+		rt.SetSlotStore(s)
 	}
 	// Last, since from here the routes' caps are the ones calls on the old router take
 	// their slots under.
@@ -396,10 +399,12 @@ type limiterSource struct {
 }
 
 // limiter returns a limiter for lc on the kept counters, or nil when nothing is limited and
-// there are no counters yet. Loads are serialised by the reloader, so it takes no lock.
-func (s *limiterSource) limiter(lc limits.Config) (*limits.Limiter, error) {
+// there are no counters yet. capped says a target has max_concurrency, whose slots the
+// counters hold when they are shared. Loads are serialised by the reloader, so it takes no
+// lock.
+func (s *limiterSource) limiter(lc limits.Config, capped bool) (*limits.Limiter, error) {
 	if s.base == nil {
-		if lc.Empty() || s.build == nil {
+		if (lc.Empty() && !capped) || s.build == nil {
 			return nil, nil
 		}
 		base, stop, err := s.build(lc)
@@ -409,6 +414,31 @@ func (s *limiterSource) limiter(lc limits.Config) (*limits.Limiter, error) {
 		s.base, s.stop = base, stop
 	}
 	return s.base.WithConfig(lc), nil
+}
+
+// slots returns the shared counters, with on_store_error applied, for the router to count
+// target slots in, or nil when the counters are this process's own: the router's count is
+// the same and keeps its queue in order.
+func (s *limiterSource) slots() router.SlotStore {
+	if s.base == nil {
+		return nil
+	}
+	if f, ok := s.base.Store().(*limits.Failover); ok {
+		return f
+	}
+	return nil
+}
+
+// hasCaps reports whether a target of cfg has max_concurrency.
+func hasCaps(cfg *config.Bootstrap) bool {
+	for _, r := range cfg.Routes {
+		for _, t := range r.Targets {
+			if t.MaxConcurrency > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *limiterSource) close() {

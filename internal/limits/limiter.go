@@ -75,6 +75,9 @@ func New(cfg Config, store Store, now func() time.Time) *Limiter {
 // reload keeps what every caller has used.
 func (l *Limiter) WithConfig(cfg Config) *Limiter { return New(cfg, l.store, l.now) }
 
+// Store returns the counters l keeps its limits in.
+func (l *Limiter) Store() Store { return l.store }
+
 // Profile returns the caller's profile: a binding on the key, then the user, then a team,
 // then the default.
 func (l *Limiter) Profile(c Caller) (Profile, bool) {
