@@ -129,9 +129,11 @@ func (g *gateway) responsesPlain(c *call, n provider.Native) error {
 	if err != nil {
 		return badInput(&openai.RequestError{Code: "invalid_json", Message: err.Error()})
 	}
-	resp, err := n.Native(c.r.Context(), &provider.NativeCall{Path: "/responses", Body: body, Header: c.r.Header})
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/responses", Body: body, Header: c.r.Header})
 	if err != nil {
-		return responsesFailed(err)
+		return responsesFailed(fail(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out, err := readUpstream(resp)

@@ -2,7 +2,9 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [Unreleased]### Changed
+
+- `settings.attempt_timeout` and `providers[].attempt_timeout` now also bound a call that is not streamed, up to the provider's response headers, on chat, Messages, Responses and embeddings. A target that accepts the connection and never answers is skipped after the attempt timeout with fallback reason `timeout`, instead of holding the call until `request_timeout`. Once headers arrive, the body may take the rest of `request_timeout`, so a long completion is not cut. This changes behavior for slow non-streamed providers: one whose headers take longer than its attempt timeout (1 minute by default) now falls back where it used to be waited for. Raise `attempt_timeout` on that provider to keep the old wait (#310).
 
 ## [0.4.1] - 2026-12-07
 

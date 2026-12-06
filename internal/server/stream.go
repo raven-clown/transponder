@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/raven-clown/transponder/internal/dialect/openai"
@@ -208,6 +210,47 @@ func (g *gateway) attempt(ctx context.Context, c *call) (actx context.Context, s
 	}
 	timer := time.AfterFunc(limit, cancel)
 	return actx, timer.Stop, cancel
+}
+
+// headerAttempt bounds a non-streamed attempt's wait for the provider's response headers by the
+// attempt timeout. The clock stops at the first byte of the response, so the body is bound only
+// by the request timeout. fail turns the error of an attempt the clock cut into errAttemptTimeout.
+func (g *gateway) headerAttempt(c *call) (ctx context.Context, fail func(error) error, done func()) {
+	ctx, cancel := context.WithCancel(upstreamContext(c))
+	limit := c.resolved.AttemptTimeout
+	if limit <= 0 {
+		limit = g.d.AttemptTimeout
+	}
+	if limit <= 0 {
+		return ctx, func(err error) error { return err }, cancel
+	}
+	const (
+		waiting = iota
+		answered
+		timedOut
+	)
+	var state atomic.Int32
+	timer := time.AfterFunc(limit, func() {
+		if state.CompareAndSwap(waiting, timedOut) {
+			cancel()
+		}
+	})
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotFirstResponseByte: func() {
+			state.CompareAndSwap(waiting, answered)
+			timer.Stop()
+		},
+	})
+	fail = func(err error) error {
+		if state.Load() == timedOut {
+			return errAttemptTimeout
+		}
+		return err
+	}
+	return ctx, fail, func() {
+		timer.Stop()
+		cancel()
+	}
 }
 
 func randomHex() string {
