@@ -1226,7 +1226,7 @@ func TestBuildLimiterSharedSeedsOnce(t *testing.T) {
 		replicas = append(replicas, l)
 	}
 	for _, l := range replicas {
-		st := l.Status(ctx, limits.Caller{User: "alice"})
+		st, _ := l.Status(ctx, limits.Caller{User: "alice"})
 		if len(st) != 1 || st[0].Used != 600_000_000 {
 			t.Fatalf("status %+v, want this month's spend counted once", st)
 		}
@@ -1241,7 +1241,7 @@ func TestBuildLimiterSharedSeedsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
-	if st := l.Status(ctx, limits.Caller{User: "alice"}); len(st) != 1 || st[0].Used != 600_000_000 {
+	if st, _ := l.Status(ctx, limits.Caller{User: "alice"}); len(st) != 1 || st[0].Used != 600_000_000 {
 		t.Fatalf("memory limits on Postgres: status %+v", st)
 	}
 }
@@ -1514,8 +1514,11 @@ func TestLoadLive(t *testing.T) {
 	base := &limiterSource{base: limits.New(limits.Config{}, limits.NewMemoryStore(), time.Now)}
 	cfg := &config.Bootstrap{Budgets: []config.BudgetConfig{{Subject: "user:*", Period: "monthly", LimitUSD: 1}}}
 	l, err := loadLive(cfg, http.DefaultClient, base)
-	if err != nil || l.router == nil || l.limiter == nil || len(l.limiter.Status(context.Background(), limits.Caller{User: "a"})) != 1 {
+	if err != nil || l.router == nil || l.limiter == nil {
 		t.Fatalf("live %+v, %v", l, err)
+	}
+	if st, _ := l.limiter.Status(context.Background(), limits.Caller{User: "a"}); len(st) != 1 {
+		t.Fatalf("status %+v", st)
 	}
 	if l, err := loadLive(&config.Bootstrap{}, http.DefaultClient, &limiterSource{}); err != nil || l.limiter != nil {
 		t.Fatalf("live without limits %+v, %v", l, err)

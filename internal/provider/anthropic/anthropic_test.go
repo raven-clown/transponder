@@ -76,9 +76,9 @@ func TestChat(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-x","content":[{"type":"thinking","thinking":""},{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":2}}`)
 	}))
 	defer srv.Close()
-	temp := 0.7
+	temp, topP := 0.7, 0.9
 	resp, err := New("claude", srv.URL, "k", nil).Chat(context.Background(), &schema.ChatRequest{
-		Model: "claude-x", Temperature: &temp, Messages: []schema.Message{{Role: "system", Content: schema.Text("terse")}, {Role: "user", Content: schema.Text("x")}},
+		Model: "claude-x", Temperature: &temp, TopP: &topP, Messages: []schema.Message{{Role: "system", Content: schema.Text("terse")}, {Role: "user", Content: schema.Text("x")}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,9 @@ func TestChat(t *testing.T) {
 	if resp.Message.Text() != "hi" || resp.FinishReason != "stop" || resp.Usage != (schema.Usage{InputTokens: 4, OutputTokens: 1, CacheReadTokens: 2}) {
 		t.Fatalf("resp %+v", resp)
 	}
-	if _, ok := got["temperature"]; ok || string(got["max_tokens"]) != "8192" || string(got["system"]) != `"terse"` {
+	_, hasTemp := got["temperature"]
+	_, hasTopP := got["top_p"]
+	if hasTemp || hasTopP || string(got["max_tokens"]) != "8192" || string(got["system"]) != `"terse"` {
 		t.Fatalf("upstream body %v", got)
 	}
 }

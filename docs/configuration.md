@@ -200,7 +200,7 @@ routes:
 - A number sent as text, such as `"1.8"`, is bounded like the number, since some servers read it as one. Any other value that is not a number, or not text for `reasoning_effort`, is set to `max`, else `default`, else `min`.
 - On Messages, a `max_tokens` lowered under the extended thinking budget lowers the budget to fit, as Anthropic asks. When that leaves less than Anthropic's minimum budget of 1024 tokens, the `thinking` block is removed and the call runs without extended thinking.
 - `reasoning_effort` does not bound Anthropic's extended thinking, which Messages sets as a token budget. Bound that per caller with a profile's `llm.max_reasoning_tokens`.
-- Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API.
+- Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API. `temperature` and `top_p` are not sent on a call translated for an Anthropic target, since current Claude models refuse them; they reach Anthropic only from a Messages caller.
 - Defaults go to every target of the route, fallbacks included, so set only fields every target takes. OpenAI's reasoning models, for example, refuse `temperature` and `max_tokens`.
 - Embeddings and token counts are left alone.
 - An unknown field, an unknown key in a field, a `min` above its `max`, or a `default` outside them is refused at load and by the admin API, naming the route and the field.
@@ -217,7 +217,7 @@ routes:
 
 ## Budgets
 
-A budget caps what a subject spends in USD per UTC day or month. A spent budget answers 402 `budget_exceeded`.
+A budget caps what a subject spends in USD per UTC day or month. A spent budget answers 402 `budget_exceeded` to a call that may reach a paid target. A call to a route whose targets are all free (`echo`, `ollama`, `vllm`, `llamacpp`, `lmstudio`) passes any budget, even one of `0` or one that is spent. A route with a free target and a paid fallback reserves the paid target's price, so its calls need room in the budget, and so does a paid model with no price.
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
@@ -248,8 +248,8 @@ The limits a profile can hold:
 | `llm.tokens.rate` | `20000/m` | Input, output and reasoning tokens per period. |
 | `llm.tokens.per_day` | `100000` | Tokens per UTC day. Spent: 402 `quota_exceeded`. |
 | `llm.tokens.per_month` | `2000000` | Tokens per UTC month. |
-| `llm.cost_usd.per_day` | `1` | USD per UTC day. |
-| `llm.cost_usd.per_month` | `5` | USD per UTC month. |
+| `llm.cost_usd.per_day` | `1` | USD per UTC day. Spent: 402 `budget_exceeded`. Like a budget, it does not apply to a call whose targets are all free. |
+| `llm.cost_usd.per_month` | `5` | USD per UTC month. Like a budget, it does not apply to a call whose targets are all free. |
 | `llm.max_input_tokens` | `8192` | The estimated prompt. Over it: 400 `input_too_large`. |
 | `llm.max_output_tokens` | `2048` | Lowers `max_tokens`, `max_completion_tokens` or `max_output_tokens`, never raises them. |
 | `llm.max_reasoning_tokens` | `4096` | Lowers Anthropic's thinking budget. |

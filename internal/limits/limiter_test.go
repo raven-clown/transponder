@@ -41,7 +41,7 @@ func TestWithConfig(t *testing.T) {
 	tk.Settle(0, 60)
 	tk.Release()
 	raised := l.WithConfig(budget(200))
-	if st := raised.Status(ctx, alice); len(st) != 1 || st[0].Used != 60 || st[0].Limit != 200 {
+	if st, _ := raised.Status(ctx, alice); len(st) != 1 || st[0].Used != 60 || st[0].Limit != 200 {
 		t.Fatalf("status after the new config %+v", st)
 	}
 	if _, d := raised.Admit(ctx, alice, Estimate{CostNUSD: 100, NoOutput: true}); d != nil {
@@ -177,6 +177,56 @@ func TestZeroBudgetBlocks(t *testing.T) {
 	mustAdmit(t, l, bob, Estimate{CostNUSD: 1e8})
 }
 
+// A call to free targets passes a USD budget of 0 and a spent one. Any other call does not, even
+// one whose estimated cost is 0 because its model has no price.
+func TestFreeCallsPassBudgets(t *testing.T) {
+	l := limiter(t, Config{Budgets: []Budget{
+		{Subject: "user:*", Window: Month, LimitNUSD: 1e9},
+		{Subject: "user:bob", Window: Day, LimitNUSD: 0},
+	}})
+	bob := Caller{User: "bob"}
+	spent := mustAdmit(t, l, alice, Estimate{CostNUSD: 1e9, NoOutput: true})
+	spent.Settle(0, 1e9)
+	spent.Release()
+	unpriced := func(int64, int64) int64 { return 0 }
+	for _, c := range []Caller{alice, bob} {
+		for _, est := range []Estimate{{Free: true}, {Free: true, InputTokens: 10}} {
+			tk, d := l.Admit(ctx, c, est)
+			if d != nil {
+				t.Fatalf("%s: a free call %+v was refused: %+v", c.User, est, d)
+			}
+			tk.Settle(10, 0)
+			tk.Release()
+		}
+		for _, est := range []Estimate{{CostNUSD: 1}, {}, {Price: unpriced}} {
+			if _, d := l.Admit(ctx, c, est); d == nil || d.Code != "budget_exceeded" {
+				t.Fatalf("%s: a call to a paid target %+v passed: %+v", c.User, est, d)
+			}
+		}
+	}
+	if st, _ := l.Status(ctx, alice); len(st) != 1 || st[0].Used != 1e9 {
+		t.Fatalf("free calls changed the budget: %+v", st)
+	}
+}
+
+// Free calls are still held to token allowances and request rates.
+func TestFreeCallsKeepTokenAndRequestLimits(t *testing.T) {
+	r := Rate{N: 1, Per: time.Minute}
+	l := limiter(t, Config{
+		DefaultProfile: "p",
+		Profiles:       []Profile{profile("p", func(p *Profile) { p.TokensPerDay, p.RequestRate = 100, &r })},
+		Budgets:        []Budget{{Subject: "user:*", Window: Month, LimitNUSD: 0}},
+	})
+	if _, d := l.Admit(ctx, alice, Estimate{InputTokens: 200, NoOutput: true, Free: true}); d == nil || d.Code != "quota_exceeded" {
+		t.Fatalf("a free call over the token allowance: %+v", d)
+	}
+	bob := Caller{User: "bob"}
+	mustAdmit(t, l, bob, Estimate{InputTokens: 10, NoOutput: true, Free: true})
+	if _, d := l.Admit(ctx, bob, Estimate{InputTokens: 10, NoOutput: true, Free: true}); d == nil || d.Code != "rate_limited" {
+		t.Fatalf("a free call over the request rate: %+v", d)
+	}
+}
+
 func TestDeniedRollsBack(t *testing.T) {
 	l := limiter(t, Config{
 		DefaultProfile: "p",
@@ -302,7 +352,10 @@ func TestStatus(t *testing.T) {
 	})
 	tk := mustAdmit(t, l, alice, Estimate{InputTokens: 10, OutputTokens: 10, CostNUSD: 7})
 	tk.Settle(300, 1_500_000_000)
-	got := l.Status(ctx, alice)
+	got, err := l.Status(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []RuleStatus{
 		{Kind: "tokens", Subject: "user:alice", Window: Day, Limit: 1000, Used: 300, Reset: Day.Reset(t0)},
 		{Kind: "budget", Subject: "user:alice", Window: Month, Limit: 5_000_000_000, Used: 1_500_000_000, Reset: Month.Reset(t0)},
@@ -311,7 +364,7 @@ func TestStatus(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("status\n got %+v\nwant %+v", got, want)
 	}
-	if s := limiter(t, Config{}).Status(ctx, alice); len(s) != 0 {
+	if s, err := limiter(t, Config{}).Status(ctx, alice); len(s) != 0 || err != nil {
 		t.Fatalf("status with no limits %+v", s)
 	}
 	if alice.Subject() != "user:alice" || (Caller{Key: "ci"}).Subject() != "key:ci" {

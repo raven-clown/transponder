@@ -340,6 +340,7 @@ budgets:
 - Subjects are `user:<id>`, `team:<name>` or `key:<name>`. `user:*` is the default for any user without a rule of their own; the exact user rule replaces it.
 - Periods are `daily` or `monthly` on UTC calendar boundaries.
 - Before a call, every budget that applies (the caller's user rule, each of their teams, their key) must have room. If one is spent the caller gets HTTP 402 with error type `budget_exceeded`, the subject, the limit and the reset time, in the caller's dialect. 402 is used on purpose: the OpenAI and Anthropic SDKs retry 429 automatically, which would only burn time.
+- A budget caps spending, so a call whose targets are all free, the provider types the registry marks free, is not checked against it and passes even a budget of 0 or a spent one. Such a call records no cost. A paid model with no price also estimates a cost of 0, but it is checked, so a budget of 0 or a spent one refuses it.
 - After the call, the real cost is added to every subject's spend in the same transaction as the usage record. Requests already in flight can push a subject a little past its limit. The overshoot is at most the cost of those requests, and the docs say so.
 - `GET /v1/usage` returns the caller's own spend and remaining budget for each rule that applies to them. Everything wider is in the admin API.
 

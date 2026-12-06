@@ -248,3 +248,37 @@ func TestAdmitWhenTheStoreFails(t *testing.T) {
 		})
 	}
 }
+
+// Status cannot report what is used while the counters cannot be read under deny, so it says
+// so instead of reporting nothing used.
+func TestStatusWhenTheStoreFails(t *testing.T) {
+	cfg := Config{Budgets: []Budget{{Subject: "user:*", Window: Month, LimitNUSD: 1e9}}}
+	shared := &brokenStore{MemoryStore: NewMemoryStore(), down: true}
+	local := NewMemoryStore()
+	_ = local.Adjust(ctx, "usd|user:alice", 7, Month, t0)
+	deny := New(cfg, &Failover{Shared: shared, Local: local, Deny: true}, func() time.Time { return t0 })
+	if st, err := deny.Status(ctx, alice); !errors.Is(err, ErrStore) || st != nil {
+		t.Fatalf("deny: %+v, %v", st, err)
+	}
+	counted := New(cfg, &Failover{Shared: shared, Local: local}, func() time.Time { return t0 })
+	if st, err := counted.Status(ctx, alice); err != nil || len(st) != 1 || st[0].Used != 7 {
+		t.Fatalf("local: %+v, %v", st, err)
+	}
+}
+
+// A free call checks no budget counter, so it passes while the shared store fails, even under
+// on_store_error: deny.
+func TestFreeCallWhenTheStoreFails(t *testing.T) {
+	cfg := Config{Budgets: []Budget{{Subject: "user:*", Window: Month, LimitNUSD: 1e9}}}
+	shared := &brokenStore{MemoryStore: NewMemoryStore(), down: true}
+	l := New(cfg, &Failover{Shared: shared, Local: NewMemoryStore(), Deny: true}, func() time.Time { return t0 })
+	tk, d := l.Admit(ctx, alice, Estimate{NoOutput: true, Free: true})
+	if d != nil {
+		t.Fatalf("denial %+v", d)
+	}
+	tk.Settle(10, 0)
+	tk.Release()
+	if _, d := l.Admit(ctx, alice, Estimate{NoOutput: true}); d == nil || d.Code != "overloaded" {
+		t.Fatalf("an unpriced call to a paid target: %+v", d)
+	}
+}

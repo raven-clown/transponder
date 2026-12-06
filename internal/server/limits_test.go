@@ -128,6 +128,51 @@ func TestBudgetDenied(t *testing.T) {
 	}
 }
 
+// A budget of 0 refuses paid calls only: a route whose targets are all free still answers.
+func TestZeroBudgetPassesFreeRoute(t *testing.T) {
+	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, okChat)
+	})
+	local := router.Target{Provider: echo.New("local"), Type: "echo", Free: true}
+	paid := openaiRoute("paid", "gpt-4o-mini", up)
+	// A free first target with a paid fallback may bill, so it needs room in the budget.
+	mixed := openaiRoute("mixed", "gpt-4o-mini", up)
+	mixed.Targets = append([]router.Target{local}, mixed.Targets...)
+	free := router.Route{Match: "*", Targets: []router.Target{local}}
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 0}}}
+	e := setupLimited(t, []router.Route{paid, mixed, free}, cfg)
+	for name, res := range map[string]result{
+		"chat":       e.post(t, ping),
+		"stream":     e.post(t, `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		"messages":   e.messages(t, nil, `{"model":"m","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`),
+		"embeddings": e.embed(t, e.auth(), `{"model":"m","input":"hi"}`),
+	} {
+		if res.status != http.StatusOK {
+			t.Fatalf("free route, %s: status %d: %s", name, res.status, res.body)
+		}
+	}
+	for _, model := range []string{"paid", "mixed"} {
+		res := e.post(t, `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`)
+		if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" {
+			t.Fatalf("%s route: status %d: %s", model, res.status, res.body)
+		}
+	}
+}
+
+// A paid target whose model has no price estimates a cost of 0, and is still refused by a
+// budget of 0: only free targets pass it.
+func TestZeroBudgetRefusesUnpricedPaidRoute(t *testing.T) {
+	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, okChat)
+	})
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 0}}}
+	e := setupLimited(t, []router.Route{openaiRoute("*", "a-model-with-no-price", up)}, cfg)
+	res := e.post(t, ping)
+	if res.status != http.StatusPaymentRequired || errorCode(t, res) != "budget_exceeded" {
+		t.Fatalf("status %d: %s", res.status, res.body)
+	}
+}
+
 func TestRequestRateDenied(t *testing.T) {
 	r := limits.Rate{N: 1, Per: time.Minute}
 	e := setupLimited(t, echoRoutes(echo.New("echo")), oneProfile(func(p *limits.Profile) { p.RequestRate = &r }))
@@ -380,6 +425,46 @@ func TestCapStripsVariantsOfBothFields(t *testing.T) {
 	e.post(t, `{"model":"m","Max_Completion_Tokens":99999,"messages":[{"role":"user","content":"x"}]}`)
 	if _, ok := got["Max_Completion_Tokens"]; ok || string(got["max_tokens"]) != "100" {
 		t.Fatalf("upstream body %v", got)
+	}
+}
+
+// While the counters cannot be read under deny, /v1/usage answers as a call does, instead of
+// showing the whole budget as left.
+func TestUsageWhenTheStoreFails(t *testing.T) {
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 1e9}}}
+	e := setupLimitedStore(t, echoRoutes(echo.New("echo")), cfg, &limits.Failover{Shared: downStore{}, Local: limits.NewMemoryStore(), Deny: true})
+	res, err := e.doPath(http.MethodGet, "/v1/usage", e.auth(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.status != http.StatusServiceUnavailable || errorCode(t, res) != "overloaded" || res.header.Get("Retry-After") != "1" {
+		t.Fatalf("status %d, headers %v: %s", res.status, res.header, res.body)
+	}
+}
+
+// leavingStore is a caller hanging up while its counters are read.
+type leavingStore struct {
+	*limits.MemoryStore
+	cancel context.CancelFunc
+}
+
+func (s leavingStore) Used(ctx context.Context, _ string, _ limits.Window, _ time.Time) (int64, error) {
+	s.cancel()
+	return 0, ctx.Err()
+}
+
+// A caller who leaves while /v1/usage reads the counters is gone, not facing an outage.
+func TestUsageCallerLeaves(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := limits.Config{Budgets: []limits.Budget{{Subject: "user:*", Window: limits.Month, LimitNUSD: 1e9}}}
+	e := setupLimitedStore(t, echoRoutes(echo.New("echo")), cfg, leavingStore{limits.NewMemoryStore(), cancel})
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/usage", nil)
+	req.Header.Set("Authorization", "Bearer "+e.key)
+	rec := httptest.NewRecorder()
+	e.srv.Config.Handler.ServeHTTP(rec, req)
+	if rec.Code != 499 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 }
 
