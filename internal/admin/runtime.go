@@ -56,19 +56,9 @@ func headerLast4(headers map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		out[k] = headerValueLast4(v)
+		out[k] = last4(v)
 	}
 	return out
-}
-
-// headerValueLast4 shows the last four characters only of a value long enough that they are a
-// small part of it: header values are often short tokens, and the body goes to viewers and
-// into every audit diff.
-func headerValueLast4(v string) string {
-	if len(v) < 12 {
-		return ""
-	}
-	return last4(v)
 }
 
 // healthCheckBody is a provider's health check, with the interval as a Go duration string.
@@ -170,9 +160,11 @@ type RuntimeStore interface {
 // secretContext binds a sealed provider key to its provider.
 func secretContext(name string) string { return kindProviders + "/" + name }
 
-// last4 is what is shown of a secret.
+// last4 is what is shown of a provider's api_key or header value: its last four characters, only
+// when it is long enough (12 or more) that they are a small part of it. Shorter secrets are often
+// short tokens, and the body goes to viewers and into every audit diff.
 func last4(s string) string {
-	if len(s) <= 4 {
+	if len(s) < 12 {
 		return ""
 	}
 	return s[len(s)-4:]

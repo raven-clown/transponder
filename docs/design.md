@@ -267,7 +267,7 @@ API keys are created through the admin API (or declared in YAML). A key looks li
 
 First start: if the database has no admin key and no OIDC admin mapping, transponder creates an admin key and prints it once to stderr, the way Grafana and Jenkins do it, as the contract requires. With that key the console, or curl, can do the rest.
 
-Provider secrets: provider API keys created through the admin API are sealed with AES-256-GCM before they are written. The 32-byte key comes from `secrets_key` in the bootstrap config or `TRANSPONDER_SECRETS_KEY`. When neither is set and the store is SQLite, transponder generates one into `transponder.key` next to the database with 0600 permissions, so a single binary still needs no setup. With Postgres the key must be set explicitly, and every replica gets the same one. Secrets are write-only through the API: reads return `"set": true` and the last four characters.
+Provider secrets: provider API keys created through the admin API are sealed with AES-256-GCM before they are written. The 32-byte key comes from `secrets_key` in the bootstrap config or `TRANSPONDER_SECRETS_KEY`. When neither is set and the store is SQLite, transponder generates one into `transponder.key` next to the database with 0600 permissions, so a single binary still needs no setup. With Postgres the key must be set explicitly, and every replica gets the same one. Secrets are write-only through the API: reads return `"set": true` and, for a key of 12 characters or more, its last four characters.
 
 The caller's token is never sent to a provider. Providers get transponder's own provider keys, plus `traceparent`, `tracestate` and `X-Request-ID`.
 

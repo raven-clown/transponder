@@ -293,7 +293,7 @@ func (h *handler) setProviderHeaders(id string, sp *sealedProvider, b *providerI
 		if sp.Headers == nil {
 			sp.Headers = map[string]string{}
 		}
-		b.Headers[name], sp.Headers[name] = headerValueLast4(*v), sealed
+		b.Headers[name], sp.Headers[name] = last4(*v), sealed
 	}
 	return nil
 }
