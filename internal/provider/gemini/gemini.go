@@ -160,7 +160,7 @@ func (a *Adapter) Embed(ctx context.Context, req *schema.EmbedRequest) (*schema.
 	if err != nil {
 		return nil, err
 	}
-	return wire.DecodeEmbedResponse(out, req.Model, req.Input)
+	return wire.DecodeEmbedResponse(out, req.Model, req.Input, req.Dimensions)
 }
 
 type stream struct {
