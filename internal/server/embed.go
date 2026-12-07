@@ -72,11 +72,11 @@ func (g *gateway) embedCanonical(c *call) error {
 		return badInput(err)
 	}
 	req.Model = c.resolved.Model
-	resp, err := c.resolved.Provider.Embed(upstreamContext(c), req)
+	resp, err := c.resolved.Provider.Embed(upstreamContext(c), &req.EmbedRequest)
 	if err != nil {
 		return failed(err, false)
 	}
-	body, err := openai.EncodeEmbedResponse(resp)
+	body, err := openai.EncodeEmbedResponse(resp, req.EncodingFormat)
 	if err != nil {
 		writeError(c.w, http.StatusInternalServerError, "api_error", "", "", "could not encode the response")
 		return nil //nolint:nilerr // the 500 above is the answer
@@ -95,16 +95,17 @@ func (g *gateway) embedCanonical(c *call) error {
 // estimateEmbedInput counts embeddings input when the provider reports no usage.
 // Text keeps the character estimate. A list of token ids, or a list of such lists,
 // counts one per id: ParseEmbedRequest only accepts text, so id input used to be
-// estimated as no tokens and the call cost nothing.
+// estimated as no tokens and the call cost nothing. Only input is read, so another
+// field the gateway would refuse does not make a native call free.
 func estimateEmbedInput(body []byte) int64 {
-	if text := embedText(body); text != "" {
-		return estimateTokens(text)
-	}
 	var w struct {
 		Input json.RawMessage `json:"input"`
 	}
 	if json.Unmarshal(body, &w) != nil {
 		return 0
+	}
+	if text := embedText(w.Input); text != "" {
+		return estimateTokens(text)
 	}
 	var ids []int
 	if json.Unmarshal(w.Input, &ids) == nil {
@@ -121,10 +122,14 @@ func estimateEmbedInput(body []byte) int64 {
 	return n
 }
 
-func embedText(body []byte) string {
-	req, err := openai.ParseEmbedRequest(body)
-	if err != nil {
+func embedText(input json.RawMessage) string {
+	var one string
+	if json.Unmarshal(input, &one) == nil {
+		return one
+	}
+	var many []string
+	if json.Unmarshal(input, &many) != nil {
 		return ""
 	}
-	return strings.Join(req.Input, "")
+	return strings.Join(many, "")
 }

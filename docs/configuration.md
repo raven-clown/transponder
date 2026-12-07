@@ -129,7 +129,7 @@ routes:
 
 [docs/self-hosting.md](self-hosting.md) walks through tiers, caps, the queue, health checks and params for a pool of your own servers.
 
-Routes are tried in order and the first whose `match` fits the requested model wins. A route's targets are tried in order until one answers. A file whose route can never match, because an earlier route has the same `match`, is `*`, or is a pattern that matches its model name (`gpt-*` before `gpt-4o`), does not load, so give each set of callers its own model name, put a model name before a pattern that matches it, and put `*` last.
+Routes are tried in order and the first whose `match` fits the requested model wins. A route's targets are tried in order until one answers. A file whose route can never match, because an earlier route has the same `match`, is `*`, or is a pattern that matches its model name (`gpt-*` before `gpt-4o`), does not load, so give each set of callers its own model name, put a model name before a pattern that matches it, and put `*` last. `GET /v1/models` follows the same rule: a model is listed only for callers the first route matching its name lets in, so a route shadowed by an earlier pattern route the caller cannot use is not listed.
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
@@ -201,7 +201,7 @@ routes:
 - A field is found in any case (`Max_Tokens` too), as servers written in Go read JSON, and other spellings are dropped when it is changed. A `null` counts as not sent, unless another spelling holds a value.
 - A number sent as text, such as `"1.8"`, is bounded like the number, since some servers read it as one. Any other value that is not a number, or not text for `reasoning_effort`, is set to `max`, else `default`, else `min`.
 - A caller's `max_tokens` below 1, or `top_k` of 0 or less, is set to `max` when the route has one, since Ollama, llama.cpp and vLLM read those as no limit. A profile's `llm.max_output_tokens` does the same for the output limit.
-- On Messages with extended thinking on, the `temperature`, `top_p` and `top_k` defaults are not added, since Anthropic refuses them next to thinking. Values the caller sent are still bounded.
+- On Messages with extended thinking on, the `temperature`, `top_p` and `top_k` defaults are not added, since Anthropic refuses them next to thinking. Values the caller sent are still bounded, except that a `top_p` of 0.95 or more is never lowered under 0.95, the least Anthropic takes next to thinking. A `top_p` the caller sent under 0.95 is bounded like any other value, and is never raised to 0.95.
 - On Messages, a `max_tokens` lowered under the extended thinking budget lowers the budget to fit, as Anthropic asks. When that leaves less than Anthropic's minimum budget of 1024 tokens, the `thinking` block is removed and the call runs without extended thinking.
 - `reasoning_effort` does not bound Anthropic's extended thinking, which Messages sets as a token budget. Bound that per caller with a profile's `llm.max_reasoning_tokens`.
 - Calls to a target that speaks another API get the edited values through the translation. `top_k` and `reasoning_effort` have no translation yet, so they reach only targets of the caller's own API. `temperature` and `top_p` are not sent on a call translated for an Anthropic target, since current Claude models refuse them; they reach Anthropic only from a Messages caller.

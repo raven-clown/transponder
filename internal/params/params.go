@@ -33,6 +33,9 @@ const (
 	ReasoningEffort = "reasoning_effort"
 )
 
+// anthropicThinkingTopP is the least top_p Anthropic takes next to extended thinking.
+const anthropicThinkingTopP = 0.95
+
 // Fields lists the names Config takes.
 var Fields = []string{MaxTokens, ReasoningEffort, Temperature, TopK, TopP}
 
@@ -51,6 +54,8 @@ type number struct {
 	// count is set for max_tokens and top_k, which Ollama, llama.cpp and vLLM read as no
 	// limit at all when below one.
 	count bool
+	// floor, when set, is the least a bound may leave a value it lowered.
+	floor *float64
 }
 
 type effort struct {
@@ -196,10 +201,14 @@ func (p *Policy) Apply(body []byte, endpoint string) ([]byte, []string) {
 	// Anthropic refuses temperature, top_k and most top_p values next to extended thinking, so
 	// those defaults are not added there. What the caller sent is still bounded.
 	samplingDefaults := endpoint != "messages" || !thinking(m)
+	topP := p.topP
+	if endpoint == "messages" && thinking(m) {
+		topP = topP.withFloor(anthropicThinkingTopP)
+	}
 	var changed []string
 	changed = p.maxTokens.apply(m, tokenFields, true, changed)
 	changed = p.temperature.apply(m, []string{Temperature}, samplingDefaults, changed)
-	changed = p.topP.apply(m, []string{TopP}, samplingDefaults, changed)
+	changed = topP.apply(m, []string{TopP}, samplingDefaults, changed)
 	changed = topK.apply(m, []string{TopK}, samplingDefaults, changed)
 	if effortField == "reasoning.effort" {
 		changed = p.effort.applyNested(m, changed)
@@ -334,6 +343,27 @@ func (n *number) fallback() (float64, bool) {
 }
 
 func (n *number) bound(f float64) float64 {
+	b := n.clamp(f)
+	// Only a value that started at the floor or above is held there, so a caller who sent less
+	// is never given more than they asked for.
+	if n.floor != nil && f >= *n.floor && b < *n.floor {
+		return *n.floor
+	}
+	return b
+}
+
+// withFloor returns a copy of n that never lowers a value from floor or above to under it, or
+// n when nil.
+func (n *number) withFloor(floor float64) *number {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	c.floor = &floor
+	return &c
+}
+
+func (n *number) clamp(f float64) float64 {
 	if n.count && f < 1 && n.hi != nil {
 		return *n.hi
 	}
