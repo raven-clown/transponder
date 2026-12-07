@@ -344,13 +344,16 @@ func (n *number) fallback() (float64, bool) {
 
 func (n *number) bound(f float64) float64 {
 	b := n.clamp(f)
-	if b < f && n.floor != nil && b < *n.floor {
+	// Only a value that started at the floor or above is held there, so a caller who sent less
+	// is never given more than they asked for.
+	if n.floor != nil && f >= *n.floor && b < *n.floor {
 		return *n.floor
 	}
 	return b
 }
 
-// withFloor returns a copy of n whose bounds never leave a value under floor, or n when nil.
+// withFloor returns a copy of n that never lowers a value from floor or above to under it, or
+// n when nil.
 func (n *number) withFloor(floor float64) *number {
 	if n == nil {
 		return nil

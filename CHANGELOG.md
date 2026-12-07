@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- On Messages with extended thinking on, a `top_p` that a route's bound lowered is raised to 0.95, the least Anthropic takes next to thinking, so a caller's `top_p: 1` on a route with `top_p: {max: 0.9}` no longer gets a 400 (#305).
+- On Messages with extended thinking on, a route's bound no longer lowers a `top_p` of 0.95 or more under 0.95, the least Anthropic takes next to thinking, so a caller's `top_p: 1` on a route with `top_p: {max: 0.9}` no longer gets a 400 (#305).
 
 ## [0.4.0] - 2026-12-06
 

@@ -169,6 +169,8 @@ func TestApply(t *testing.T) {
 			map[string]any{"top_p": 0.9}, []string{"top_p"}},
 		{"thinking keeps a caller top_p under the floor", params.Config{"top_p": {Max: 0.9}}, "messages", `{"model":"m","top_p":0.5,"thinking":{"type":"enabled","budget_tokens":2000}}`,
 			map[string]any{"top_p": 0.5}, nil},
+		{"thinking does not raise a caller top_p under the floor that the bound lowered", params.Config{"top_p": {Max: 0.9}}, "messages", `{"model":"m","top_p":0.92,"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			map[string]any{"top_p": 0.9}, []string{"top_p"}},
 		{"thinking leaves a top_p a min raised as the min", params.Config{"top_p": {Min: 0.3}}, "messages", `{"model":"m","top_p":0.1,"thinking":{"type":"enabled","budget_tokens":2000}}`,
 			map[string]any{"top_p": 0.3}, []string{"top_p"}},
 		{"disabled thinking takes the defaults", route, "messages", `{"model":"m","max_tokens":10,"Thinking":{"type":"disabled"}}`,
