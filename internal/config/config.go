@@ -384,6 +384,30 @@ func checkConcurrency(r Route) error {
 	return nil
 }
 
+// QueueTimeoutWarnings returns one warning for each route whose queue_timeout can never take
+// effect: a call waits for a slot only when a target it has left is full, and only a target
+// with max_concurrency can be full. A route that sets the timeout with no capped target loads
+// and serves its calls, and never queues, so this names it instead of refusing the config.
+func QueueTimeoutWarnings(routes []Route) []string {
+	var out []string
+	for _, r := range routes {
+		if r.QueueTimeout <= 0 {
+			continue
+		}
+		capped := false
+		for _, t := range r.Targets {
+			if t.MaxConcurrency > 0 {
+				capped = true
+				break
+			}
+		}
+		if !capped {
+			out = append(out, fmt.Sprintf("route %q sets queue_timeout %s but no target has max_concurrency, so its calls never wait for a slot", r.Match, r.QueueTimeout))
+		}
+	}
+	return out
+}
+
 // checkSharedCaps refuses two caps for one provider and model: the slots are counted per
 // provider and upstream model, so routes that disagree on the cap would block each other's
 // calls. A target that names its model reaches that model on every call. One that keeps the

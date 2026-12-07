@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- A route that sets `queue_timeout` with no target that has `max_concurrency` now says so: start and every reload log one warning naming the route, and `--config-test` prints the same warning to stderr and still exits 0. The route loads and serves its calls as before, but only a capped target can be full, so its `queue_timeout` never took effect. Routes written through the admin API are checked on the same load (#318).
+
 ### Fixed
 
 - A provider `api_key` set through `/admin/v1/providers` shows its last four characters only when it is 12 characters or more, the same rule as header values, so a short key is no longer mostly shown to viewers and in audit diffs. A key stored before this keeps its old `last4` until it is set again (#304).

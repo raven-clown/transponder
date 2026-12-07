@@ -106,6 +106,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "transponder: %v\n", err)
 			return 1
 		}
+		for _, w := range config.QueueTimeoutWarnings(cfg.Routes) {
+			_, _ = fmt.Fprintf(stderr, "transponder: %s\n", w)
+		}
 		_, _ = fmt.Fprintln(stdout, "transponder: config ok")
 		return 0
 	}
@@ -373,6 +376,7 @@ func loadStored(ctx context.Context, cfg *config.Bootstrap, db admin.RuntimeStor
 		return live{}, err
 	}
 	warnUnusable(logger, rc)
+	warnQueueTimeout(logger, rc.Routes)
 	return loadLive(rc, client, limiters)
 }
 
@@ -383,6 +387,14 @@ func warnUnusable(logger *slog.Logger, rc *config.Bootstrap) {
 		if p.Unusable != nil {
 			logger.Warn("provider is unusable, every call to it fails", "provider", p.Name, "err", p.Unusable)
 		}
+	}
+}
+
+// warnQueueTimeout logs each route whose queue_timeout does nothing, since no target of the
+// route is capped, so an operator who set the key has a sign that it never takes effect.
+func warnQueueTimeout(logger *slog.Logger, routes []config.Route) {
+	for _, w := range config.QueueTimeoutWarnings(routes) {
+		logger.Warn(w)
 	}
 }
 
