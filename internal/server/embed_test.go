@@ -1,8 +1,11 @@
 package server_test
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"testing"
@@ -67,6 +70,7 @@ func TestEmbeddingsEstimateWithoutUsage(t *testing.T) {
 		{name: "list of strings", body: `{"model":"embed","input":["hello","world"]}`},
 		{name: "list of ids", body: `{"model":"embed","input":[1,2,3]}`, ids: 3},
 		{name: "list of lists", body: `{"model":"embed","input":[[1,2],[3]]}`, ids: 3},
+		{name: "encoding_format the gateway would refuse", body: `{"model":"embed","input":"hello","encoding_format":"hex"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -131,6 +135,7 @@ func TestEmbeddingsErrors(t *testing.T) {
 		{name: "unauthenticated", routes: only, noAuth: true, body: `{"model":"e","input":"x"}`, status: 401, code: "invalid_api_key"},
 		{name: "missing input", routes: only, body: `{"model":"e"}`, status: 400, code: "missing_field"},
 		{name: "bad json", routes: only, body: `{`, status: 400, code: "invalid_json"},
+		{name: "bad encoding_format", routes: only, body: `{"model":"e","input":"x","encoding_format":"hex"}`, status: 400, code: "invalid_value"},
 		{name: "no route", routes: only, body: `{"model":"other","input":"x"}`, status: 404, code: "model_not_found"},
 		{name: "upstream 500", routes: []router.Route{openaiRoute("*", "", statusUpstream(t, 500, "oops"))}, body: `{"model":"e","input":"x"}`, status: 502, code: "upstream_error", records: 1},
 	}
@@ -165,6 +170,35 @@ func TestUpstreamBodyTooLarge(t *testing.T) {
 		}
 		if res.status != http.StatusBadGateway || errorCode(t, res) != "upstream_too_large" {
 			t.Fatalf("%s: status %d: %s", path, res.status, res.body)
+		}
+	}
+}
+
+// A caller that asks for base64 gets the vector a Gemini target sent, packed as little-endian
+// float32 values, not a list of floats.
+func TestEmbeddingsBase64OnTranslatedCall(t *testing.T) {
+	want := []float32{0.5, -1.25, 3}
+	gm := countedUpstream(t, status(200, `{"embeddings":[{"values":[0.5,-1.25,3]}]}`))
+	e := setupRoutes(t, route("*", gmTarget(gm)))
+	res := e.embed(t, e.auth(), `{"model":"e","input":"x","encoding_format":"base64"}`)
+	if res.status != http.StatusOK {
+		t.Fatalf("status %d: %s", res.status, res.body)
+	}
+	var body struct {
+		Data []struct {
+			Embedding string `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(res.body, &body); err != nil || len(body.Data) != 1 {
+		t.Fatalf("body %s: %v", res.body, err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(body.Data[0].Embedding)
+	if err != nil || len(raw) != 4*len(want) {
+		t.Fatalf("embedding %q does not decode to %d floats: %v", body.Data[0].Embedding, len(want), err)
+	}
+	for i, f := range want {
+		if got := math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:])); got != f {
+			t.Fatalf("value %d = %v, want %v", i, got, f)
 		}
 	}
 }
