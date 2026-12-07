@@ -70,6 +70,7 @@ func TestEmbeddingsEstimateWithoutUsage(t *testing.T) {
 		{name: "list of strings", body: `{"model":"embed","input":["hello","world"]}`},
 		{name: "list of ids", body: `{"model":"embed","input":[1,2,3]}`, ids: 3},
 		{name: "list of lists", body: `{"model":"embed","input":[[1,2],[3]]}`, ids: 3},
+		{name: "encoding_format the gateway would refuse", body: `{"model":"embed","input":"hello","encoding_format":"hex"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
