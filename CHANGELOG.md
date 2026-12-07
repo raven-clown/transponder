@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
 ### Changed
 
 - A route that sets `queue_timeout` with no target that has `max_concurrency` now says so: start and every reload log one warning naming the route, and `--config-test` prints the same warning to stderr and still exits 0. The route loads and serves its calls as before, but only a capped target can be full, so its `queue_timeout` never took effect. Routes written through the admin API are checked on the same load (#318).
@@ -328,7 +330,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A built-in price table for OpenAI models, so `X-Usage-Cost-USD` and the usage records carry real cost. Unpriced models are served at zero cost and logged as `unpriced`.
 - Usage headers on error responses too, at zero.
 
-[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/raven-clown/transponder/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/raven-clown/transponder/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/raven-clown/transponder/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/raven-clown/transponder/compare/v0.3.2...v0.3.3
