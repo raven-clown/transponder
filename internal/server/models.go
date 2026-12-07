@@ -46,7 +46,7 @@ func (g *gateway) model(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("model")
 	if !slices.Contains(c.router.ModelsFor(c.id), name) {
-		c.fail(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "model", "no route serves model "+name)
+		c.fail(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "model", "model "+name+" is not in your model list")
 		return
 	}
 	body, err := json.Marshal(wireModel{ID: name, Object: "model", OwnedBy: "transponder"})

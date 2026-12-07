@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/raven-clown/transponder/internal/provider/echo"
@@ -87,7 +88,7 @@ func TestRetrieveModel(t *testing.T) {
 				if res.header.Get("Content-Type") != "application/json" || string(res.body) != tt.want {
 					t.Fatalf("headers %v, body %s", res.header, res.body)
 				}
-			} else if code := errorCode(t, res); code != tt.want {
+			} else if code := errorCode(t, res); code != tt.want || !strings.Contains(string(res.body), "model "+tt.model+" is not in your model list") {
 				t.Fatalf("code %q: %s", code, res.body)
 			}
 		})
