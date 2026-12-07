@@ -176,7 +176,7 @@ func toKeyRow(k store.APIKey) keyRow {
 }
 
 // keysSetDisabled runs transponder keys disable or enable.
-func keysSetDisabled(verb string, args []string, stdout, stderr io.Writer) int {
+func keysSetDisabled(verb string, args []string, _ io.Writer, stderr io.Writer) int {
 	fs := flag.NewFlagSet("transponder keys "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "", "path to the YAML config file")
@@ -193,13 +193,9 @@ func keysSetDisabled(verb string, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "transponder: %v\n", err)
 		return 1
 	}
-	noAdmin, err := setKeyDisabled(context.Background(), cfg, *name, verb == "disable", time.Now)
-	if err != nil {
+	if err := setKeyDisabled(context.Background(), cfg, *name, verb == "disable", time.Now, stderr); err != nil {
 		_, _ = fmt.Fprintf(stderr, "transponder: keys %s: %v\n", verb, err)
 		return 1
-	}
-	if noAdmin {
-		_, _ = fmt.Fprintln(stderr, "transponder: warning: no usable admin key is left; make one with transponder keys create --name NAME --role admin, or sign in through an OIDC admin mapping")
 	}
 	return 0
 }
@@ -225,29 +221,33 @@ func listKeys(ctx context.Context, cfg *config.Bootstrap) ([]store.APIKey, error
 	return db.ListKeys(ctx, store.DefaultOrg)
 }
 
-// setKeyDisabled switches the key name off or on in the configured store. It reports whether no
-// usable admin key is left afterwards.
-func setKeyDisabled(ctx context.Context, cfg *config.Bootstrap, name string, disabled bool, now func() time.Time) (bool, error) {
+// setKeyDisabled switches the key name off or on in the configured store. Once the change is
+// written, a failed admin check or a missing admin key only warns on stderr: the write stands.
+func setKeyDisabled(ctx context.Context, cfg *config.Bootstrap, name string, disabled bool, now func() time.Time, stderr io.Writer) error {
 	if !admin.ValidKeyName(name) {
-		return false, fmt.Errorf("--name %q: a name is 1 to 64 letters, digits, dots, dashes or underscores", name)
+		return fmt.Errorf("--name %q: a name is 1 to 64 letters, digits, dots, dashes or underscores", name)
 	}
 	db, err := openExisting(ctx, cfg.Store)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = db.Close() }()
 	at := now()
 	if _, err := admin.SetKeyDisabled(ctx, db, store.DefaultOrg, name, disabled, at, cliActor); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return false, fmt.Errorf("no key named %q", name)
+			return fmt.Errorf("no key named %q", name)
 		}
-		return false, err
+		return err
 	}
 	has, err := db.HasAdminKey(ctx, store.DefaultOrg, at)
 	if err != nil {
-		return false, fmt.Errorf("checking for an admin key: %w", err)
+		_, _ = fmt.Fprintf(stderr, "transponder: warning: key updated, could not check for remaining admin keys: %v\n", err)
+		return nil
 	}
-	return !has, nil
+	if !has {
+		_, _ = fmt.Fprintln(stderr, "transponder: warning: no usable admin key is left; make one with transponder keys create --name NAME --role admin, or sign in through an OIDC admin mapping")
+	}
+	return nil
 }
 
 // createKey makes a key in the configured store and returns its secret.
