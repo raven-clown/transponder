@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `GET /admin/v1/usage` with only a `from` that is not before now answers 400 naming `from`, "from must be before now when to is not given", instead of naming `to`, which the caller never sent (#306).
 - `GET /v1/models` lists a model only when the first route matching its name is one the caller may use, so the list agrees with what a call does. A model after a pattern route the caller is refused by no longer shows up as callable (#315).
 - `transponder_queue_wait_seconds{route}` counts every wait for a slot, including one that ends with no slot: 429 `upstream_busy` at `queue_timeout`, the request deadline, or a caller who leaves. Before, only waits that got a slot were counted, so under overload the histogram looked better than the pool was (#303).
+- On Messages with extended thinking on, a route's bound no longer lowers a `top_p` of 0.95 or more under 0.95, the least Anthropic takes next to thinking, so a caller's `top_p: 1` on a route with `top_p: {max: 0.9}` no longer gets a 400 (#305).
 
 ## [0.4.0] - 2026-12-06
 
