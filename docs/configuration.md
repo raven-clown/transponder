@@ -129,7 +129,7 @@ routes:
 
 [docs/self-hosting.md](self-hosting.md) walks through tiers, caps, the queue, health checks and params for a pool of your own servers.
 
-Routes are tried in order and the first whose `match` fits the requested model wins. A route's targets are tried in order until one answers. A file whose route can never match, because an earlier route has the same `match`, is `*`, or is a pattern that matches its model name (`gpt-*` before `gpt-4o`), does not load, so give each set of callers its own model name, put a model name before a pattern that matches it, and put `*` last.
+Routes are tried in order and the first whose `match` fits the requested model wins. A route's targets are tried in order until one answers. A file whose route can never match, because an earlier route has the same `match`, is `*`, or is a pattern that matches its model name (`gpt-*` before `gpt-4o`), does not load, so give each set of callers its own model name, put a model name before a pattern that matches it, and put `*` last. `GET /v1/models` follows the same rule: a model is listed only for callers the first route matching its name lets in, so a route shadowed by an earlier pattern route the caller cannot use is not listed.
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|

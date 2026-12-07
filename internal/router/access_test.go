@@ -151,3 +151,31 @@ func TestModelsFor(t *testing.T) {
 		t.Fatalf("Models = %v", got)
 	}
 }
+
+func TestModelsForShadowed(t *testing.T) {
+	ml, err := ParseAccess([]string{"team:ml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := echo.New("e")
+	// The exact route comes after a pattern that matches its name, so a call goes to the
+	// pattern route and the exact one must not be listed for callers that pattern refuses.
+	r := New([]Route{
+		{Match: "gpt-*", Access: ml, Targets: []Target{{Provider: e, Type: "echo"}}},
+		{Match: "gpt-4o-mini", Targets: []Target{{Provider: e, Type: "echo"}}},
+	})
+	tests := map[string]struct {
+		id   auth.Identity
+		want []string
+	}{
+		"outside ml": {auth.Identity{User: "bob", Role: auth.RoleMember}, []string{}},
+		"inside ml":  {auth.Identity{User: "alice", Teams: []string{"ml"}, Role: auth.RoleMember}, []string{"gpt-4o-mini"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := r.ModelsFor(tt.id); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ModelsFor = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
