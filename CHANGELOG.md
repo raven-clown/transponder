@@ -10,6 +10,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `/v1/embeddings` honors `encoding_format: "base64"` on calls translated to Gemini and other non-OpenAI targets: each `embedding` is a base64 string of little-endian float32 values, as OpenAI sends it, instead of a list of floats that the OpenAI SDK decodes as base64. `"float"` or no field gives lists as before, and any other value is refused with 400 `invalid_value` on `encoding_format` (#322).
 - `GET /admin/v1/usage` with only a `from` that is not before now answers 400 naming `from`, "from must be before now when to is not given", instead of naming `to`, which the caller never sent (#306).
 - `GET /v1/models` lists a model only when the first route matching its name is one the caller may use, so the list agrees with what a call does. A model after a pattern route the caller is refused by no longer shows up as callable (#315).
+- `transponder_queue_wait_seconds{route}` counts every wait for a slot, including one that ends with no slot: 429 `upstream_busy` at `queue_timeout`, the request deadline, or a caller who leaves. Before, only waits that got a slot were counted, so under overload the histogram looked better than the pool was (#303).
 
 ## [0.4.0] - 2026-12-06
 
