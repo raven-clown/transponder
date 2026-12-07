@@ -627,9 +627,20 @@ func (r *Router) ModelsFor(id auth.Identity) []string {
 
 func (r *Router) models(permits func(Access) bool) []string {
 	seen := map[string]bool{}
-	for _, rt := range r.routes {
-		if !strings.ContainsAny(rt.Match, "*?") && permits(rt.Access) {
-			seen[rt.Match] = true
+	for i, rt := range r.routes {
+		if r.wild[i] {
+			continue
+		}
+		// A call goes to the first route that matches the name, so that route decides who
+		// may see the name, as it does for a call.
+		for j, first := range r.routes {
+			if len(first.Targets) == 0 || !r.globs[j].MatchString(rt.Match) {
+				continue
+			}
+			if permits(first.Access) {
+				seen[rt.Match] = true
+			}
+			break
 		}
 	}
 	out := make([]string, 0, len(seen))

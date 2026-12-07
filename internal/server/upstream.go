@@ -352,6 +352,7 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 		m.Queued(route, 1)
 		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
 		m.Queued(route, -1)
+		m.QueueWait(route, g.d.Now().Sub(began))
 		if err != nil {
 			if !errors.Is(err, router.ErrBusy) && c.r.Context().Err() == nil {
 				s.slotErr = err
@@ -359,7 +360,6 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 			}
 			return false, true
 		}
-		m.QueueWait(route, g.d.Now().Sub(began))
 		k := slices.IndexFunc(full, func(f router.Resolved) bool { return f.Provider == t.Provider && f.Model == t.Model })
 		i := fullAt[k]
 		full, fullAt = slices.Delete(full, k, k+1), slices.Delete(fullAt, k, k+1)

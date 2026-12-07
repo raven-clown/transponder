@@ -344,7 +344,7 @@ The [demo](../demo/README.md) runs this setup with Docker Compose: `docker-compo
 | `transponder_upstream_inflight{provider,model}` | Calls running on each target on this replica |
 | `transponder_upstream_up{provider}` | 1 while a probed provider passes its health checks, 0 once it is down |
 | `transponder_queued_requests{route}` | Calls waiting for a slot |
-| `transponder_queue_wait_seconds{route}` | How long calls waited before a target took them |
+| `transponder_queue_wait_seconds{route}` | How long calls waited for a slot, including waits that ended without one |
 | `transponder_fallbacks_total{reason="busy"}` | Calls that moved on because a target was full |
 | `transponder_limited_total{reason="upstream_busy"}` | Calls that got 429 because every target stayed full |
 
