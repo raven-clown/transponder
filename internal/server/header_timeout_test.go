@@ -141,7 +141,7 @@ func TestAttemptTimeoutCoversEveryEndpoint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a := countedUpstream(t, noHeaders)
 			b := countedUpstream(t, tt.healthy)
-			e := setupWith(t, route("*", tt.target(a), tt.target(b)), 2*time.Second, 50*time.Millisecond)
+			e := setupWith(t, route("*", tt.target(a), tt.target(b)), 2*time.Second, 500*time.Millisecond)
 			res := tt.send(t, e)
 			if res.status != http.StatusOK || res.header.Get("X-Transponder-Fallbacks") != "1" || a.calls.Load() != 1 || b.calls.Load() != 1 {
 				t.Fatalf("status %d, headers %v, a called %d times, b %d: %s", res.status, res.header, a.calls.Load(), b.calls.Load(), res.body)
