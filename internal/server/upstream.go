@@ -191,6 +191,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 			s.left = append(s.left, leave{i, "busy"})
 			continue
 		}
+		s.last = i == len(c.plan.Targets)-1 && len(full) == 0
 		answered, stop := g.tryOn(c, &s, i, t, attempt, release)
 		if answered {
 			return
@@ -275,6 +276,7 @@ type leave struct {
 // tried.
 func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt func() error, release func()) (answered, stop bool) {
 	ctx := c.r.Context()
+	c.hasFallback = !s.last
 	g.use(c, t, s.fallbacksAt(i))
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)

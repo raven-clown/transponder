@@ -74,13 +74,9 @@ func (g *gateway) embedCanonical(c *call) error {
 		return badInput(err)
 	}
 	req.Model = c.resolved.Model
-<<<<<<< HEAD
-	resp, err := c.resolved.Provider.Embed(upstreamContext(c), &req.EmbedRequest)
-=======
 	ctx, fail, done := g.headerAttempt(c)
 	defer done()
-	resp, err := c.resolved.Provider.Embed(ctx, req)
->>>>>>> ed14c17 (fix(server): bound non-streamed attempts by the attempt timeout until he)
+	resp, err := c.resolved.Provider.Embed(ctx, &req.EmbedRequest)
 	if err != nil {
 		return failed(fail(err), false)
 	}

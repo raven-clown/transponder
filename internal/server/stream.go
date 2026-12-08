@@ -197,8 +197,8 @@ func startEvent(ev schema.Event) bool { return ev.Type == schema.EventStart }
 
 // attempt returns a context that is cancelled when the first event from the call's target
 // takes longer than its attempt timeout. started stops the clock and reports whether the
-// event came in time. Calls that are not streamed have no attempt clock, since their headers
-// arrive only once the whole answer is ready; the request timeout bounds them.
+// event came in time. For non-streamed calls, headerAttempt bounds response headers only
+// when another target remains; the request timeout bounds the last target.
 func (g *gateway) attempt(ctx context.Context, c *call) (actx context.Context, started func() bool, cancel context.CancelFunc) {
 	actx, cancel = context.WithCancel(ctx)
 	limit := c.resolved.AttemptTimeout
@@ -212,11 +212,14 @@ func (g *gateway) attempt(ctx context.Context, c *call) (actx context.Context, s
 	return actx, timer.Stop, cancel
 }
 
-// headerAttempt bounds a non-streamed attempt's wait for the provider's response headers by the
-// attempt timeout. The clock stops at the first byte of the response, so the body is bound only
-// by the request timeout. fail turns the error of an attempt the clock cut into errAttemptTimeout.
+// headerAttempt bounds a non-streamed attempt's wait for response headers by the attempt timeout
+// when another target remains. The last target runs until the request timeout. The clock stops
+// at the first response byte, so the body is bound only by the request timeout.
 func (g *gateway) headerAttempt(c *call) (ctx context.Context, fail func(error) error, done func()) {
 	ctx, cancel := context.WithCancel(upstreamContext(c))
+	if !c.hasFallback {
+		return ctx, func(err error) error { return err }, cancel
+	}
 	limit := c.resolved.AttemptTimeout
 	if limit <= 0 {
 		limit = g.d.AttemptTimeout

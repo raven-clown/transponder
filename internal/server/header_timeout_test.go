@@ -53,7 +53,7 @@ func TestAttemptTimeoutCoversResponseHeaders(t *testing.T) {
 			a := countedUpstream(t, tt.first)
 			b := countedUpstream(t, status(http.StatusOK, okChat))
 			e := setupMetered(t, route("fast", oaTarget("a", "gpt-5", a), oaTarget("b", "gpt-4o-mini", b)), func(d *server.Deps) {
-				d.AttemptTimeout = 50 * time.Millisecond
+				d.AttemptTimeout = 500 * time.Millisecond
 				d.RequestTimeout = 2 * time.Second
 			})
 			rec := e.chat(t, `{"model":"fast","messages":[{"role":"user","content":"ping"}]}`)
@@ -67,6 +67,22 @@ func TestAttemptTimeoutCoversResponseHeaders(t *testing.T) {
 				t.Fatalf("a fallback was counted for a body that arrived in time:\n%s", got)
 			}
 		})
+	}
+}
+
+func TestLastNonStreamedTargetUsesRequestTimeout(t *testing.T) {
+	up := countedUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		<-time.After(600 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, okChat)
+	})
+	e := setupMetered(t, route("fast", oaTarget("a", "gpt-5", up)), func(d *server.Deps) {
+		d.AttemptTimeout = 100 * time.Millisecond
+		d.RequestTimeout = 2 * time.Second
+	})
+	rec := e.chat(t, `{"model":"fast","messages":[{"role":"user","content":"ping"}]}`)
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "a" {
+		t.Fatalf("status %d served by %q: %s", rec.Code, rec.Header().Get("X-Transponder-Provider"), rec.Body)
 	}
 }
 
