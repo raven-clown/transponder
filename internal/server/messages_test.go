@@ -329,6 +329,8 @@ func TestCountTokensWithoutAnthropicTarget(t *testing.T) {
 		t.Fatalf("invalid body: status %d: %s", res.status, res.body)
 	}
 	for _, invalid := range []string{
+		`{"model":"m","messages":"nope"}`,
+		`{"model":"m","messages":{"role":"user"}}`,
 		`{"model":"m","messages":[]}`,
 		`{"model":"m","messages":["not an object"]}`,
 		`{"model":"m","messages":[null]}`,

@@ -5,7 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 ### Added
 
-- `POST /v1/messages/count_tokens` on a route with no Anthropic target answers 200 `{"input_tokens": N}` from a local estimate of the request, marked `X-Transponder-Estimated: true`, instead of 404. Claude Code can size its context against a self-hosted, OpenAI or Gemini route. The estimate counts documents once instead of treating base64 data as tokens, and is not an upper bound (#320).
+- `POST /v1/messages/count_tokens` on a route with no Anthropic target answers 200 `{"input_tokens": N}` from a local estimate of the request, marked `X-Transponder-Estimated: true`, instead of 404. Claude Code can size its context against a self-hosted, OpenAI or Gemini route. The estimate counts documents once instead of treating base64 data as tokens. It is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code (#320).
 
 ## [0.4.1] - 2026-12-07
 

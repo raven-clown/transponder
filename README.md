@@ -449,7 +449,7 @@ settings:
 - A call that is not streamed has no timeout of its own per target, so a target that hangs holds it until `request_timeout`. Streams move on after `attempt_timeout`, which a provider can set for itself with `providers[].attempt_timeout`, such as a longer one for a local model that is slow to load.
 - `X-Transponder-Provider`, `X-Transponder-Model` and `X-Transponder-Fallbacks` say which target answered and how many times the call moved from one target to another before it, the moves `transponder_fallbacks_total` counts. A call waiting for a full target can go back to an earlier one, so the count can be higher than the answering target's place in the route. The usage record has the same.
 - With limits on, a call reserves the price of the route's dearest target and settles at what the answering target cost.
-- `POST /v1/messages/count_tokens` goes to the first Anthropic target of the route. A route with none answers `{"input_tokens": N}` from a local estimate, with `X-Transponder-Estimated: true`; each image and document counts as 1000 tokens. This is an estimate, not an upper bound.
+- `POST /v1/messages/count_tokens` goes to the first Anthropic target of the route. A route with none answers `{"input_tokens": N}` from a local estimate, with `X-Transponder-Estimated: true`; each image and document counts as 1000 tokens. This is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code.
 
 </details>
 
