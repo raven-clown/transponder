@@ -108,7 +108,7 @@ Each item of `providers` is one backend. The [provider table](../README.md#provi
 
 Calls to a provider follow a redirect only to the same host and port (a port left out counts as the scheme's default, and `http` on 80 may move to `https` on 443), and never from `https` to `http`, so neither `api_key` nor `headers` reaches another server. A redirect elsewhere fails that attempt like an unreachable provider, and the route moves on to its next target.
 
-A probe passes on any answer below 500, so an API that refuses a probe without a key is still up. Two failed probes in a row (no answer, a timeout or a 5xx) mark the provider down, and its targets go last in every route until one probe passes. A provider starts up, so a gateway that starts before its servers does not refuse the first calls. `transponder_upstream_up{provider}` is 1 or 0 for each probed provider, and `GET /admin/v1/status` shows the last probe in `upstreams`.
+A probe passes on any answer below 500, so an API that refuses a probe without a key is still up. `down_after` failed probes in a row (no answer, a timeout or a 5xx) mark the provider down; `up_after` passed probes in a row mark it up again. Its targets go last in every route while it is down. A provider starts up, so a gateway that starts before its servers does not refuse the first calls. `transponder_upstream_up{provider}` is 1 or 0 for each probed provider, and `GET /admin/v1/status` shows the last probe in `upstreams`.
 
 ```yaml
 providers:
