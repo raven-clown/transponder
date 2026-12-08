@@ -18,10 +18,20 @@ import (
 // It reads the body once and counts as it goes, so a large body is neither decoded into a tree
 // nor copied.
 func estimateInput(body []byte) int64 {
+	return estimateInputWithDocuments(body, false)
+}
+
+// estimateCountTokensInput uses one flat estimate per document because tokenization is
+// provider-specific and a document's encoded bytes do not represent its token count.
+func estimateCountTokensInput(body []byte) int64 {
+	return estimateInputWithDocuments(body, true)
+}
+
+func estimateInputWithDocuments(body []byte, documents bool) int64 {
 	if !json.Valid(body) {
 		return tokens.Estimate(string(body))
 	}
-	s := inputScanner{b: body}
+	s := inputScanner{b: body, countDocuments: documents}
 	s.space()
 	t := s.value(false).t
 	if s.badNumber {
@@ -65,8 +75,9 @@ type scanned struct {
 
 // inputScanner walks a body json.Valid has accepted, so it does not check the syntax again.
 type inputScanner struct {
-	b []byte
-	i int
+	b              []byte
+	i              int
+	countDocuments bool
 	// badNumber is set by a number too large for a float64.
 	badNumber bool
 }
@@ -223,6 +234,9 @@ func (s *inputScanner) object() scanned {
 		image = hasSource
 	}
 	if image {
+		v.t.sub(drop)
+		v.t.images++
+	} else if s.countDocuments && string(v.typ) == "document" {
 		v.t.sub(drop)
 		v.t.images++
 	}

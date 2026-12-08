@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -251,7 +252,7 @@ func (g *gateway) messagesStreamTranslated(c *call) error {
 }
 
 // countTokens forwards a token count to the route's Anthropic target. A route without one gets a
-// local estimate, marked with Transponder-Estimated, since the target's tokenizer is unknown.
+// local estimate, marked with X-Transponder-Estimated, since the target's tokenizer is unknown.
 // Counts are free and not recorded as usage.
 func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	c := g.beginWith(w, r, "messages.count_tokens", writeAnthropicError)
@@ -260,6 +261,10 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	peek, err := anthropic.PeekRequest(c.body)
 	if err != nil {
+		writeAnthropicRequestError(w, err)
+		return
+	}
+	if err := validateCountTokensMessages(c.body); err != nil {
 		writeAnthropicRequestError(w, err)
 		return
 	}
@@ -278,11 +283,13 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !native {
-		// The same estimate the usage records use: an image counts tokens.Image whatever its size.
-		w.Header().Set("Transponder-Estimated", "true")
+		// Documents use a flat estimate here to avoid counting their encoded bytes as tokens.
+		w.Header().Set("X-Transponder-Estimated", "true")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprintf(w, `{"input_tokens":%d}`, estimateInput(c.body))
+		_ = json.NewEncoder(w).Encode(struct {
+			InputTokens int64 `json:"input_tokens"`
+		}{InputTokens: estimateCountTokensInput(c.body)})
 		return
 	}
 	body, err := openai.RewriteRequest(c.body, c.resolved.Model, false)
@@ -313,4 +320,20 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(out) //nolint:gosec // the provider's JSON, served as application/json
+}
+
+func validateCountTokensMessages(body []byte) error {
+	var request struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil || len(request.Messages) == 0 {
+		return &anthropic.RequestError{Message: "messages: must be a non-empty array of objects"}
+	}
+	for _, raw := range request.Messages {
+		var message map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &message); err != nil || message == nil {
+			return &anthropic.RequestError{Message: "messages: must be a non-empty array of objects"}
+		}
+	}
+	return nil
 }
