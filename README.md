@@ -117,6 +117,8 @@ kubectl create secret generic transponder-admin --from-file=key="$key_file"
 
 The key goes through a file only the job can read, so it is never on a command line, where `set -x` would echo it into the job log and the process list would show it. `pipefail` and `test -s` stop the script before `kubectl` when the key could not be made, so no empty secret is left behind, and `tr` drops the line break the command ends its output with, so a pod that reads the secret as an environment variable gets the key alone.
 
+`transponder keys` also works when the admin API cannot be reached, for example after a key leaked or `last_admin` is blocking you. `transponder keys list --config <file>` shows each key's name, role, teams, disabled flag, expiry and last four characters, never the secret, and `transponder keys disable --config <file> --name <name>` switches one off, with `keys enable` to switch it back on. Each change is written to the audit log with actor `cli`. These commands skip the last-admin check, so they warn on stderr when no usable admin key is left.
+
 Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell

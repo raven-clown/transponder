@@ -19,6 +19,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `settings.attempt_timeout` and `providers[].attempt_timeout` now also bound non-streamed calls through the provider's response headers when another target remains, on chat, Messages, Responses and embeddings. A target that accepts the connection and never answers is skipped after the attempt timeout with fallback reason `timeout`, instead of holding the call until `request_timeout`. Once headers arrive, the body may take the rest of `request_timeout`; when no target remains, `request_timeout` bounds the whole attempt. Raise `attempt_timeout` on a slow fallback provider to give it more time (#310).
 
+### Added
+
+- `transponder keys list [--json]` prints each API key's name, role, teams, disabled flag, expiry and last four characters, never a secret. `transponder keys disable --name <name>` and `transponder keys enable --name <name>` switch a key off or on from the command line, with an audit record whose actor is `cli`, without the admin API. They skip the `last_admin` check and warn on stderr when no usable admin key is left (#312).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
