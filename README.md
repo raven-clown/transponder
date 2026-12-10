@@ -180,7 +180,7 @@ flowchart TB
 
 **Providers and APIs**
 - 21 provider types, plus any OpenAI-compatible server. [Providers](#providers)
-- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models` and `/v1/messages`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
+- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/models/{model}` and `/v1/messages`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
 - Claude Code through `/v1/messages`, unchanged for Anthropic and translated for other targets. [Claude Code](#use-it-with-your-tools)
 
 **Sign-in and roles**
@@ -606,7 +606,7 @@ routes:
 - `team:<name>` matches any of the caller's teams: the teams of a key, or the `teams_claim` of a token.
 - `role:<role>` lets in that role and the ones above it, so `role:viewer` also lets in admins.
 - Any one matching entry is enough. A caller outside the list gets 403 `route_forbidden`, and the message names the route. Nothing is recorded or charged. Anthropic-dialect callers get `permission_error` with the same code.
-- `GET /v1/models` lists only the routes the caller may use.
+- `GET /v1/models` lists only the routes the caller may use, and `GET /v1/models/{model}` answers one of them, for the SDKs' `models.retrieve`. Any other name is 404 `model_not_found`.
 - `--config-test` checks every entry.
 
 </details>

@@ -11,6 +11,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `/v1/embeddings` passes `dimensions` to Gemini targets as `outputDimensionality` on each request of the batch, so vectors come back at the size the caller asked for, scaled to unit length as OpenAI's are. A value that is not a positive integer gets 400 `invalid_request_error` with `param: dimensions` (#323).
 
+### Added
+
+- `GET /v1/models/{model}` answers one model in the same shape as an item of `/v1/models`, so the OpenAI SDKs' `models.retrieve` and tools that check a model before use work. A name the caller's `/v1/models` list does not have is 404 `model_not_found`, "model X is not in your model list": one only a pattern route such as `claude-*` serves, or one the caller may not use. Names with a `/`, such as `meta-llama/Llama-3.1-8B`, work (#316).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
