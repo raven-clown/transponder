@@ -19,14 +19,16 @@ import (
 	"github.com/raven-clown/transponder/internal/store"
 )
 
-const keysHelp = `usage: transponder keys create --name NAME [--config FILE] [--role admin|viewer|member] [--team TEAM]...
+const keysHelp = `usage: transponder keys create --name NAME [--config FILE] [--role admin|viewer|member] [--team TEAM]... [--expires-in DURATION | --expires-at TIME]
        transponder keys list [--config FILE] [--json]
        transponder keys disable --name NAME [--config FILE]
        transponder keys enable --name NAME [--config FILE]
 
 create makes an API key in the store the config names and prints its secret to stdout, and nothing
 else. The secret is shown only this once. --role defaults to member, and --team may be given
-more than once. list prints each key's name, role, teams, disabled flag, expiry and last four
+more than once. --expires-in takes a Go duration such as 720h and ends the key that long from
+now; --expires-at takes an RFC 3339 time. Give at most one. Without either the key does not
+expire. list prints each key's name, role, teams, disabled flag, expiry and last four
 characters, never a secret, one key per line, or a JSON array with --json. disable and enable
 switch a key off or on, skipping the last_admin check, and warn on stderr when no usable admin
 key is left. The audit log records each change as made by cli. With SQLite, the database must
@@ -76,6 +78,8 @@ func keysCreate(args []string, stdout, stderr io.Writer) int {
 	role := fs.String("role", string(auth.RoleMember), "admin, viewer or member")
 	var teams teamsFlag
 	fs.Var(&teams, "team", "a team the key belongs to; repeat it for more")
+	expiresIn := fs.String("expires-in", "", "how long the key lasts, as a Go duration such as 720h")
+	expiresAt := fs.String("expires-at", "", "the RFC 3339 time the key stops working")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -83,18 +87,48 @@ func keysCreate(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "transponder: keys create: unexpected argument %q\n%s", fs.Arg(0), keysHelp)
 		return 2
 	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	now := time.Now()
+	expires, err := expiryFlags(set["expires-in"], *expiresIn, set["expires-at"], *expiresAt, now)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "transponder: keys create: %v\n", err)
+		return 1
+	}
 	cfg, err := config.Load(*configPath, os.Environ())
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "transponder: %v\n", err)
 		return 1
 	}
-	secret, err := createKey(context.Background(), cfg, *name, *role, teams, time.Now)
+	secret, err := createKey(context.Background(), cfg, *name, *role, teams, expires, time.Now)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "transponder: keys create: %v\n", err)
 		return 1
 	}
 	_, _ = fmt.Fprintln(stdout, secret)
 	return 0
+}
+
+// expiryFlags turns --expires-in or --expires-at into the key's expiry, zero when neither is
+// given. The flags are told apart by whether they were set, so an empty value is refused.
+func expiryFlags(inSet bool, expiresIn string, atSet bool, expiresAt string, now time.Time) (time.Time, error) {
+	switch {
+	case inSet && atSet:
+		return time.Time{}, errors.New("give --expires-in or --expires-at, not both")
+	case inSet:
+		d, err := time.ParseDuration(expiresIn)
+		if err != nil || d <= 0 {
+			return time.Time{}, fmt.Errorf("--expires-in %q: want a Go duration above zero such as 720h", expiresIn)
+		}
+		return now.Add(d), nil
+	case atSet:
+		t, err := time.Parse(time.RFC3339Nano, expiresAt)
+		if err != nil || t.IsZero() {
+			return time.Time{}, fmt.Errorf("--expires-at %q: want an RFC 3339 time such as 2027-01-31T00:00:00Z", expiresAt)
+		}
+		return t, nil
+	}
+	return time.Time{}, nil
 }
 
 // keysList runs transponder keys list. It never prints a secret or hash.
@@ -250,14 +284,18 @@ func setKeyDisabled(ctx context.Context, cfg *config.Bootstrap, name string, dis
 	return nil
 }
 
-// createKey makes a key in the configured store and returns its secret.
-func createKey(ctx context.Context, cfg *config.Bootstrap, name, role string, teams []string, now func() time.Time) (string, error) {
+// createKey makes a key in the configured store and returns its secret. expires is zero for a
+// key that does not expire.
+func createKey(ctx context.Context, cfg *config.Bootstrap, name, role string, teams []string, expires time.Time, now func() time.Time) (string, error) {
 	if !admin.ValidKeyName(name) {
 		return "", fmt.Errorf("--name %q: a name is 1 to 64 letters, digits, dots, dashes or underscores", name)
 	}
 	r, err := auth.ParseRole(role)
 	if err != nil || role == "" {
 		return "", fmt.Errorf("--role %q: want admin, viewer or member", role)
+	}
+	if err := admin.CheckExpiry(expires, now()); err != nil {
+		return "", err
 	}
 	if len(teams) == 0 {
 		teams = nil
@@ -273,7 +311,7 @@ func createKey(ctx context.Context, cfg *config.Bootstrap, name, role string, te
 	}
 	at := now()
 	k := store.APIKey{OrgID: store.DefaultOrg, Name: name, Hash: hash, Last4: last4, Role: string(r),
-		Teams: teams, CreatedAt: at, UpdatedAt: at, Source: store.SourceAPI}
+		Teams: teams, ExpiresAt: expires, CreatedAt: at, UpdatedAt: at, Source: store.SourceAPI}
 	if _, err := admin.CreateKey(ctx, db, k, cliActor); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return "", fmt.Errorf("a key named %q already exists; pick another name, or rotate that key through the admin API", name)

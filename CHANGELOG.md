@@ -31,6 +31,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - Fireworks AI as the `fireworks` provider type. With no `base_url` it uses `https://api.fireworks.ai/inference/v1`, and `api_key` is sent as a bearer token (#49).
 
+### Added
+
+- `transponder keys create --expires-in <duration>` and `--expires-at <RFC 3339 time>` make a key that stops working at that time. Giving both, a time in the past, or a duration of zero or less exits 1 and writes nothing (#321).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
