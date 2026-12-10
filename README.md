@@ -470,7 +470,7 @@ routes:
 
 Set `tier` on every target of a route or on none. `GET /admin/v1/routes/resolve?model=qwen3-32b` shows the order a call would try now. See [configuration](docs/configuration.md#routes).
 
-A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. Two failed probes in a row put its targets last in every route until a probe passes, so calls stop reaching a dead server before they wait on it. See [configuration](docs/configuration.md#providers).
+A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. By default, two failed probes in a row put its targets last in every route until one probe passes; set `down_after` and `up_after` to change these thresholds. See [configuration](docs/configuration.md#providers).
 
 `max_concurrency` on a target caps the attempts running on it at once, so a server gets no more calls than it batches well. With the limit counters in Postgres (`limits.store: sql`, the default with `store.postgres`) the replicas share the cap; with SQLite or `limits.store: memory` each replica counts its own. A call that finds it full moves on to the next target. With `queue_timeout: 20s` on the route, a call that finds every target full waits up to 20 seconds for a slot; with none in time, or with no `queue_timeout`, it gets 429 `upstream_busy` with `Retry-After: 1`. Give a provider and model the same cap on every route that names it. See [configuration](docs/configuration.md#routes).
 
@@ -804,7 +804,7 @@ ops_listen_addr: ":9464"
 | `transponder_cost_usd_total` | `provider`, `model` | Cost in US dollars. |
 | `transponder_upstream_duration_seconds` | `provider`, `model` | Histogram of the time one attempt on a provider took. |
 | `transponder_upstream_inflight` | `provider`, `model` | Attempts running on a target on this replica, from their start to the end of the answer or stream. |
-| `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once two in a row have failed. Only providers with a `health_check` have a series. |
+| `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once `down_after` probes in a row have failed (two by default). Only providers with a `health_check` have a series. |
 | `transponder_queued_requests` | `route` | Calls on this replica waiting for a slot because every target of their route is at its `max_concurrency`. |
 | `transponder_queue_wait_seconds` | `route` | Histogram of how long a call waited for a slot, whether a target took it or the wait ended without one (`queue_timeout`, the request deadline or a caller who left). |
 | `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves from one target of a route to another, counted once the other has run an attempt for the call, whether it answers or fails, so `to` is the target that took it; one that refuses the request before sending it is passed over. A call that ends with no other attempt counts no move. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported`, `busy` (the target was at its `max_concurrency`) or `error`. |

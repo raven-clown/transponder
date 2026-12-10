@@ -3,6 +3,9 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+
+- `providers[].health_check.down_after` and `up_after` set how many probes in a row mark a provider down (default 2) and up again (default 1). `0` or below is refused at load, naming the provider, and by the admin API with 400 on `health_check.down_after` or `health_check.up_after` (#308).
 
 ## [0.4.1] - 2026-12-07
 

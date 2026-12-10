@@ -65,13 +65,16 @@ func headerLast4(headers map[string]string) map[string]string {
 type healthCheckBody struct {
 	Interval string `json:"interval"`
 	Path     string `json:"path,omitempty"`
+	// DownAfter and UpAfter are left out for the defaults, 2 and 1.
+	DownAfter *int `json:"down_after,omitempty"`
+	UpAfter   *int `json:"up_after,omitempty"`
 }
 
 func healthCheckOf(h *config.HealthCheck) *healthCheckBody {
 	if h == nil {
 		return nil
 	}
-	return &healthCheckBody{Interval: h.Interval.String(), Path: h.Path}
+	return &healthCheckBody{Interval: h.Interval.String(), Path: h.Path, DownAfter: h.DownAfter, UpAfter: h.UpAfter}
 }
 
 // config returns the health check as the config holds it. An interval that does not parse
@@ -81,7 +84,7 @@ func (h *healthCheckBody) config() *config.HealthCheck {
 		return nil
 	}
 	d, _ := time.ParseDuration(h.Interval)
-	return &config.HealthCheck{Interval: d, Path: h.Path}
+	return &config.HealthCheck{Interval: d, Path: h.Path, DownAfter: h.DownAfter, UpAfter: h.UpAfter}
 }
 
 type targetBody struct {

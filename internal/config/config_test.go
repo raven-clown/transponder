@@ -466,6 +466,9 @@ func TestHealthCheckValidate(t *testing.T) {
 		{name: "path without a slash", hc: "{interval: 10s, path: models}", want: `provider "gpu1": health_check.path must start with /`},
 		{name: "interval only", hc: "{interval: 10s}"},
 		{name: "interval and path", hc: "{interval: 1s, path: /health}"},
+		{name: "down_after zero", hc: "{interval: 10s, down_after: 0}", want: `provider "gpu1": health_check.down_after must be at least 1`},
+		{name: "up_after negative", hc: "{interval: 10s, up_after: -1}", want: `provider "gpu1": health_check.up_after must be at least 1`},
+		{name: "down_after and up_after", hc: "{interval: 10s, down_after: 3, up_after: 2}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

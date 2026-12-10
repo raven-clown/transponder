@@ -24,12 +24,12 @@ After `settings.cooldown_failures` failures in a row (default 3), a target is pu
 
 ## A backend that dies mid-pool
 
-A route whose targets share a tier spreads calls by load. When one server of the pool dies, the calls running on it fail and fall back like any other failure, to the next target of the plan, which is another server of the same tier when there is one. With a `health_check` on the provider, each replica probes it every interval; two failed probes in a row mark it down, and from then on every route puts its targets last, whatever their tier, alongside targets in cooldown, so calls stop reaching it before they wait on it. It is still tried when every other target has failed. One probe that passes marks it up again; a successful call does not, so a server that answers some calls and fails its probe stays last. A provider without a health check relies on the cooldown alone.
+A route whose targets share a tier spreads calls by load. When one server of the pool dies, the calls running on it fail and fall back like any other failure, to the next target of the plan, which is another server of the same tier when there is one. With a `health_check` on the provider, each replica probes it every interval; by default, two failed probes in a row mark it down and one pass marks it up again. Set `down_after` and `up_after` to change those thresholds. While down, every route puts its targets last, whatever their tier, alongside targets in cooldown, so calls stop reaching it before they wait on it. It is still tried when every other target has failed. A successful call does not mark it up, so a server that answers some calls and fails its probe stays last. A provider without a health check relies on the cooldown alone.
 
 | Behaviour | Test |
 |---|---|
 | A down provider's targets go last in every route, and a route with no other target still tries it | `TestPlanDownLast` in `internal/router/probe_test.go` |
-| Two failures in a row mark a provider down, one pass marks it up, and an answer below 500 passes | `TestProbeStates`, `TestProbeConnectFailure` in `internal/router/probe_test.go` |
+| Configured probe thresholds mark a provider down and up, and an answer below 500 passes | `TestProbeThresholds`, `TestProbeStates`, `TestProbeConnectFailure` in `internal/router/probe_test.go` |
 | Probes carry no key | `TestProbeSendsNoCredentials` in `internal/router/probe_test.go` |
 | A reload starts, stops and resets probes as providers change | `TestProberSync` in `internal/router/probe_test.go`, `TestLoadLiveSyncsProbes` in `cmd/transponder/main_test.go` |
 | Calls running on a target are counted until their stream ends, and a failed attempt gives its count back | `TestInflightDuringStream` in `internal/server/inflight_test.go`, `TestBeginEnd` in `internal/router/router_test.go` |
