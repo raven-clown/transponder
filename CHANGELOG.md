@@ -37,6 +37,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `POST /v1/messages/count_tokens` on a route with no Anthropic target answers 200 `{"input_tokens": N}` from a local estimate of the request, marked `X-Transponder-Estimated: true`, instead of 404. Claude Code can size its context against a self-hosted, OpenAI or Gemini route. The estimate counts documents once instead of treating base64 data as tokens. It is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code (#320).
 - `transponder keys create --expires-in <duration>` and `--expires-at <RFC 3339 time>` make a key that stops working at that time. Giving both, a time in the past, or a duration of zero or less exits 1 and writes nothing (#321).
 
+### Fixed
+
+- `GET /admin/v1/usage` with only a `to` before the start of this month answers 400 naming `to`, "to must be after the start of this month when from is not given", instead of "to must be after from" about a `from` the caller never sent.
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
