@@ -114,11 +114,14 @@ func TestFullTargetThatCanTakeIsWaitedFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	releaseGem, _, _ := r.Take(t.Context(), p.Targets[0])
+	releaseGem, ok, err := r.Take(t.Context(), p.Targets[0])
+	if !ok || err != nil {
+		t.Fatalf("Take gemini: ok %v, err %v", ok, err)
+	}
 	defer releaseGem()
-	releaseB, ok, _ := r.Take(t.Context(), p.Targets[1])
-	if !ok {
-		t.Fatal("Take refused")
+	releaseB, ok, err := r.Take(t.Context(), p.Targets[1])
+	if !ok || err != nil {
+		t.Fatalf("Take b: ok %v, err %v", ok, err)
 	}
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)

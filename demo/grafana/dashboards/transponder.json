@@ -302,7 +302,7 @@
       "id": 16,
       "type": "state-timeline",
       "title": "Health checks",
-      "description": "Up while a provider's probes pass, down once two in a row have failed. Only providers with a health_check are shown. check.sh stops gpu-slow for a while.",
+      "description": "Up while a provider's probes pass, down once down_after probes in a row (2 by default) have failed, until up_after (1 by default) pass. Only providers with a health_check are shown. check.sh stops gpu-slow for a while.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 36 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
