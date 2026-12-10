@@ -217,7 +217,7 @@ routes:
 
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
-| `settings.attempt_timeout` | `1m` | `TRANSPONDER_SETTINGS__ATTEMPT_TIMEOUT` | How long one target may take to start answering a stream, or to send the headers of a call that is not streamed, before the next is tried, unless its provider sets `providers[].attempt_timeout`. |
+| `settings.attempt_timeout` | `1m` | `TRANSPONDER_SETTINGS__ATTEMPT_TIMEOUT` | How long one target may take to start answering a stream, or to send the headers of a call that is not streamed, before the next is tried, unless its provider sets `providers[].attempt_timeout`. A call that is not streamed is cut only when another target of its route could take it; otherwise it runs until `request_timeout`. |
 | `settings.request_timeout` | `10m` | `TRANSPONDER_SETTINGS__REQUEST_TIMEOUT` | The longest a whole call may take, streams and fallbacks included. |
 | `settings.cooldown_failures` | `3` | `TRANSPONDER_SETTINGS__COOLDOWN_FAILURES` | Failures in a row after which a target is tried last in its routes. |
 | `settings.cooldown` | `30s` | `TRANSPONDER_SETTINGS__COOLDOWN` | How long such a target stays last. |

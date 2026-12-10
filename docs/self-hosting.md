@@ -20,6 +20,7 @@ Every YAML block on this page is a whole config file. A test loads each of them 
 - [Health checks](#health-checks)
 - [Route params](#route-params)
 - [Keys, budgets and token allowances](#keys-budgets-and-token-allowances)
+- [Claude Code on your own models](#claude-code-on-your-own-models)
 - [Two replicas on Postgres](#two-replicas-on-postgres)
 - [Watching the pool](#watching-the-pool)
 
@@ -218,7 +219,10 @@ Each person or service gets an API key named after them. A key counts as `user:<
 ```shell
 transponder keys create --config transponder.yaml --name alice --team research
 transponder keys create --config transponder.yaml --name ci-bot --team platform
+transponder keys create --config transponder.yaml --name guest --expires-in 168h
 ```
+
+`--expires-in` takes a Go duration and `--expires-at` an RFC 3339 time, for a key that should stop working on its own, such as a guest's for a week. `transponder keys list --config transponder.yaml` shows every key's name, role, teams, disabled flag, expiry and last four characters, and `transponder keys disable --name guest` switches one off at once, with `keys enable` to bring it back. These work on the store directly, so they still work when the admin API is down or no admin key is left.
 
 or through the admin API, with an admin key:
 
@@ -277,6 +281,18 @@ profile_bindings:
 - `GET /v1/usage` shows callers what they have left, and `GET /admin/v1/usage?group_by=user` shows you what each spent and used.
 
 Budgets, profiles and bindings can also be made through the admin API, without a restart. See [Limits](../README.md#limits).
+
+## Claude Code on your own models
+
+Claude Code speaks the Anthropic API, and transponder translates it for a route of your own servers, tools and images included:
+
+```shell
+ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_AUTH_TOKEN=$TRANSPONDER_KEY ANTHROPIC_MODEL=qwen3-32b claude
+```
+
+- Claude Code asks `POST /v1/messages/count_tokens` how full its context is. A route with no Anthropic target answers from a local estimate, marked `X-Transponder-Estimated: true`, instead of 404. It counts each image and document as 1000 tokens, runs high on non-ASCII text and can run low on dense code, so leave the model some room below its real context window.
+- Features only Anthropic has, such as its server tools, PDF documents and images inside tool results, are refused on these routes with a 400.
+- If your servers can take more than a minute to start answering, as a large model does while it loads or works through a long prompt, raise `attempt_timeout` on their providers. Otherwise the call moves on to the next target that could take it, such as the cloud tier.
 
 ## Two replicas on Postgres
 
