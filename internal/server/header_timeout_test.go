@@ -86,6 +86,43 @@ func TestLastNonStreamedTargetUsesRequestTimeout(t *testing.T) {
 	}
 }
 
+// TestNoClockWhenNoOtherTargetCanTakeTheCall checks that a slow target is not cut for targets
+// that would refuse the request: the call would only end in their refusal.
+func TestNoClockWhenNoOtherTargetCanTakeTheCall(t *testing.T) {
+	slow := countedUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		<-time.After(600 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, okChat)
+	})
+	gm := countedUpstream(t, status(http.StatusOK, okGenerate))
+	full := countedUpstream(t, status(http.StatusOK, okGenerate))
+	tests := []struct {
+		name   string
+		routes []router.Route
+		hold   bool
+	}{
+		{name: "a later target would refuse it", routes: route("m", oaTarget("a", "gpt-5", slow), gmTarget(gm))},
+		{name: "a full target ahead would refuse it", routes: route("m", oneSlot(gmTarget(full)), oaTarget("a", "gpt-5", slow)), hold: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := router.New(tt.routes)
+			if tt.hold {
+				defer hold(t, r)()
+			}
+			e := setupMetered(t, nil, func(d *server.Deps) {
+				d.Router = r
+				d.AttemptTimeout = 100 * time.Millisecond
+				d.RequestTimeout = 2 * time.Second
+			})
+			rec := e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage)
+			if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "a" || gm.calls.Load()+full.calls.Load() != 0 {
+				t.Fatalf("status %d served by %q: %s", rec.Code, rec.Header().Get("X-Transponder-Provider"), rec.Body)
+			}
+		})
+	}
+}
+
 // TestAttemptTimeoutCoversEveryEndpoint checks the header clock on each handler that sends a
 // non-streamed call: a first target that stays silent hands the call to the second.
 func TestAttemptTimeoutCoversEveryEndpoint(t *testing.T) {
