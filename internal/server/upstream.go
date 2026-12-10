@@ -180,13 +180,6 @@ func (g *gateway) run(c *call, attempt func() error) {
 				// running there.
 				c.unclaim()
 			}
-			// A full target whose adapter would refuse the request is passed over now, not
-			// waited for, and neither are full targets of its type and model.
-			if ae := precheck(c, t); ae != nil {
-				g.use(c, t, s.moved)
-				g.skip(&s, i, t, g.try(c, i), ae)
-				continue
-			}
 			full, fullAt = append(full, t), append(fullAt, i)
 			s.left = append(s.left, leave{i, "busy"})
 			continue
@@ -201,6 +194,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 			break
 		}
 	}
+	full, fullAt = g.passOver(c, &s, full, fullAt)
 	// Every full target has been checked, so the parsed request is not kept through the wait.
 	c.checked = nil
 	if len(full) > 0 {
@@ -386,6 +380,28 @@ func waitOutcome(ctx context.Context, err error) string {
 	default:
 		return "error"
 	}
+}
+
+// passOver leaves out the full targets whose adapter would refuse the request, and records
+// them as skipped, so the call does not wait for one; queue then leaves out the full targets of
+// their type and model. It runs only once no free target has answered, so a call that one did
+// never reads the request for a target it did not wait for.
+func (g *gateway) passOver(c *call, s *runState, full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
+	var keep []router.Resolved
+	var keepAt []int
+	for k, t := range full {
+		i := fullAt[k]
+		ae := precheck(c, t)
+		if ae == nil {
+			keep, keepAt = append(keep, t), append(keepAt, i)
+			continue
+		}
+		// It was left as busy, but the reason it cannot serve the call is the request.
+		s.left = slices.DeleteFunc(s.left, func(l leave) bool { return l.at == i && l.reason == "busy" })
+		g.use(c, t, s.moved)
+		g.skip(s, i, t, g.try(c, i), ae)
+	}
+	return keep, keepAt
 }
 
 // canTake leaves out the full targets of a provider type and model that has refused the

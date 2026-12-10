@@ -3,10 +3,13 @@ package server_test
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
+	"github.com/raven-clown/transponder/internal/schema"
 	"github.com/raven-clown/transponder/internal/server"
 )
 
@@ -71,6 +74,33 @@ func TestPrecheckRefusalCountsNoFallback(t *testing.T) {
 	rec := e.call(http.MethodPost, "/v1/chat/completions", e.keys["member"], openaiImage)
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("X-Transponder-Fallbacks") != "0" {
 		t.Fatalf("status %d, headers %v: %s", rec.Code, rec.Header(), rec.Body)
+	}
+}
+
+// countingGemini is the Gemini adapter with a count of the checks run on it.
+type countingGemini struct {
+	*gemini.Adapter
+	checks atomic.Int64
+}
+
+func (g *countingGemini) CheckChat(req *schema.ChatRequest) error {
+	g.checks.Add(1)
+	return g.Adapter.CheckChat(req)
+}
+
+// A full target is checked only when the call is about to wait for it, so a call that a later
+// free target answers reads no request for it.
+func TestFullTargetIsCheckedOnlyBeforeAWait(t *testing.T) {
+	gm := countedUpstream(t, status(200, okGenerate))
+	oa := countedUpstream(t, status(200, okChat))
+	ck := &countingGemini{Adapter: gemini.New("gem", gm.srv.URL, "k", gm.srv.Client())}
+	routes := route("m", oneSlot(router.Target{Provider: ck, Type: "gemini", Model: "gemini-2.5-flash"}), oaTarget("b", "", oa))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	if code := e.chat(t, ping).Code; code != http.StatusOK || oa.calls.Load() != 1 || ck.checks.Load() != 0 {
+		t.Fatalf("status %d, calls b %d, checks on the full target %d", code, oa.calls.Load(), ck.checks.Load())
 	}
 }
 
