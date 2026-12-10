@@ -28,6 +28,7 @@ func TestLookup(t *testing.T) {
 		{typ: "vercel"},
 		{typ: "siliconflow"},
 		{typ: "cerebras"},
+		{typ: "fireworks"},
 		{typ: "groq"},
 		{typ: "nvidia"},
 		{typ: "mistral"},

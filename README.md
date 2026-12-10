@@ -230,6 +230,7 @@ flowchart TB
 | Mistral AI `mistral` | `openai` | `https://api.mistral.ai/v1` | yes | URL, inline | yes | yes |
 | NVIDIA NIM `nvidia` | `openai` | `https://integrate.api.nvidia.com/v1` | yes | URL, inline | yes | yes |
 | Groq `groq` | `openai` | `https://api.groq.com/openai/v1` | yes | URL, inline | yes | yes |
+| Fireworks AI `fireworks` | `openai` | `https://api.fireworks.ai/inference/v1` | yes | URL, inline | yes | yes |
 | Cerebras `cerebras` | `openai` | `https://api.cerebras.ai/v1` | yes | URL, inline | yes | yes |
 | SiliconFlow `siliconflow` | `openai` | `https://api.siliconflow.com/v1` | yes | URL, inline | yes | yes |
 | Together AI `together` | `openai` | `https://api.together.xyz/v1` | yes | URL, inline | yes | yes |

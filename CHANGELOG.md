@@ -27,6 +27,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `transponder_queue_wait_seconds` has an `outcome` label saying how each wait ended: `slot` when a target took the call, `busy` for a 429 `upstream_busy` at `queue_timeout` or the request deadline, `gone` when the caller left, and `error` when the slot store failed. Served waits and waits that ended in a 429 can be told apart again. A query for served waits only adds `outcome="slot"`, as the demo dashboard's "Wait for a slot" panel now does, and a query that sums by `route` keeps working (#303).
 
+### Added
+
+- Fireworks AI as the `fireworks` provider type. With no `base_url` it uses `https://api.fireworks.ai/inference/v1`, and `api_key` is sent as a bearer token (#49).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
