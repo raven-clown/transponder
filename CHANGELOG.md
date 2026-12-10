@@ -3,6 +3,35 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+### Added
+
+- `providers[].health_check.down_after` and `up_after` set how many probes in a row mark a provider down (default 2) and up again (default 1). `0` or below is refused at load, naming the provider, and by the admin API with 400 on `health_check.down_after` or `health_check.up_after` (#308).
+
+### Added
+
+- `/v1/embeddings` passes `dimensions` to Gemini targets as `outputDimensionality` on each request of the batch, so vectors come back at the size the caller asked for, scaled to unit length as OpenAI's are. A value that is not a positive integer gets 400 `invalid_request_error` with `param: dimensions` (#323).
+
+### Added
+
+- `GET /v1/models/{model}` answers one model in the same shape as an item of `/v1/models`, so the OpenAI SDKs' `models.retrieve` and tools that check a model before use work. A name the caller's `/v1/models` list does not have is 404 `model_not_found`, "model X is not in your model list": one only a pattern route such as `claude-*` serves, or one the caller may not use. Names with a `/`, such as `meta-llama/Llama-3.1-8B`, work (#316).
+
+### Changed
+
+- `settings.attempt_timeout` and `providers[].attempt_timeout` now also bound non-streamed calls through the provider's response headers when another target remains, on chat, Messages, Responses and embeddings. A target that accepts the connection and never answers is skipped after the attempt timeout with fallback reason `timeout`, instead of holding the call until `request_timeout`. Once headers arrive, the body may take the rest of `request_timeout`; when no target remains, `request_timeout` bounds the whole attempt. Raise `attempt_timeout` on a slow fallback provider to give it more time (#310).
+
+### Added
+
+- `transponder keys list [--json]` prints each API key's name, role, teams, disabled flag, expiry and last four characters, never a secret. `transponder keys disable --name <name>` and `transponder keys enable --name <name>` switch a key off or on from the command line, with an audit record whose actor is `cli`, without the admin API. They skip the `last_admin` check and warn on stderr when no usable admin key is left (#312).
+
+### Changed
+
+- `transponder_queue_wait_seconds` has an `outcome` label saying how each wait ended: `slot` when a target took the call, `busy` for a 429 `upstream_busy` at `queue_timeout` or the request deadline, `gone` when the caller left, and `error` when the slot store failed. Served waits and waits that ended in a 429 can be told apart again. A query for served waits only adds `outcome="slot"`, as the demo dashboard's "Wait for a slot" panel now does, and a query that sums by `route` keeps working (#303).
+
+### Added
+
+- Fireworks AI as the `fireworks` provider type. With no `base_url` it uses `https://api.fireworks.ai/inference/v1`, and `api_key` is sent as a bearer token (#49).
+
 ### Added
 
 - `POST /v1/messages/count_tokens` on a route with no Anthropic target answers 200 `{"input_tokens": N}` from a local estimate of the request, marked `X-Transponder-Estimated: true`, instead of 404. Claude Code can size its context against a self-hosted, OpenAI or Gemini route. The estimate counts documents once instead of treating base64 data as tokens. It is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code (#320).

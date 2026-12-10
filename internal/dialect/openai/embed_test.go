@@ -25,6 +25,11 @@ func TestParseEmbedRequest(t *testing.T) {
 		{body: `{"input":"x"}`, wantCode: "missing_field"},
 		{body: `{"model":"e","input":[1,2]}`, wantCode: "unsupported"},
 		{body: `nope`, wantCode: "invalid_json"},
+		{body: `{"model":"e","input":"x","dimensions":0}`, wantCode: "invalid_value"},
+		{body: `{"model":"e","input":"x","dimensions":-4}`, wantCode: "invalid_value"},
+		{body: `{"model":"e","input":"x","dimensions":"256"}`, wantCode: "invalid_value"},
+		{body: `{"model":"e","input":"x","dimensions":1.5}`, wantCode: "invalid_value"},
+		{body: `{"model":"e","input":"x","dimensions":null}`, want: []string{"x"}},
 		{body: `{"model":"e","input":"x","encoding_format":"hex"}`, wantCode: "invalid_value"},
 		{body: `{"model":"e","input":"x","encoding_format":"base64"}`, want: []string{"x"}},
 	}
@@ -42,6 +47,17 @@ func TestParseEmbedRequest(t *testing.T) {
 				t.Fatalf("ParseEmbedRequest = %+v, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestParseEmbedDimensions(t *testing.T) {
+	got, err := ParseEmbedRequest([]byte(`{"model":"e","input":"x","dimensions":256}`))
+	if err != nil || got.Dimensions != 256 {
+		t.Fatalf("ParseEmbedRequest = %+v, %v", got, err)
+	}
+	var re *RequestError
+	if _, err := ParseEmbedRequest([]byte(`{"model":"e","input":"x","dimensions":0}`)); !errors.As(err, &re) || re.Param != "dimensions" {
+		t.Fatalf("err = %v, want param dimensions", err)
 	}
 }
 

@@ -24,6 +24,7 @@ func ParseEmbedRequest(body []byte) (*EmbedCall, error) {
 		Model          string          `json:"model"`
 		Input          json.RawMessage `json:"input"`
 		EncodingFormat *string         `json:"encoding_format"`
+		Dimensions     json.RawMessage `json:"dimensions"`
 	}
 	if err := json.Unmarshal(body, &w); err != nil {
 		return nil, &RequestError{Code: "invalid_json", Message: "the request body is not valid JSON: " + err.Error()}
@@ -45,6 +46,13 @@ func ParseEmbedRequest(body []byte) (*EmbedCall, error) {
 	}
 	req := &EmbedCall{EncodingFormat: format}
 	req.Model = w.Model
+	if dims := bytes.TrimSpace(w.Dimensions); len(dims) > 0 && !bytes.Equal(dims, []byte("null")) {
+		var n int
+		if err := json.Unmarshal(dims, &n); err != nil || n <= 0 {
+			return nil, &RequestError{Param: "dimensions", Code: "invalid_value", Message: "dimensions must be a positive integer"}
+		}
+		req.Dimensions = n
+	}
 	var one string
 	if err := json.Unmarshal(raw, &one); err == nil {
 		req.Input = []string{one}

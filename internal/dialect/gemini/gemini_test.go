@@ -152,7 +152,7 @@ func TestStreamDecoder(t *testing.T) {
 }
 
 func TestEmbed(t *testing.T) {
-	b, err := EncodeEmbedRequest("gemini-embedding-001", []string{"a", "bb"})
+	b, err := EncodeEmbedRequest("gemini-embedding-001", []string{"a", "bb"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,9 +160,47 @@ func TestEmbed(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("got %s", b)
 	}
-	resp, err := DecodeEmbedResponse([]byte(`{"embeddings":[{"values":[0.1,0.2]},{"values":[0.3]}]}`), "gemini-embedding-001", []string{"a", "bb"})
+	b, err = EncodeEmbedRequest("gemini-embedding-001", []string{"a"}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"requests":[{"model":"models/gemini-embedding-001","content":{"parts":[{"text":"a"}]},"outputDimensionality":256}]}`
+	if string(b) != want {
+		t.Fatalf("got %s, want %s", b, want)
+	}
+	resp, err := DecodeEmbedResponse([]byte(`{"embeddings":[{"values":[0.1,0.2]},{"values":[0.3]}]}`), "gemini-embedding-001", []string{"a", "bb"}, 0)
 	if err != nil || len(resp.Vectors) != 2 || resp.Vectors[1][0] != 0.3 || resp.Usage.InputTokens != 2 || resp.Model != "gemini-embedding-001" {
 		t.Fatalf("resp %+v %v", resp, err)
+	}
+}
+
+func TestDecodeEmbedNormalizesShrunkVectors(t *testing.T) {
+	body := []byte(`{"embeddings":[{"values":[3,4]},{"values":[0,0]},{"values":[0.5,0.5,0.5,0.5]}]}`)
+	input := []string{"a", "b", "c"}
+	for _, tc := range []struct {
+		name string
+		dims int
+		want [][]float32
+	}{
+		{"full size is left as sent", 0, [][]float32{{3, 4}, {0, 0}, {0.5, 0.5, 0.5, 0.5}}},
+		{"shrunk vectors are unit length", 2, [][]float32{{0.6, 0.8}, {0, 0}, {0.5, 0.5, 0.5, 0.5}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := DecodeEmbedResponse(body, "gemini-embedding-001", input, tc.dims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, v := range resp.Vectors {
+				if len(v) != len(tc.want[i]) {
+					t.Fatalf("vector %d = %v, want %v", i, v, tc.want[i])
+				}
+				for j := range v {
+					if d := v[j] - tc.want[i][j]; d > 1e-6 || d < -1e-6 {
+						t.Fatalf("vector %d = %v, want %v", i, v, tc.want[i])
+					}
+				}
+			}
+		})
 	}
 }
 

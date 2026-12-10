@@ -280,6 +280,8 @@ type Stream interface {
 type EmbedRequest struct {
 	Model string
 	Input []string
+	// Dimensions shortens the vectors when positive; zero keeps the model's size.
+	Dimensions int
 }
 
 // EmbedResponse holds the vectors in input order.

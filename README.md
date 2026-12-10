@@ -117,6 +117,8 @@ kubectl create secret generic transponder-admin --from-file=key="$key_file"
 
 The key goes through a file only the job can read, so it is never on a command line, where `set -x` would echo it into the job log and the process list would show it. `pipefail` and `test -s` stop the script before `kubectl` when the key could not be made, so no empty secret is left behind, and `tr` drops the line break the command ends its output with, so a pod that reads the secret as an environment variable gets the key alone.
 
+`transponder keys` also works when the admin API cannot be reached, for example after a key leaked or `last_admin` is blocking you. `transponder keys list --config <file>` shows each key's name, role, teams, disabled flag, expiry and last four characters, never the secret, and `transponder keys disable --config <file> --name <name>` switches one off, with `keys enable` to switch it back on. Each change is written to the audit log with actor `cli`. These commands skip the last-admin check, so they warn on stderr when no usable admin key is left.
+
 Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell
@@ -180,7 +182,7 @@ flowchart TB
 
 **Providers and APIs**
 - 21 provider types, plus any OpenAI-compatible server. [Providers](#providers)
-- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models` and `/v1/messages`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
+- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/models/{model}` and `/v1/messages`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
 - Claude Code through `/v1/messages`, unchanged for Anthropic and translated for other targets. [Claude Code](#use-it-with-your-tools)
 
 **Sign-in and roles**
@@ -228,6 +230,7 @@ flowchart TB
 | Mistral AI `mistral` | `openai` | `https://api.mistral.ai/v1` | yes | URL, inline | yes | yes |
 | NVIDIA NIM `nvidia` | `openai` | `https://integrate.api.nvidia.com/v1` | yes | URL, inline | yes | yes |
 | Groq `groq` | `openai` | `https://api.groq.com/openai/v1` | yes | URL, inline | yes | yes |
+| Fireworks AI `fireworks` | `openai` | `https://api.fireworks.ai/inference/v1` | yes | URL, inline | yes | yes |
 | Cerebras `cerebras` | `openai` | `https://api.cerebras.ai/v1` | yes | URL, inline | yes | yes |
 | SiliconFlow `siliconflow` | `openai` | `https://api.siliconflow.com/v1` | yes | URL, inline | yes | yes |
 | Together AI `together` | `openai` | `https://api.together.xyz/v1` | yes | URL, inline | yes | yes |
@@ -446,7 +449,7 @@ settings:
 - The next target takes over when one is unreachable or times out, answers 408, 429, any 5xx or Anthropic's 529, rejects the gateway's own key (401, 403), fails a stream before its first output (events that carry none yet, such as a role chunk, `message_start` or a ping, are held back until then), or cannot take the request, such as an image at a URL going to Gemini, which takes inline images only.
 - A request the provider rejects as wrong (any other 4xx) is not sent elsewhere. Nor is anything retried once output has reached the caller, after the caller has gone, or past `request_timeout`. The same target is never tried twice in one call.
 - After three failures in a row a target is put last for 30 seconds, so calls stop waiting on it. It is still tried when every other target has failed. This is kept per process, by provider and upstream model, and survives config reloads.
-- A call that is not streamed has no timeout of its own per target, so a target that hangs holds it until `request_timeout`. Streams move on after `attempt_timeout`, which a provider can set for itself with `providers[].attempt_timeout`, such as a longer one for a local model that is slow to load.
+- For a non-streamed call, a target that does not send response headers within `attempt_timeout` is skipped when another target remains. The last target runs until `request_timeout`, and a response body may use the rest of that timeout after its headers arrive. Streams keep using `attempt_timeout` for the first event. A provider can set its own value with `providers[].attempt_timeout`, such as a longer one for a local model that is slow to load.
 - `X-Transponder-Provider`, `X-Transponder-Model` and `X-Transponder-Fallbacks` say which target answered and how many times the call moved from one target to another before it, the moves `transponder_fallbacks_total` counts. A call waiting for a full target can go back to an earlier one, so the count can be higher than the answering target's place in the route. The usage record has the same.
 - With limits on, a call reserves the price of the route's dearest target and settles at what the answering target cost.
 - `POST /v1/messages/count_tokens` goes to the first Anthropic target of the route. A route with none answers `{"input_tokens": N}` from a local estimate, with `X-Transponder-Estimated: true`; each image and document counts as 1000 tokens. This is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code.
@@ -470,7 +473,7 @@ routes:
 
 Set `tier` on every target of a route or on none. `GET /admin/v1/routes/resolve?model=qwen3-32b` shows the order a call would try now. See [configuration](docs/configuration.md#routes).
 
-A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. Two failed probes in a row put its targets last in every route until a probe passes, so calls stop reaching a dead server before they wait on it. See [configuration](docs/configuration.md#providers).
+A provider with `health_check: {interval: 10s}` is probed with `GET {base_url}/models` and no key. By default, two failed probes in a row put its targets last in every route until one probe passes; set `down_after` and `up_after` to change these thresholds. See [configuration](docs/configuration.md#providers).
 
 `max_concurrency` on a target caps the attempts running on it at once, so a server gets no more calls than it batches well. With the limit counters in Postgres (`limits.store: sql`, the default with `store.postgres`) the replicas share the cap; with SQLite or `limits.store: memory` each replica counts its own. A call that finds it full moves on to the next target. With `queue_timeout: 20s` on the route, a call that finds every target full waits up to 20 seconds for a slot; with none in time, or with no `queue_timeout`, it gets 429 `upstream_busy` with `Retry-After: 1`. Give a provider and model the same cap on every route that names it. See [configuration](docs/configuration.md#routes).
 
@@ -606,7 +609,7 @@ routes:
 - `team:<name>` matches any of the caller's teams: the teams of a key, or the `teams_claim` of a token.
 - `role:<role>` lets in that role and the ones above it, so `role:viewer` also lets in admins.
 - Any one matching entry is enough. A caller outside the list gets 403 `route_forbidden`, and the message names the route. Nothing is recorded or charged. Anthropic-dialect callers get `permission_error` with the same code.
-- `GET /v1/models` lists only the routes the caller may use.
+- `GET /v1/models` lists only the routes the caller may use, and `GET /v1/models/{model}` answers one of them, for the SDKs' `models.retrieve`. Any other name is 404 `model_not_found`.
 - `--config-test` checks every entry.
 
 </details>
@@ -804,9 +807,9 @@ ops_listen_addr: ":9464"
 | `transponder_cost_usd_total` | `provider`, `model` | Cost in US dollars. |
 | `transponder_upstream_duration_seconds` | `provider`, `model` | Histogram of the time one attempt on a provider took. |
 | `transponder_upstream_inflight` | `provider`, `model` | Attempts running on a target on this replica, from their start to the end of the answer or stream. |
-| `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once two in a row have failed. Only providers with a `health_check` have a series. |
+| `transponder_upstream_up` | `provider` | 1 while a provider's health checks pass, 0 once `down_after` probes in a row have failed (two by default). Only providers with a `health_check` have a series. |
 | `transponder_queued_requests` | `route` | Calls on this replica waiting for a slot because every target of their route is at its `max_concurrency`. |
-| `transponder_queue_wait_seconds` | `route` | Histogram of how long a call waited for a slot, whether a target took it or the wait ended without one (`queue_timeout`, the request deadline or a caller who left). |
+| `transponder_queue_wait_seconds` | `route`, `outcome` | Histogram of how long a call waited for a slot, by how the wait ended: `slot` (a target took it), `busy` (`queue_timeout` or the request deadline, answered 429), `gone` (the caller left) or `error` (the slot store failed). |
 | `transponder_fallbacks_total` | `route`, `from`, `to`, `reason` | Moves from one target of a route to another, counted once the other has run an attempt for the call, whether it answers or fails, so `to` is the target that took it; one that refuses the request before sending it is passed over. A call that ends with no other attempt counts no move. `reason` is `server_error`, `rate_limited`, `timeout`, `unreachable`, `auth`, `unsupported`, `busy` (the target was at its `max_concurrency`) or `error`. |
 | `transponder_unpriced_requests_total` | | Calls on a model that has no price. |
 | `transponder_config_reloads_total` | `result` | Reloads of the runtime config: `ok` for a new version swapped in, `failed` for one that could not be read or loaded, counted on every check while it stays that way. |

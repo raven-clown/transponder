@@ -244,7 +244,7 @@ Cooldown: after 3 failures in a row a target is put last in its routes for 30 se
 
 Streaming: transponder reads the upstream until its first output before writing anything to the client. Events that carry no output (a role chunk, `message_start`, a ping, `response.created`, at most 64 of them) are held back until then. A failure before that point, such as Anthropic's `overloaded_error` right after `message_start`, falls back like any other call. After the first byte is sent the target is committed, and a later failure ends the stream with an error event in the caller's dialect.
 
-Each streamed attempt has a timeout (`attempt_timeout`, default 60s until the first event) and every request has `request_timeout` (default 10m, since long generations are normal). A call that is not streamed has only the request timeout: its headers arrive once the whole answer is generated, so an attempt clock would cut long answers.
+Each streamed attempt has a timeout (`attempt_timeout`, default 60s until the first event) and every request has `request_timeout` (default 10m, since long generations are normal). A call that is not streamed gets the attempt clock only for its response headers, and only when another target remains; the last target runs until the request timeout, since a provider can send its headers only once the whole answer is generated.
 
 ## 8. Identity, roles and secrets
 

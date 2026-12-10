@@ -325,7 +325,7 @@ func TestLoadRejects(t *testing.T) {
 		{name: "negative shutdown delay", body: "settings:\n  shutdown_delay: -1s\n", want: "settings.shutdown_delay -1s must be positive"},
 		{name: "negative shutdown timeout", body: "settings:\n  shutdown_timeout: -1s\n", want: "shutdown_timeout"},
 		{name: "request timeout not a duration", body: "settings:\n  request_timeout: soon\n", want: "`soon`"},
-		{name: "unknown type lists the known ones", body: "providers:\n  - {name: b, type: bedrock}\n", want: "known types are anthropic, cerebras, cloudflare, echo, gemini"},
+		{name: "unknown type lists the known ones", body: "providers:\n  - {name: b, type: bedrock}\n", want: "known types are anthropic, cerebras, cloudflare, echo, fireworks, gemini"},
 		{name: "cloudflare without base URL", body: "providers:\n  - {name: cf, type: cloudflare}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf" of type cloudflare needs base_url`},
 		{name: "provider header transponder sets", body: "providers:\n  - {name: cf, type: openai, headers: {Authorization: Bearer x}}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "Authorization" is set by transponder`},
 		{name: "provider header not a token", body: "providers:\n  - {name: cf, type: openai, headers: {'X Title': app}}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "X Title" is not a valid header name`},
@@ -466,6 +466,9 @@ func TestHealthCheckValidate(t *testing.T) {
 		{name: "path without a slash", hc: "{interval: 10s, path: models}", want: `provider "gpu1": health_check.path must start with /`},
 		{name: "interval only", hc: "{interval: 10s}"},
 		{name: "interval and path", hc: "{interval: 1s, path: /health}"},
+		{name: "down_after zero", hc: "{interval: 10s, down_after: 0}", want: `provider "gpu1": health_check.down_after must be at least 1`},
+		{name: "up_after negative", hc: "{interval: 10s, up_after: -1}", want: `provider "gpu1": health_check.up_after must be at least 1`},
+		{name: "down_after and up_after", hc: "{interval: 10s, down_after: 3, up_after: 2}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

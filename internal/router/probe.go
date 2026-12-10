@@ -23,8 +23,11 @@ const DefaultProbePath = "/models"
 // maxProbeTimeout caps how long one probe waits, whatever the interval.
 const maxProbeTimeout = 10 * time.Second
 
-// downAfter is how many failed probes in a row mark a provider down.
-const downAfter = 2
+// Defaults for how many probes in a row change a provider's state.
+const (
+	downAfter = 2
+	upAfter   = 1
+)
 
 // Probe failure kinds. They name what went wrong, never the error text.
 const (
@@ -33,11 +36,14 @@ const (
 	probeStatus5xx = "status_5xx"
 )
 
-// ProbeTarget is one provider to probe: GET URL every Interval.
+// ProbeTarget is one provider to probe: GET URL every Interval. DownAfter and UpAfter are
+// the probes in a row that mark it down and up, 0 for the defaults.
 type ProbeTarget struct {
-	Provider string
-	URL      string
-	Interval time.Duration
+	Provider  string
+	URL       string
+	Interval  time.Duration
+	DownAfter int
+	UpAfter   int
 }
 
 // ProbeURL joins a provider's base URL and a health check path, DefaultProbePath when empty.
@@ -79,6 +85,7 @@ type probeLoop struct {
 	target ProbeTarget
 	state  ProbeState
 	fails  int
+	passes int
 	stop   chan struct{}
 	done   chan struct{}
 }
@@ -134,9 +141,16 @@ func tickEvery(interval, offset time.Duration) (<-chan time.Time, func()) {
 func (p *Prober) Sync(targets []ProbeTarget) {
 	want := make(map[string]ProbeTarget, len(targets))
 	for _, t := range targets {
-		if t.Interval > 0 {
-			want[t.Provider] = t
+		if t.Interval <= 0 {
+			continue
 		}
+		if t.DownAfter < 1 {
+			t.DownAfter = downAfter
+		}
+		if t.UpAfter < 1 {
+			t.UpAfter = upAfter
+		}
+		want[t.Provider] = t
 	}
 	var stopped []*probeLoop
 	p.mu.Lock()
@@ -247,10 +261,14 @@ func (p *Prober) record(l *probeLoop, failure string) {
 	l.state.LastFailure = failure
 	if failure == "" {
 		l.fails = 0
-		l.state.Up = true
+		l.passes++
+		if l.passes >= l.target.UpAfter {
+			l.state.Up = true
+		}
 	} else {
+		l.passes = 0
 		l.fails++
-		if l.fails >= downAfter {
+		if l.fails >= l.target.DownAfter {
 			l.state.Up = false
 		}
 	}

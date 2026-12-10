@@ -330,6 +330,12 @@ func putProvider(it *store.ConfigItem, b providerItem) error {
 		if hc.Path != "" && !strings.HasPrefix(hc.Path, "/") {
 			return invalid("health_check.path", "health_check.path must start with /")
 		}
+		if hc.DownAfter != nil && *hc.DownAfter < 1 {
+			return invalid("health_check.down_after", "health_check.down_after must be a whole number of at least 1, or left out for 2")
+		}
+		if hc.UpAfter != nil && *hc.UpAfter < 1 {
+			return invalid("health_check.up_after", "health_check.up_after must be a whole number of at least 1, or left out for 1")
+		}
 		hc.Interval = d.String()
 	}
 	raw, err := json.Marshal(b)

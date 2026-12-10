@@ -149,7 +149,7 @@ func TestKeysCreateNeedsTheDatabase(t *testing.T) {
 }
 
 func TestKeysUsage(t *testing.T) {
-	for _, args := range [][]string{{"keys"}, {"keys", "list"}} {
+	for _, args := range [][]string{{"keys"}, {"keys", "rotate"}} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "usage: transponder keys create") {
 			t.Fatalf("%v: code %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())

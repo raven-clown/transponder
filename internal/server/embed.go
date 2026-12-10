@@ -41,9 +41,11 @@ func (g *gateway) embedNative(c *call, n provider.Native) error {
 	if err != nil {
 		return badInput(&openai.RequestError{Code: "invalid_json", Message: err.Error()})
 	}
-	resp, err := n.Native(c.r.Context(), &provider.NativeCall{Path: "/embeddings", Body: body, Header: c.r.Header})
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/embeddings", Body: body, Header: c.r.Header})
 	if err != nil {
-		return failed(err, true)
+		return failed(fail(err), true)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out, err := readUpstream(resp)
@@ -72,9 +74,11 @@ func (g *gateway) embedCanonical(c *call) error {
 		return badInput(err)
 	}
 	req.Model = c.resolved.Model
-	resp, err := c.resolved.Provider.Embed(upstreamContext(c), &req.EmbedRequest)
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := c.resolved.Provider.Embed(ctx, &req.EmbedRequest)
 	if err != nil {
-		return failed(err, false)
+		return failed(fail(err), false)
 	}
 	body, err := openai.EncodeEmbedResponse(resp, req.EncodingFormat)
 	if err != nil {
