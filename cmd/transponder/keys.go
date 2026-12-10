@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,12 +20,18 @@ import (
 )
 
 const keysHelp = `usage: transponder keys create --name NAME [--config FILE] [--role admin|viewer|member] [--team TEAM]... [--expires-in DURATION | --expires-at TIME]
+       transponder keys list [--config FILE] [--json]
+       transponder keys disable --name NAME [--config FILE]
+       transponder keys enable --name NAME [--config FILE]
 
-Creates an API key in the store the config names and prints its secret to stdout, and nothing
+create makes an API key in the store the config names and prints its secret to stdout, and nothing
 else. The secret is shown only this once. --role defaults to member, and --team may be given
 more than once. --expires-in takes a Go duration such as 720h and ends the key that long from
 now; --expires-at takes an RFC 3339 time. Give at most one. Without either the key does not
-expire. The audit log records the key as made by cli. With SQLite, the database must
+expire. list prints each key's name, role, teams, disabled flag, expiry and last four
+characters, never a secret, one key per line, or a JSON array with --json. disable and enable
+switch a key off or on, skipping the last_admin check, and warn on stderr when no usable admin
+key is left. The audit log records each change as made by cli. With SQLite, the database must
 exist already: start transponder once with the same config first.
 `
 
@@ -46,10 +53,24 @@ func (t *teamsFlag) Set(s string) error {
 
 // runKeys runs a transponder keys command.
 func runKeys(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "create" {
+	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, keysHelp)
 		return 2
 	}
+	switch args[0] {
+	case "create":
+		return keysCreate(args[1:], stdout, stderr)
+	case "list":
+		return keysList(args[1:], stdout, stderr)
+	case "disable", "enable":
+		return keysSetDisabled(args[0], args[1:], stdout, stderr)
+	}
+	_, _ = fmt.Fprint(stderr, keysHelp)
+	return 2
+}
+
+// keysCreate runs transponder keys create.
+func keysCreate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("transponder keys create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "", "path to the YAML config file")
@@ -59,7 +80,7 @@ func runKeys(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&teams, "team", "a team the key belongs to; repeat it for more")
 	expiresIn := fs.String("expires-in", "", "how long the key lasts, as a Go duration such as 720h")
 	expiresAt := fs.String("expires-at", "", "the RFC 3339 time the key stops working")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
@@ -110,6 +131,159 @@ func expiryFlags(inSet bool, expiresIn string, atSet bool, expiresAt string, now
 	return time.Time{}, nil
 }
 
+// keysList runs transponder keys list. It never prints a secret or hash.
+func keysList(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("transponder keys list", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", "path to the YAML config file")
+	asJSON := fs.Bool("json", false, "print a JSON array instead of one key per line")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "transponder: keys list: unexpected argument %q\n%s", fs.Arg(0), keysHelp)
+		return 2
+	}
+	cfg, err := config.Load(*configPath, os.Environ())
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "transponder: %v\n", err)
+		return 1
+	}
+	keys, err := listKeys(context.Background(), cfg)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "transponder: keys list: %v\n", err)
+		return 1
+	}
+	// A stored role the gateway cannot parse grants nothing, but it must not look like member.
+	for _, k := range keys {
+		if _, err := auth.ParseRole(k.Role); err != nil {
+			_, _ = fmt.Fprintf(stderr, "transponder: warning: key %q has an unknown stored role %q\n", k.Name, k.Role)
+		}
+	}
+	if *asJSON {
+		rows := make([]keyRow, 0, len(keys))
+		for _, k := range keys {
+			rows = append(rows, toKeyRow(k))
+		}
+		if err := json.NewEncoder(stdout).Encode(rows); err != nil {
+			_, _ = fmt.Fprintf(stderr, "transponder: keys list: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, k := range keys {
+		r := toKeyRow(k)
+		teams := strings.Join(r.Teams, ",")
+		if teams == "" {
+			teams = "-"
+		}
+		expires := "-"
+		if r.ExpiresAt != nil {
+			expires = *r.ExpiresAt
+		}
+		_, _ = fmt.Fprintf(stdout, "%s\t%s\t%s\t%t\t%s\t%s\n", r.Name, r.Role, teams, r.Disabled, expires, r.Last4)
+	}
+	return 0
+}
+
+// keyRow is one key as transponder keys list prints it.
+type keyRow struct {
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Teams     []string `json:"teams"`
+	Disabled  bool     `json:"disabled"`
+	ExpiresAt *string  `json:"expires_at"`
+	Last4     string   `json:"last4"`
+}
+
+func toKeyRow(k store.APIKey) keyRow {
+	teams := k.Teams
+	if teams == nil {
+		teams = []string{}
+	}
+	var expires *string
+	if !k.ExpiresAt.IsZero() {
+		s := k.ExpiresAt.UTC().Format(time.RFC3339Nano)
+		expires = &s
+	}
+	return keyRow{Name: k.Name, Role: k.Role, Teams: teams, Disabled: k.Disabled, ExpiresAt: expires, Last4: k.Last4}
+}
+
+// keysSetDisabled runs transponder keys disable or enable.
+func keysSetDisabled(verb string, args []string, _ io.Writer, stderr io.Writer) int {
+	fs := flag.NewFlagSet("transponder keys "+verb, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", "path to the YAML config file")
+	name := fs.String("name", "", "the key's name")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "transponder: keys %s: unexpected argument %q\n%s", verb, fs.Arg(0), keysHelp)
+		return 2
+	}
+	cfg, err := config.Load(*configPath, os.Environ())
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "transponder: %v\n", err)
+		return 1
+	}
+	if err := setKeyDisabled(context.Background(), cfg, *name, verb == "disable", time.Now, stderr); err != nil {
+		_, _ = fmt.Fprintf(stderr, "transponder: keys %s: %v\n", verb, err)
+		return 1
+	}
+	return 0
+}
+
+// openExisting opens the configured store for a command that reads or changes keys. With SQLite
+// it refuses a missing file first, since opening it would create an empty database.
+func openExisting(ctx context.Context, cfg config.Store) (database, error) {
+	if cfg.Postgres == "" {
+		if _, err := os.Stat(cfg.SQLite); errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("no SQLite database at %s; point store.sqlite at the gateway's database, or start transponder once with this config to create it", cfg.SQLite)
+		}
+	}
+	return openStore(ctx, cfg)
+}
+
+// listKeys returns every key in the configured store, sorted by name.
+func listKeys(ctx context.Context, cfg *config.Bootstrap) ([]store.APIKey, error) {
+	db, err := openExisting(ctx, cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	return db.ListKeys(ctx, store.DefaultOrg)
+}
+
+// setKeyDisabled switches the key name off or on in the configured store. Once the change is
+// written, a failed admin check or a missing admin key only warns on stderr: the write stands.
+func setKeyDisabled(ctx context.Context, cfg *config.Bootstrap, name string, disabled bool, now func() time.Time, stderr io.Writer) error {
+	if !admin.ValidKeyName(name) {
+		return fmt.Errorf("--name %q: a name is 1 to 64 letters, digits, dots, dashes or underscores", name)
+	}
+	db, err := openExisting(ctx, cfg.Store)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	at := now()
+	if _, err := admin.SetKeyDisabled(ctx, db, store.DefaultOrg, name, disabled, at, cliActor); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("no key named %q", name)
+		}
+		return err
+	}
+	has, err := db.HasAdminKey(ctx, store.DefaultOrg, at)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "transponder: warning: key updated, could not check for remaining admin keys: %v\n", err)
+		return nil
+	}
+	if !has {
+		_, _ = fmt.Fprintln(stderr, "transponder: warning: no usable admin key is left; make one with transponder keys create --name NAME --role admin, or sign in through an OIDC admin mapping")
+	}
+	return nil
+}
+
 // createKey makes a key in the configured store and returns its secret. expires is zero for a
 // key that does not expire.
 func createKey(ctx context.Context, cfg *config.Bootstrap, name, role string, teams []string, expires time.Time, now func() time.Time) (string, error) {
@@ -126,14 +300,7 @@ func createKey(ctx context.Context, cfg *config.Bootstrap, name, role string, te
 	if len(teams) == 0 {
 		teams = nil
 	}
-	// Opening SQLite creates the file, so a wrong path would get the key in a new, empty
-	// database and the secret would fail against the real one.
-	if cfg.Store.Postgres == "" {
-		if _, err := os.Stat(cfg.Store.SQLite); errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("no SQLite database at %s; point store.sqlite at the gateway's database, or start transponder once with this config to create it", cfg.Store.SQLite)
-		}
-	}
-	db, err := openStore(ctx, cfg.Store)
+	db, err := openExisting(ctx, cfg.Store)
 	if err != nil {
 		return "", err
 	}

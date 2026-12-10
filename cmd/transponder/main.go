@@ -363,7 +363,14 @@ func probeTargets(cfg *config.Bootstrap, client *http.Client) []router.ProbeTarg
 		if base == "" {
 			continue
 		}
-		out = append(out, router.ProbeTarget{Provider: p.Name, URL: router.ProbeURL(base, p.HealthCheck.Path), Interval: p.HealthCheck.Interval})
+		t := router.ProbeTarget{Provider: p.Name, URL: router.ProbeURL(base, p.HealthCheck.Path), Interval: p.HealthCheck.Interval}
+		if hc := p.HealthCheck; hc.DownAfter != nil {
+			t.DownAfter = *hc.DownAfter
+		}
+		if hc := p.HealthCheck; hc.UpAfter != nil {
+			t.UpAfter = *hc.UpAfter
+		}
+		out = append(out, t)
 	}
 	return out
 }

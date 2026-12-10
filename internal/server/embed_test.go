@@ -8,9 +8,11 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/raven-clown/transponder/internal/provider/echo"
+	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
 	"github.com/raven-clown/transponder/internal/server"
 )
@@ -171,6 +173,28 @@ func TestUpstreamBodyTooLarge(t *testing.T) {
 		if res.status != http.StatusBadGateway || errorCode(t, res) != "upstream_too_large" {
 			t.Fatalf("%s: status %d: %s", path, res.status, res.body)
 		}
+	}
+}
+
+func TestEmbeddingsDimensionsToGemini(t *testing.T) {
+	var got string
+	up := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		_, _ = io.WriteString(w, `{"embeddings":[{"values":[0.1,0.2]}]}`)
+	})
+	gem := gemini.New("gem", up.URL, "k", up.Client())
+	e := setupRoutes(t, []router.Route{{Match: "embed", Targets: []router.Target{{Provider: gem, Type: "gemini", Model: "gemini-embedding-001"}}}})
+	res := e.embed(t, e.auth(), `{"model":"embed","input":"hello","dimensions":256}`)
+	if res.status != http.StatusOK {
+		t.Fatalf("status %d: %s", res.status, res.body)
+	}
+	if !strings.Contains(got, `"outputDimensionality":256`) {
+		t.Fatalf("upstream body %s lacks outputDimensionality", got)
+	}
+	res = e.embed(t, e.auth(), `{"model":"embed","input":"hello","dimensions":0}`)
+	if res.status != http.StatusBadRequest || !strings.Contains(string(res.body), `"param":"dimensions"`) {
+		t.Fatalf("status %d: %s", res.status, res.body)
 	}
 }
 

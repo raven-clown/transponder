@@ -85,6 +85,39 @@ func TestProbeStates(t *testing.T) {
 	}
 }
 
+func TestProbeThresholds(t *testing.T) {
+	tests := []struct {
+		name      string
+		codes     []int
+		downAfter int
+		upAfter   int
+		probes    int
+		up        bool
+	}{
+		{name: "down_after 3 stays up after two failures", codes: []int{503}, downAfter: 3, probes: 2, up: true},
+		{name: "down_after 3 is down after three", codes: []int{503}, downAfter: 3, probes: 3, up: false},
+		{name: "up_after 2 stays down after one pass", codes: []int{503, 503, 200}, downAfter: 2, upAfter: 2, probes: 3, up: false},
+		{name: "up_after 2 is up after two passes", codes: []int{503, 503, 200, 200}, downAfter: 2, upAfter: 2, probes: 4, up: true},
+		{name: "a failure resets the passes toward up_after", codes: []int{503, 503, 200, 503, 200}, downAfter: 2, upAfter: 2, probes: 5, up: false},
+		{name: "zero thresholds take the defaults", codes: []int{503, 503}, probes: 2, up: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(answers(tt.codes...))
+			t.Cleanup(srv.Close)
+			p := quietProber(t, srv.Client())
+			p.Sync([]ProbeTarget{{Provider: "gpu1", URL: srv.URL + "/models", Interval: time.Second, DownAfter: tt.downAfter, UpAfter: tt.upAfter}})
+			for range tt.probes {
+				p.probe(t.Context(), "gpu1")
+			}
+			st, ok := p.State("gpu1")
+			if !ok || st.Up != tt.up {
+				t.Fatalf("state %+v, %v; want up %v", st, ok, tt.up)
+			}
+		})
+	}
+}
+
 func TestProbeConnectFailure(t *testing.T) {
 	srv := httptest.NewServer(answers(200))
 	url := srv.URL + "/models"

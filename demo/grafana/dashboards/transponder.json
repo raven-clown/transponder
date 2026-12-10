@@ -354,12 +354,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (le, route) (rate(transponder_queue_wait_seconds_bucket[1m])))",
+          "expr": "histogram_quantile(0.5, sum by (le, route) (rate(transponder_queue_wait_seconds_bucket{outcome=\"slot\"}[1m])))",
           "legendFormat": "{{route}} p50"
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(transponder_queue_wait_seconds_bucket[1m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(transponder_queue_wait_seconds_bucket{outcome=\"slot\"}[1m])))",
           "legendFormat": "{{route}} p95"
         }
       ],

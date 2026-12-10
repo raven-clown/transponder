@@ -133,11 +133,25 @@ func TestProviderHealthCheck(t *testing.T) {
 		t.Fatal("null did not remove the health check")
 	}
 
+	rec = e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"health_check": map[string]any{"interval": "10s", "down_after": 3, "up_after": 2}})
+	if hc := decodeBody(t, rec)["health_check"]; !reflect.DeepEqual(hc, map[string]any{"interval": "10s", "down_after": float64(3), "up_after": float64(2)}) {
+		t.Fatalf("patched health_check %v", hc)
+	}
+	if rc, err := Runtime(e.t.Context(), e.db, e.box, nil); err != nil || rc.Providers[0].HealthCheck.DownAfter == nil || *rc.Providers[0].HealthCheck.DownAfter != 3 {
+		t.Fatalf("runtime down_after: %v", err)
+	}
+	rec = e.do(auth.RoleAdmin, http.MethodPatch, "/providers/gpu1", map[string]any{"health_check": map[string]any{"interval": "10s"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+
 	for _, tt := range []struct {
 		hc    any
 		field string
 	}{
 		{map[string]any{"interval": "500ms"}, "health_check.interval"},
+		{map[string]any{"interval": "10s", "down_after": 0}, "health_check.down_after"},
+		{map[string]any{"interval": "10s", "up_after": -1}, "health_check.up_after"},
 		{map[string]any{"interval": "soon"}, "health_check.interval"},
 		{map[string]any{"interval": "10s", "path": "models"}, "health_check.path"},
 		{"10s", "health_check"},

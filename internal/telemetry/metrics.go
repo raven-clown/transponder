@@ -71,8 +71,8 @@ func NewMetrics(version string) *Metrics {
 			"Calls on this replica waiting for a slot because every target of their route is at its max_concurrency, by route.",
 			"route"),
 		queueWait: r.Histogram("transponder_queue_wait_seconds",
-			"Time a call waited for a slot, by route, whether a target took it or the wait ended without one.",
-			durationBuckets, "route"),
+			"Time a call waited for a slot, by route and how the wait ended: slot (a target took it), busy (queue_timeout or the request deadline), gone (the caller left) or error (the slot store failed).",
+			durationBuckets, "route", "outcome"),
 		upstreamUp: r.Gauge("transponder_upstream_up",
 			"1 while a provider's health checks pass and 0 once two in a row have failed, for providers with a health check only.",
 			"provider"),
@@ -247,12 +247,12 @@ func (m *Metrics) Queued(route string, delta int) {
 	m.queued.Add(float64(delta), route)
 }
 
-// QueueWait records how long a call on route waited before a target took it.
-func (m *Metrics) QueueWait(route string, d time.Duration) {
+// QueueWait records how long a call on route waited for a slot and how the wait ended.
+func (m *Metrics) QueueWait(route, outcome string, d time.Duration) {
 	if m == nil {
 		return
 	}
-	m.queueWait.Observe(d.Seconds(), route)
+	m.queueWait.Observe(d.Seconds(), route, outcome)
 }
 
 // UpstreamUp sets whether a probed provider is up.

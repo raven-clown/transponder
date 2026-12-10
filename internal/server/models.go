@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 )
 
 type wireModel struct {
@@ -29,6 +30,28 @@ func (g *gateway) models(w http.ResponseWriter, r *http.Request) {
 	}{"list", data})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "api_error", "", "", "could not encode the model list")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body) //nolint:gosec // JSON we encoded, served as application/json
+}
+
+// model answers the SDKs' models.retrieve with one item of the caller's list. A name the list
+// does not have is 404 whether or not a route serves it, so it shows nothing about routes the
+// caller may not use.
+func (g *gateway) model(w http.ResponseWriter, r *http.Request) {
+	c := g.begin(w, r, "models")
+	if c == nil {
+		return
+	}
+	name := r.PathValue("model")
+	if !slices.Contains(c.router.ModelsFor(c.id), name) {
+		c.fail(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "model", "model "+name+" is not in your model list")
+		return
+	}
+	body, err := json.Marshal(wireModel{ID: name, Object: "model", OwnedBy: "transponder"})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "api_error", "", "", "could not encode the model")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

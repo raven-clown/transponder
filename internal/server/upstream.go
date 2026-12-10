@@ -191,6 +191,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 			s.left = append(s.left, leave{i, "busy"})
 			continue
 		}
+		s.last = i == len(c.plan.Targets)-1 && len(full) == 0
 		answered, stop := g.tryOn(c, &s, i, t, attempt, release)
 		if answered {
 			return
@@ -275,6 +276,7 @@ type leave struct {
 // tried.
 func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt func() error, release func()) (answered, stop bool) {
 	ctx := c.r.Context()
+	c.hasFallback = !s.last
 	g.use(c, t, s.fallbacksAt(i))
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)
@@ -352,7 +354,7 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 		m.Queued(route, 1)
 		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
 		m.Queued(route, -1)
-		m.QueueWait(route, g.d.Now().Sub(began))
+		m.QueueWait(route, waitOutcome(c.r.Context(), err), g.d.Now().Sub(began))
 		if err != nil {
 			if !errors.Is(err, router.ErrBusy) && c.r.Context().Err() == nil {
 				s.slotErr = err
@@ -368,6 +370,22 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 		if answered || stop {
 			return answered, false
 		}
+	}
+}
+
+// waitOutcome names how a wait for a slot ended, for the queue wait histogram: a target took
+// the call (slot), none did before queue_timeout or the request deadline (busy), the caller
+// left (gone), or the slot store failed (error).
+func waitOutcome(ctx context.Context, err error) string {
+	switch {
+	case err == nil:
+		return "slot"
+	case errors.Is(err, router.ErrBusy) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "busy"
+	case ctx.Err() != nil:
+		return "gone"
+	default:
+		return "error"
 	}
 }
 

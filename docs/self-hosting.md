@@ -176,7 +176,8 @@ routes:
 
 - Each replica sends `GET {base_url}{path}` every interval, with no key and none of the provider's `headers`. `path` defaults to `/models`, which vLLM, Ollama and llama.cpp all serve under `/v1`.
 - Any answer below 500 passes, so a vLLM started with `--api-key` that answers 401 to the probe is up. No answer, a timeout or a 5xx fails. A probe gives up after the interval or 10 seconds, whichever is shorter.
-- Two failed probes in a row mark the provider down. Its targets then go last in every route, whatever their tier, until one probe passes. A down provider is still tried when everything else has failed.
+- By default, two failed probes in a row mark the provider down, as `down_after` sets it. Its targets then go last in every route, whatever their tier, until one probe passes. A down provider is still tried when everything else has failed.
+- `down_after` and `up_after` change those counts. A GPU server that drops a probe now and then under load stays up with `down_after: 3`, and one that answers before its model is loaded stays down until `up_after: 2` probes pass in a row.
 - A provider starts up, so a gateway that starts before its servers serves the first calls.
 - Probes start, stop and reset with the config: a provider added through the admin API is probed within one interval.
 
@@ -344,7 +345,7 @@ The [demo](../demo/README.md) runs this setup with Docker Compose: `docker-compo
 | `transponder_upstream_inflight{provider,model}` | Calls running on each target on this replica |
 | `transponder_upstream_up{provider}` | 1 while a probed provider passes its health checks, 0 once it is down |
 | `transponder_queued_requests{route}` | Calls waiting for a slot |
-| `transponder_queue_wait_seconds{route}` | How long calls waited for a slot, including waits that ended without one |
+| `transponder_queue_wait_seconds{route,outcome}` | How long calls waited for a slot; `outcome="slot"` for the ones a target took, `busy` for the ones answered 429 |
 | `transponder_fallbacks_total{reason="busy"}` | Calls that moved on because a target was full |
 | `transponder_limited_total{reason="upstream_busy"}` | Calls that got 429 because every target stayed full |
 

@@ -1092,10 +1092,13 @@ components:
         Each replica sends `GET {base_url}{path}` every interval, with no credentials and a
         timeout of the interval or 10s, whichever is shorter. An answer below 500 passes. Two
         failures in a row mark the provider down, which puts its targets last in every route,
-        and one pass marks it up. Without a health check the provider is not probed.
+        and one pass marks it up, unless `up_after` or `down_after` say otherwise. Without a
+        health check the provider is not probed.
       properties:
         interval: { type: string, description: "A duration of at least 1s, such as 10s." }
         path: { type: string, description: "Starts with /. Left out means /models." }
+        down_after: { type: integer, minimum: 1, description: "Failed probes in a row that mark the provider down. Left out means 2." }
+        up_after: { type: integer, minimum: 1, description: "Passed probes in a row that mark a down provider up. Left out means 1." }
 
     ProviderCreate:
       type: object
