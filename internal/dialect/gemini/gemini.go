@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/raven-clown/transponder/internal/schema"
@@ -407,19 +408,21 @@ func ModelPath(model string) (string, error) {
 	return "models/" + name, nil
 }
 
-// EncodeEmbedRequest renders a batchEmbedContents body.
-func EncodeEmbedRequest(model string, input []string) ([]byte, error) {
+// EncodeEmbedRequest renders a batchEmbedContents body. A positive dims is sent as
+// outputDimensionality on each request, and zero leaves the field out.
+func EncodeEmbedRequest(model string, input []string, dims int) ([]byte, error) {
 	path, err := ModelPath(model)
 	if err != nil {
 		return nil, err
 	}
 	type embedReq struct {
-		Model   string  `json:"model"`
-		Content content `json:"content"`
+		Model                string  `json:"model"`
+		Content              content `json:"content"`
+		OutputDimensionality int     `json:"outputDimensionality,omitempty"`
 	}
 	reqs := make([]embedReq, len(input))
 	for i, in := range input {
-		reqs[i] = embedReq{Model: path, Content: content{Parts: []part{{Text: in}}}}
+		reqs[i] = embedReq{Model: path, Content: content{Parts: []part{{Text: in}}}, OutputDimensionality: dims}
 	}
 	return json.Marshal(struct {
 		Requests []embedReq `json:"requests"`
@@ -428,7 +431,9 @@ func EncodeEmbedRequest(model string, input []string) ([]byte, error) {
 
 // DecodeEmbedResponse reads a batchEmbedContents response. Gemini does not always report
 // tokens for embeddings, so they are estimated from the input at four characters a token.
-func DecodeEmbedResponse(body []byte, model string, input []string) (*schema.EmbedResponse, error) {
+// A positive dims means the vectors were shrunk, and gemini-embedding-001 does not normalize
+// those, so they are scaled to unit length to match the other sizes in an index.
+func DecodeEmbedResponse(body []byte, model string, input []string, dims int) (*schema.EmbedResponse, error) {
 	var w struct {
 		Embeddings []struct {
 			Values []float32 `json:"values"`
@@ -439,10 +444,28 @@ func DecodeEmbedResponse(body []byte, model string, input []string) (*schema.Emb
 	}
 	resp := &schema.EmbedResponse{Model: model}
 	for _, e := range w.Embeddings {
+		if dims > 0 {
+			normalize(e.Values)
+		}
 		resp.Vectors = append(resp.Vectors, e.Values)
 	}
 	for _, in := range input {
 		resp.Usage.InputTokens += tokens.Estimate(in)
 	}
 	return resp, nil
+}
+
+// normalize scales v to unit length in place. A zero vector stays as it is.
+func normalize(v []float32) {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	if sum == 0 {
+		return
+	}
+	n := math.Sqrt(sum)
+	for i, x := range v {
+		v[i] = float32(float64(x) / n)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -87,6 +88,22 @@ func TestChatStreamCut(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 		return
+	}
+}
+
+func TestEmbedDimensions(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = w.Write([]byte(`{"embeddings":[{"values":[0.5]}]}`))
+	}))
+	defer srv.Close()
+	if _, err := New("g", srv.URL, "gk", nil).Embed(context.Background(), &schema.EmbedRequest{Model: "gemini-embedding-001", Input: []string{"a"}, Dimensions: 128}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `"outputDimensionality":128`; !strings.Contains(body, want) {
+		t.Fatalf("body %s lacks %s", body, want)
 	}
 }
 

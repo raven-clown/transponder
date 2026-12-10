@@ -7,6 +7,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `providers[].health_check.down_after` and `up_after` set how many probes in a row mark a provider down (default 2) and up again (default 1). `0` or below is refused at load, naming the provider, and by the admin API with 400 on `health_check.down_after` or `health_check.up_after` (#308).
 
+### Added
+
+- `/v1/embeddings` passes `dimensions` to Gemini targets as `outputDimensionality` on each request of the batch, so vectors come back at the size the caller asked for, scaled to unit length as OpenAI's are. A value that is not a positive integer gets 400 `invalid_request_error` with `param: dimensions` (#323).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
