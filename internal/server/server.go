@@ -106,26 +106,26 @@ type gateway struct {
 
 // call is one gateway request on its way through.
 type call struct {
-	w           http.ResponseWriter
-	r           *http.Request
-	body        []byte
-	rec         store.UsageRecord
-	plan        router.Plan
-	claimed     func()                      // gives back the plan's count on its first target until an attempt takes it
-	resolved    router.Resolved             // the target being tried
-	hasFallback bool                        // another target remains after this attempt
-	refuses     func(router.Resolved) error // the input error a target would give, known without an attempt; may be nil
-	checked     *parsed                     // the canonical request precheck read, kept for the call's other full targets
-	cut         bool                        // the answering target's stream broke after it had started
-	inFlight    bool                        // an attempt is running, or was when the call's context ended, so a provider may bill it
-	tried       bool                        // a provider was asked, so the metrics name it
-	span        *telemetry.Span             // the request's span; nil when tracing is off
-	fail        errorFunc
-	id          auth.Identity
-	caller      limits.Caller
-	ticket      *limits.Ticket
-	router      *router.Router  // the config the call started on
-	limiter     *limits.Limiter // nil when nothing is limited
+	w        http.ResponseWriter
+	r        *http.Request
+	body     []byte
+	rec      store.UsageRecord
+	plan     router.Plan
+	claimed  func()                      // gives back the plan's count on its first target until an attempt takes it
+	resolved router.Resolved             // the target being tried
+	fallback func() bool                 // whether a target after this attempt could take the call; nil when none is left
+	refuses  func(router.Resolved) error // the input error a target would give, known without an attempt; may be nil
+	checked  *parsed                     // the canonical request precheck read, kept for the call's other full targets
+	cut      bool                        // the answering target's stream broke after it had started
+	inFlight bool                        // an attempt is running, or was when the call's context ended, so a provider may bill it
+	tried    bool                        // a provider was asked, so the metrics name it
+	span     *telemetry.Span             // the request's span; nil when tracing is off
+	fail     errorFunc
+	id       auth.Identity
+	caller   limits.Caller
+	ticket   *limits.Ticket
+	router   *router.Router  // the config the call started on
+	limiter  *limits.Limiter // nil when nothing is limited
 }
 
 // errorFunc writes an error in the caller's dialect.

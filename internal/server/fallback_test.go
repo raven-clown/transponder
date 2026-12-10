@@ -225,8 +225,8 @@ func TestRateLimitThenServerError(t *testing.T) {
 }
 
 func TestRateLimitWithSkippedTarget(t *testing.T) {
-	// One target cannot carry an image and the other is rate limiting, so not every provider
-	// is waiting on a limit: the caller keeps the 502 and fixes the request.
+	// One target cannot carry an image and the other is rate limiting. Only the second could
+	// ever answer, so the caller is told to wait for it, not that the providers failed.
 	limited := statusUpstream(t, http.StatusTooManyRequests, "{}")
 	routes := []router.Route{{Match: "*", Targets: []router.Target{
 		{Provider: echo.New("echo"), Type: "echo"},
@@ -234,8 +234,8 @@ func TestRateLimitWithSkippedTarget(t *testing.T) {
 	}}}
 	e := setupRoutes(t, routes)
 	res := e.messages(t, nil, `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"type":"image","source":{}}]}]}`)
-	if res.status != http.StatusBadGateway || errorCode(t, res) != "upstream_error" {
-		t.Fatalf("status %d: %s", res.status, res.body)
+	if res.status != http.StatusTooManyRequests || errorCode(t, res) != "upstream_rate_limited" || res.header.Get("Retry-After") == "" {
+		t.Fatalf("status %d, headers %v: %s", res.status, res.header, res.body)
 	}
 }
 

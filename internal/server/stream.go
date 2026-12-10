@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -198,7 +199,7 @@ func startEvent(ev schema.Event) bool { return ev.Type == schema.EventStart }
 // attempt returns a context that is cancelled when the first event from the call's target
 // takes longer than its attempt timeout. started stops the clock and reports whether the
 // event came in time. For non-streamed calls, headerAttempt bounds response headers only
-// when another target remains; the request timeout bounds the last target.
+// when another target could take the call; the request timeout bounds the rest.
 func (g *gateway) attempt(ctx context.Context, c *call) (actx context.Context, started func() bool, cancel context.CancelFunc) {
 	actx, cancel = context.WithCancel(ctx)
 	limit := c.resolved.AttemptTimeout
@@ -213,11 +214,13 @@ func (g *gateway) attempt(ctx context.Context, c *call) (actx context.Context, s
 }
 
 // headerAttempt bounds a non-streamed attempt's wait for response headers by the attempt timeout
-// when another target remains. The last target runs until the request timeout. The clock stops
-// at the first response byte, so the body is bound only by the request timeout.
+// when another target could take the call. When the clock runs out with none that could, the
+// attempt runs on until the request timeout, since cutting it would only end in a refusal. The
+// clock stops at the first response byte, so the body is bound only by the request timeout.
 func (g *gateway) headerAttempt(c *call) (ctx context.Context, fail func(error) error, done func()) {
 	ctx, cancel := context.WithCancel(upstreamContext(c))
-	if !c.hasFallback {
+	fallback := c.fallback
+	if fallback == nil {
 		return ctx, func(err error) error { return err }, cancel
 	}
 	limit := c.resolved.AttemptTimeout
@@ -231,10 +234,18 @@ func (g *gateway) headerAttempt(c *call) (ctx context.Context, fail func(error) 
 		waiting = iota
 		answered
 		timedOut
+		finished
 	)
-	var state atomic.Int32
+	var (
+		state atomic.Int32
+		// deciding is held while the clock checks the other targets, so done waits for that
+		// check to stop reading the call before the call moves on.
+		deciding sync.Mutex
+	)
 	timer := time.AfterFunc(limit, func() {
-		if state.CompareAndSwap(waiting, timedOut) {
+		deciding.Lock()
+		defer deciding.Unlock()
+		if state.Load() == waiting && fallback() && state.CompareAndSwap(waiting, timedOut) {
 			cancel()
 		}
 	})
@@ -251,7 +262,10 @@ func (g *gateway) headerAttempt(c *call) (ctx context.Context, fail func(error) 
 		return err
 	}
 	return ctx, fail, func() {
+		state.CompareAndSwap(waiting, finished)
 		timer.Stop()
+		deciding.Lock()
+		deciding.Unlock() //nolint:staticcheck // an empty section: it waits out a check still running
 		cancel()
 	}
 }

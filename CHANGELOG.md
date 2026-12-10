@@ -37,6 +37,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `POST /v1/messages/count_tokens` on a route with no Anthropic target answers 200 `{"input_tokens": N}` from a local estimate of the request, marked `X-Transponder-Estimated: true`, instead of 404. Claude Code can size its context against a self-hosted, OpenAI or Gemini route. The estimate counts documents once instead of treating base64 data as tokens. It is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code (#320).
 - `transponder keys create --expires-in <duration>` and `--expires-at <RFC 3339 time>` make a key that stops working at that time. Giving both, a time in the past, or a duration of zero or less exits 1 and writes nothing (#321).
 
+### Fixed
+
+- `GET /admin/v1/usage` with only a `to` before the start of this month answers 400 naming `to`, "to must be after the start of this month when from is not given", instead of "to must be after from" about a `from` the caller never sent.
+- The help of `transponder_upstream_up` and the Grafana panel for it name `down_after` and `up_after` instead of saying two failed probes mark a provider down, which stopped being fixed in #339.
+- A call whose every target that could take the request answered 429 or 529 gets 429 `upstream_rate_limited` with `Retry-After` even when another target was skipped for not being able to carry it. Before, the skipped target turned the answer into 502 `upstream_error` with no wait to go by.
+- A full target is checked against the request only when the call is about to wait for it. Before, a call read and converted its request for every full Gemini or Anthropic target it passed, about 16 ms for a 4 MiB body, even when the next target was free and answered.
+- A call that is not streamed is no longer cut at `attempt_timeout` when no other target of the route could take the request, such as a text-only target behind one that is reading an image. It runs on until `request_timeout`, as on the last target, instead of ending in the other target's refusal.
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed

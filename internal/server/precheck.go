@@ -16,14 +16,21 @@ import (
 // a slot pays nothing for it. Any error other than a refusal is left for the attempt to find,
 // and the call still waits for the slot.
 func precheck(c *call, t router.Resolved) *attemptError {
+	return refusal(c.rec.Endpoint, c.body, &c.checked, t)
+}
+
+// refusal is precheck on endpoint's request body, reading it into *cache once for every target
+// it checks. It touches nothing of the call, so the attempt clock can run it alongside the
+// attempt with a cache of its own.
+func refusal(endpoint string, body []byte, cache **parsed, t router.Resolved) *attemptError {
 	var err error
-	switch c.rec.Endpoint {
+	switch endpoint {
 	case "chat.completions":
-		err = check(c, t, "openai", openai.ParseChatRequest, checkChat)
+		err = check(body, cache, t, "openai", openai.ParseChatRequest, checkChat)
 	case "messages":
-		err = check(c, t, "anthropic", anthropic.DecodeRequest, checkChat)
+		err = check(body, cache, t, "anthropic", anthropic.DecodeRequest, checkChat)
 	case "embeddings":
-		err = check(c, t, "openai", openai.ParseEmbedRequest, checkEmbed)
+		err = check(body, cache, t, "openai", openai.ParseEmbedRequest, checkEmbed)
 	}
 	var ae *attemptError
 	if errors.As(err, &ae) && ae.input {
@@ -42,22 +49,22 @@ type parsed struct {
 // not speak dialect, and has run convert it with t's adapter. The body is read once per call,
 // however many targets are full. A body the gateway cannot read into the canonical request is
 // refused by every such target, whatever its adapter.
-func check[R any](c *call, t router.Resolved, dialect string, parse func([]byte) (R, error), run func(provider.Checker, R, string) error) error {
+func check[R any](body []byte, cache **parsed, t router.Resolved, dialect string, parse func([]byte) (R, error), run func(provider.Checker, R, string) error) error {
 	if _, native := nativeOf(t.Provider, dialect); native {
 		return nil
 	}
-	if c.checked == nil {
-		req, err := parse(c.body)
-		c.checked = &parsed{req: req, err: err}
+	if *cache == nil {
+		req, err := parse(body)
+		*cache = &parsed{req: req, err: err}
 	}
-	if c.checked.err != nil {
-		return badInput(c.checked.err)
+	if (*cache).err != nil {
+		return badInput((*cache).err)
 	}
 	ck, ok := t.Provider.(provider.Checker)
 	if !ok {
 		return nil
 	}
-	if err := run(ck, c.checked.req.(R), t.Model); err != nil {
+	if err := run(ck, (*cache).req.(R), t.Model); err != nil {
 		return failed(err, false)
 	}
 	return nil

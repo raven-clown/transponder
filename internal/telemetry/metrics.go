@@ -74,7 +74,7 @@ func NewMetrics(version string) *Metrics {
 			"Time a call waited for a slot, by route and how the wait ended: slot (a target took it), busy (queue_timeout or the request deadline), gone (the caller left) or error (the slot store failed).",
 			durationBuckets, "route", "outcome"),
 		upstreamUp: r.Gauge("transponder_upstream_up",
-			"1 while a provider's health checks pass and 0 once two in a row have failed, for providers with a health check only.",
+			"1 while a provider's health checks pass and 0 once down_after in a row (2 by default) have failed, until up_after in a row (1 by default) pass, for providers with a health check only.",
 			"provider"),
 		fallbacks: r.Counter("transponder_fallbacks_total",
 			"Times a call moved on to the next target of its route, by the providers left and tried next and why.",

@@ -180,19 +180,12 @@ func (g *gateway) run(c *call, attempt func() error) {
 				// running there.
 				c.unclaim()
 			}
-			// A full target whose adapter would refuse the request is passed over now, not
-			// waited for, and neither are full targets of its type and model.
-			if ae := precheck(c, t); ae != nil {
-				g.use(c, t, s.moved)
-				g.skip(&s, i, t, g.try(c, i), ae)
-				continue
-			}
 			full, fullAt = append(full, t), append(fullAt, i)
 			s.left = append(s.left, leave{i, "busy"})
 			continue
 		}
 		s.last = i == len(c.plan.Targets)-1 && len(full) == 0
-		answered, stop := g.tryOn(c, &s, i, t, attempt, release)
+		answered, stop := g.tryOn(c, &s, i, t, slices.Concat(full, c.plan.Targets[i+1:]), attempt, release)
 		if answered {
 			return
 		}
@@ -201,6 +194,7 @@ func (g *gateway) run(c *call, attempt func() error) {
 			break
 		}
 	}
+	full, fullAt = g.passOver(c, &s, full, fullAt)
 	// Every full target has been checked, so the parsed request is not kept through the wait.
 	c.checked = nil
 	if len(full) > 0 {
@@ -272,11 +266,14 @@ type leave struct {
 }
 
 // tryOn runs one attempt on t, target i of the plan, holding a slot on it that release
-// gives back. answered says the caller has its answer; stop says no other target should be
-// tried.
-func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt func() error, release func()) (answered, stop bool) {
+// gives back, with rest the targets the call could move on to. answered says the caller has
+// its answer; stop says no other target should be tried.
+func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, rest []router.Resolved, attempt func() error, release func()) (answered, stop bool) {
 	ctx := c.r.Context()
-	c.hasFallback = !s.last
+	c.fallback = nil
+	if !s.last {
+		c.fallback = fallsBack(c, s, rest)
+	}
 	g.use(c, t, s.fallbacksAt(i))
 	try := g.try(c, i)
 	err := g.attemptOn(c, i, t, attempt, release)
@@ -329,9 +326,8 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 // skip records that t, target i of the plan, could not take the request.
 func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemptError) {
 	s.input = ae
-	// A target that could not take the request never answered, so the caller is not told
-	// that every provider is rate limiting when one of them was skipped.
-	s.rateLimited = false
+	// rateLimited is left as it is: a target that could not take the request could never
+	// answer it, so a rate limit on the ones that could is still the whole story.
 	tr.skipped()
 	s.left = append(s.left, leave{i, "unsupported"})
 	if !ae.server {
@@ -366,7 +362,7 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 		i := fullAt[k]
 		full, fullAt = slices.Delete(full, k, k+1), slices.Delete(fullAt, k, k+1)
 		s.last = len(full) == 0
-		answered, stop := g.tryOn(c, s, i, t, attempt, release)
+		answered, stop := g.tryOn(c, s, i, t, slices.Clone(full), attempt, release)
 		if answered || stop {
 			return answered, false
 		}
@@ -387,6 +383,58 @@ func waitOutcome(ctx context.Context, err error) string {
 	default:
 		return "error"
 	}
+}
+
+// fallsBack returns a check of whether one of rest could take the call, or nil when none is
+// left. The attempt clock runs the check on its own goroutine once it runs out, so it copies
+// what it needs now and reads the body into a parse of its own, and a call that answers in
+// time never reads the request for targets it did not need.
+func fallsBack(c *call, s *runState, rest []router.Resolved) func() bool {
+	var maybe []router.Resolved
+	for _, t := range rest {
+		if slices.Contains(s.refused, kind{t.Type, t.Model}) {
+			continue
+		}
+		if c.refuses != nil && c.refuses(t) != nil {
+			continue
+		}
+		maybe = append(maybe, t)
+	}
+	if len(maybe) == 0 {
+		return nil
+	}
+	endpoint, body := c.rec.Endpoint, c.body
+	return func() bool {
+		var cache *parsed
+		for _, t := range maybe {
+			if refusal(endpoint, body, &cache, t) == nil {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// passOver leaves out the full targets whose adapter would refuse the request, and records
+// them as skipped, so the call does not wait for one; queue then leaves out the full targets of
+// their type and model. It runs only once no free target has answered, so a call that one did
+// never reads the request for a target it did not wait for.
+func (g *gateway) passOver(c *call, s *runState, full []router.Resolved, fullAt []int) ([]router.Resolved, []int) {
+	var keep []router.Resolved
+	var keepAt []int
+	for k, t := range full {
+		i := fullAt[k]
+		ae := precheck(c, t)
+		if ae == nil {
+			keep, keepAt = append(keep, t), append(keepAt, i)
+			continue
+		}
+		// It was left as busy, but the reason it cannot serve the call is the request.
+		s.left = slices.DeleteFunc(s.left, func(l leave) bool { return l.at == i && l.reason == "busy" })
+		g.use(c, t, s.moved)
+		g.skip(s, i, t, g.try(c, i), ae)
+	}
+	return keep, keepAt
 }
 
 // canTake leaves out the full targets of a provider type and model that has refused the

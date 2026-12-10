@@ -3,10 +3,13 @@ package server_test
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/router"
+	"github.com/raven-clown/transponder/internal/schema"
 	"github.com/raven-clown/transponder/internal/server"
 )
 
@@ -74,6 +77,33 @@ func TestPrecheckRefusalCountsNoFallback(t *testing.T) {
 	}
 }
 
+// countingGemini is the Gemini adapter with a count of the checks run on it.
+type countingGemini struct {
+	*gemini.Adapter
+	checks atomic.Int64
+}
+
+func (g *countingGemini) CheckChat(req *schema.ChatRequest) error {
+	g.checks.Add(1)
+	return g.Adapter.CheckChat(req)
+}
+
+// A full target is checked only when the call is about to wait for it, so a call that a later
+// free target answers reads no request for it.
+func TestFullTargetIsCheckedOnlyBeforeAWait(t *testing.T) {
+	gm := countedUpstream(t, status(200, okGenerate))
+	oa := countedUpstream(t, status(200, okChat))
+	ck := &countingGemini{Adapter: gemini.New("gem", gm.srv.URL, "k", gm.srv.Client())}
+	routes := route("m", oneSlot(router.Target{Provider: ck, Type: "gemini", Model: "gemini-2.5-flash"}), oaTarget("b", "", oa))
+	routes[0].QueueTimeout = time.Hour
+	r := router.New(routes)
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	if code := e.chat(t, ping).Code; code != http.StatusOK || oa.calls.Load() != 1 || ck.checks.Load() != 0 {
+		t.Fatalf("status %d, calls b %d, checks on the full target %d", code, oa.calls.Load(), ck.checks.Load())
+	}
+}
+
 // Gemini's refusal of a model name belongs to that model, so a full Gemini target with another
 // model is still waited for.
 func TestModelRefusalKeepsOtherModelsInQueue(t *testing.T) {
@@ -114,11 +144,14 @@ func TestFullTargetThatCanTakeIsWaitedFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	releaseGem, _, _ := r.Take(t.Context(), p.Targets[0])
+	releaseGem, ok, err := r.Take(t.Context(), p.Targets[0])
+	if !ok || err != nil {
+		t.Fatalf("Take gemini: ok %v, err %v", ok, err)
+	}
 	defer releaseGem()
-	releaseB, ok, _ := r.Take(t.Context(), p.Targets[1])
-	if !ok {
-		t.Fatal("Take refused")
+	releaseB, ok, err := r.Take(t.Context(), p.Targets[1])
+	if !ok || err != nil {
+		t.Fatalf("Take b: ok %v, err %v", ok, err)
 	}
 	e := setupMetered(t, nil, withRouter(r))
 	done := make(chan int)

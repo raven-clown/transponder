@@ -122,6 +122,8 @@ func TestUsageInvalid(t *testing.T) {
 		{"from=2026-11-02&to=2026-11-01", "to", "to must be after from"},
 		{"from=2026-11-21", "from", "from must be before now when to is not given"},
 		{"from=2026-11-20T12:00:00Z", "from", "from must be before now when to is not given"},
+		{"to=2026-10-15", "to", "to must be after the start of this month when from is not given"},
+		{"to=2026-11-01", "to", "to must be after the start of this month when from is not given"},
 		{"limit=1000", "limit", ""},
 	} {
 		rec := e.do(auth.RoleViewer, http.MethodGet, "/usage?"+tt.query, nil)
