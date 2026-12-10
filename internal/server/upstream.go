@@ -329,9 +329,8 @@ func (g *gateway) tryOn(c *call, s *runState, i int, t router.Resolved, attempt 
 // skip records that t, target i of the plan, could not take the request.
 func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemptError) {
 	s.input = ae
-	// A target that could not take the request never answered, so the caller is not told
-	// that every provider is rate limiting when one of them was skipped.
-	s.rateLimited = false
+	// rateLimited is left as it is: a target that could not take the request could never
+	// answer it, so a rate limit on the ones that could is still the whole story.
 	tr.skipped()
 	s.left = append(s.left, leave{i, "unsupported"})
 	if !ae.server {

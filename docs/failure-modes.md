@@ -13,7 +13,7 @@ After `settings.cooldown_failures` failures in a row (default 3), a target is pu
 | Fall back on 5xx, 429, 529, 401 and a closed connection | `TestFallbackOnServerError`, `TestFallbackReasons` in `internal/server/fallback_test.go` |
 | No fallback on the caller's own bad request | `TestNoFallbackOnBadRequest` in `internal/server/fallback_test.go` |
 | Every target fails | `TestAllTargetsFail` in `internal/server/fallback_test.go` |
-| Every target is rate limiting | `TestAllTargetsRateLimited`, `TestRateLimitedWithoutRetryAfter`, `TestRateLimitThenServerError` in `internal/server/fallback_test.go`, and `TestRateLimitRetryAfterCountsDown`, `TestRateLimitKeepsAnExpiredDeadline` in `internal/server/rate_limit_deadline_test.go` |
+| Every target that can take the request is rate limiting | `TestAllTargetsRateLimited`, `TestRateLimitWithSkippedTarget`, `TestRateLimitedWithoutRetryAfter`, `TestRateLimitThenServerError` in `internal/server/fallback_test.go`, and `TestRateLimitRetryAfterCountsDown`, `TestRateLimitKeepsAnExpiredDeadline` in `internal/server/rate_limit_deadline_test.go` |
 | A `Retry-After` is read in both forms and bounded | `TestRetryAfter` in `internal/provider/provider_test.go` |
 | A deadline that has run out stays the earliest one | `TestRateLimitKeepsAnExpiredDeadline` in `internal/server/rate_limit_deadline_test.go` |
 | A provider ready now outranks a later deadline | `TestRateLimitImmediateOutranksALaterDeadline` in `internal/server/fallback_test.go` |

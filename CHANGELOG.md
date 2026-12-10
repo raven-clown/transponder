@@ -41,6 +41,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `GET /admin/v1/usage` with only a `to` before the start of this month answers 400 naming `to`, "to must be after the start of this month when from is not given", instead of "to must be after from" about a `from` the caller never sent.
 - The help of `transponder_upstream_up` and the Grafana panel for it name `down_after` and `up_after` instead of saying two failed probes mark a provider down, which stopped being fixed in #339.
+- A call whose every target that could take the request answered 429 or 529 gets 429 `upstream_rate_limited` with `Retry-After` even when another target was skipped for not being able to carry it. Before, the skipped target turned the answer into 502 `upstream_error` with no wait to go by.
 
 ## [0.4.1] - 2026-12-07
 
