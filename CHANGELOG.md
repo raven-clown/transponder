@@ -23,6 +23,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `transponder keys list [--json]` prints each API key's name, role, teams, disabled flag, expiry and last four characters, never a secret. `transponder keys disable --name <name>` and `transponder keys enable --name <name>` switch a key off or on from the command line, with an audit record whose actor is `cli`, without the admin API. They skip the `last_admin` check and warn on stderr when no usable admin key is left (#312).
 
+### Changed
+
+- `transponder_queue_wait_seconds` has an `outcome` label saying how each wait ended: `slot` when a target took the call, `busy` for a 429 `upstream_busy` at `queue_timeout` or the request deadline, `gone` when the caller left, and `error` when the slot store failed. Served waits and waits that ended in a 429 can be told apart again. A query for served waits only adds `outcome="slot"`, as the demo dashboard's "Wait for a slot" panel now does, and a query that sums by `route` keeps working (#303).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed

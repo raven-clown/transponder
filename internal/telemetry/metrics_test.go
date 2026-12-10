@@ -74,7 +74,7 @@ func TestMetricsRequestDone(t *testing.T) {
 	m.Queued("fast", 1)
 	m.Queued("fast", 1)
 	m.Queued("fast", -1)
-	m.QueueWait("fast", 300*time.Millisecond)
+	m.QueueWait("fast", "slot", 300*time.Millisecond)
 	m.ConfigReloaded(true)
 	m.ConfigReloaded(true)
 	m.ConfigReloaded(false)
@@ -103,8 +103,8 @@ func TestMetricsRequestDone(t *testing.T) {
 		`transponder_upstream_duration_seconds_count{provider="oa",model="gpt-4o-mini"} 1`,
 		`transponder_fallbacks_total{route="fast",from="oa",to="claude",reason="server_error"} 1`,
 		`transponder_queued_requests{route="fast"} 1`,
-		`transponder_queue_wait_seconds_bucket{route="fast",le="0.5"} 1`,
-		`transponder_queue_wait_seconds_count{route="fast"} 1`,
+		`transponder_queue_wait_seconds_bucket{route="fast",outcome="slot",le="0.5"} 1`,
+		`transponder_queue_wait_seconds_count{route="fast",outcome="slot"} 1`,
 		`transponder_config_reloads_total{result="ok"} 2`,
 		`transponder_config_reloads_total{result="failed"} 1`,
 	)
@@ -156,7 +156,7 @@ func TestNilMetrics(t *testing.T) {
 	m.Attempt("p", "m", false, true, time.Second)
 	m.Fallback("r", "a", "b", "error")
 	m.Queued("r", 1)
-	m.QueueWait("r", time.Second)
+	m.QueueWait("r", "slot", time.Second)
 	m.ConfigReloaded(true)
 	rec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))

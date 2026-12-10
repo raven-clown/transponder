@@ -144,7 +144,7 @@ func TestQueueServesFreedSlot(t *testing.T) {
 	}
 	wantMetrics(t, e.scrape(t),
 		`transponder_queued_requests{route="m"} 0`,
-		`transponder_queue_wait_seconds_count{route="m"} 1`,
+		`transponder_queue_wait_seconds_count{route="m",outcome="slot"} 1`,
 	)
 }
 
@@ -194,7 +194,7 @@ func TestQueueEndsAtRequestTimeout(t *testing.T) {
 	if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
 		t.Fatalf("error code %q", code)
 	}
-	wantMetrics(t, e.scrape(t), `transponder_queue_wait_seconds_count{route="m"} 1`)
+	wantMetrics(t, e.scrape(t), `transponder_queue_wait_seconds_count{route="m",outcome="busy"} 1`)
 }
 
 // A wait that ends at queue_timeout with no slot is still counted in the queue wait histogram,
@@ -212,8 +212,34 @@ func TestQueueTimeoutWaitCounted(t *testing.T) {
 	}
 	wantMetrics(t, e.scrape(t),
 		`transponder_queued_requests{route="m"} 0`,
-		`transponder_queue_wait_seconds_count{route="m"} 1`,
+		`transponder_queue_wait_seconds_count{route="m",outcome="busy"} 1`,
 	)
+}
+
+// A caller who leaves while waiting for a slot is counted as gone, apart from the waits that
+// ended in a 429.
+func TestQueueCallerLeavesWaitCounted(t *testing.T) {
+	up := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", up)))
+	routes[0].QueueTimeout = time.Minute
+	r := router.New(routes)
+	defer hold(t, r)()
+	e := setupMetered(t, nil, withRouter(r))
+	ctx, cancel := context.WithCancel(t.Context())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(ping))
+	req.Header.Set("Authorization", "Bearer "+e.keys[auth.RoleMember])
+	done := make(chan struct{})
+	go func() {
+		e.h.ServeHTTP(httptest.NewRecorder(), req)
+		close(done)
+	}()
+	waitQueued(t, e)
+	cancel()
+	<-done
+	if up.calls.Load() != 0 {
+		t.Fatalf("calls %d", up.calls.Load())
+	}
+	wantMetrics(t, e.scrape(t), `transponder_queue_wait_seconds_count{route="m",outcome="gone"} 1`)
 }
 
 // A queued call whose attempt fails waits again for the full targets it has not tried, and
@@ -762,6 +788,9 @@ func TestSlotStoreDown(t *testing.T) {
 				t.Fatal("a provider was called")
 			}
 			wantMetrics(t, e.scrape(t), `transponder_limited_total{reason="overloaded"} 1`)
+			if tt.queue > 0 {
+				wantMetrics(t, e.scrape(t), `transponder_queue_wait_seconds_count{route="m",outcome="error"} 1`)
+			}
 		})
 	}
 }
