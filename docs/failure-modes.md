@@ -45,12 +45,13 @@ A probe gives up after its interval or 10 seconds, whichever is shorter, and cou
 
 ## Upstream slow
 
-`settings.attempt_timeout` (default 1m) bounds a target's first event when streaming. For non-streamed calls it bounds response headers only when another target remains; the last target runs until `settings.request_timeout`. A target past its attempt timeout is skipped as above, with the reason `timeout`. A provider with `providers[].attempt_timeout` set runs on that value instead, so a slow-starting local model and a fast cloud API can share a route. Once headers arrive, the body may use the rest of `settings.request_timeout`. There is no timeout between two events of a stream, since a reasoning model can be silent for minutes: a stream that stalls after its first output runs until `request_timeout`, ends with an error event, and counts as a failure toward the target's cooldown.
+`settings.attempt_timeout` (default 1m) bounds a target's first event when streaming. For non-streamed calls it bounds response headers only when another target could take the call; the last target, or one whose other targets would all refuse the request, runs until `settings.request_timeout`. A target past its attempt timeout is skipped as above, with the reason `timeout`. A provider with `providers[].attempt_timeout` set runs on that value instead, so a slow-starting local model and a fast cloud API can share a route. Once headers arrive, the body may use the rest of `settings.request_timeout`. There is no timeout between two events of a stream, since a reasoning model can be silent for minutes: a stream that stalls after its first output runs until `request_timeout`, ends with an error event, and counts as a failure toward the target's cooldown.
 
 | Behaviour | Test |
 |---|---|
 | Attempt timeout before the first event | `TestAttemptTimeoutBeforeFirstEvent` in `internal/server/timeout_test.go` |
 | Each target runs on its provider's attempt timeout, else the global one | `TestAttemptTimeoutPerTarget` in `internal/server/timeout_test.go` |
+| A non-streamed call is not cut for targets that would refuse it | `TestNoClockWhenNoOtherTargetCanTakeTheCall` in `internal/server/header_timeout_test.go` |
 | A slow answer that has started is not cut | `TestAttemptTimeoutSparesSlowAnswers` in `internal/server/timeout_test.go` |
 | Request timeout, streamed and not | `TestRequestTimeout`, `TestRequestTimeoutNonStreaming` in `internal/server/timeout_test.go` |
 | The request deadline stops fallback | `TestRequestDeadlineStopsFallback` in `internal/server/fallback_test.go` |
