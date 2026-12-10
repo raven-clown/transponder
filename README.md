@@ -25,9 +25,9 @@
 </p>
 
 > [!TIP]
-> **New in v0.4.0:** pools of self-hosted GPU servers. Spread one model across several vLLM, Ollama or llama.cpp servers with tiers and weights, skip a server its health check finds down, cap the calls each server runs at once with a short wait queue shared by every replica, and set defaults and bounds for `max_tokens`, `temperature` and friends per route. Also new: headers and an attempt timeout per provider, `transponder keys create`, and free calls that pass a USD budget. [The self-hosting guide](docs/self-hosting.md) walks through a whole setup, and the demo runs a pool.
+> **New in v0.5.0:** Claude Code against any route. `POST /v1/messages/count_tokens` answers from a local estimate when a route has no Anthropic target, so Claude Code can size its context on a self-hosted, OpenAI or Gemini route. Also new: `transponder keys list`, `disable` and `enable`, and `--expires-in` or `--expires-at` on `keys create`, for managing keys when the admin API is out of reach; `down_after` and `up_after` on health checks, so a GPU server that drops a probe under load stays up; `dimensions` on embeddings for Gemini; `GET /v1/models/{model}` for the SDKs' `models.retrieve`; and the `fireworks` provider type.
 >
-> The new features are opt-in: a config without the new keys keeps its routes, limits and keys. Some behavior changes without a key, such as redirects to another host no longer followed, a 503 `store_unavailable` while keys cannot be read, and fewer moves counted in `transponder_fallbacks_total`; [the changelog](CHANGELOG.md) lists them. Upgrading from v0.3.4? A config file now fails to load if a route names a model that an earlier pattern already matches, or if it sets `auth.oidc` claims or `clock_skew` without an issuer; the error says which route or key to fix. Speed numbers are in [docs/benchmarks.md](docs/benchmarks.md).
+> The new features are opt-in: a config without the new keys keeps its routes, limits and keys. Some behavior changes without a key: on a route with more than one target, a call that is not streamed now moves on when its target sends no response headers within `attempt_timeout` (1m by default) and another target could take it, so raise `attempt_timeout` for a provider that takes longer to answer long generations; a call whose only targets that can take it are rate limiting gets 429 with `Retry-After` instead of 502; and `transponder_queue_wait_seconds` has an `outcome` label. [The changelog](CHANGELOG.md) lists every change, and [the self-hosting guide](docs/self-hosting.md) walks through a whole setup.
 
 ## Contents
 
@@ -119,7 +119,7 @@ The key goes through a file only the job can read, so it is never on a command l
 
 `transponder keys` also works when the admin API cannot be reached, for example after a key leaked or `last_admin` is blocking you. `transponder keys list --config <file>` shows each key's name, role, teams, disabled flag, expiry and last four characters, never the secret, and `transponder keys disable --config <file> --name <name>` switches one off, with `keys enable` to switch it back on. Each change is written to the audit log with actor `cli`. These commands skip the last-admin check, so they warn on stderr when no usable admin key is left.
 
-Image tags follow the releases: `v0.3.0` for one release, `v0.3` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
+Image tags follow the releases: `v0.5.0` for one release, `v0.5` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell
 docker run -d -p 8080:8080 -v transponder:/data -v "$PWD/transponder.yaml:/etc/transponder.yaml:ro" \
@@ -177,13 +177,16 @@ flowchart TB
 - Routes by model name with wildcards, first match wins, each with an ordered list of targets. [Fallback](#fallback)
 - Falls back on errors, timeouts, rate limits and content a target cannot take, and never after output has reached the caller. [Fallback](#fallback)
 - Puts a target that keeps failing last for a while, and says which target answered in `X-Transponder-*` headers. [Fallback](#fallback)
-- Pools of your own GPU servers: one model spread across vLLM, Ollama or llama.cpp servers by tier, weight and load, a cap and a queue in front of each server, health checks that drop a dead one, and a cloud model as the last tier. [Self-hosting guide](docs/self-hosting.md)
+- An attempt timeout per provider: a target that sends nothing in time, a stream's first event or a plain call's response headers, hands the call to the next one that can take it. [Fallback](#fallback)
+- Answers 429 with `Retry-After` when every target that could serve the call is rate limiting, so clients wait instead of retrying at once. [Fallback](#fallback)
+- Pools of your own GPU servers: one model spread across vLLM, Ollama or llama.cpp servers by tier, weight and load, a cap and a queue in front of each server, health checks with their own `down_after` and `up_after` that drop a dead one, and a cloud model as the last tier. [Self-hosting guide](docs/self-hosting.md)
 - Defaults and bounds per route for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, so callers get sensible settings without asking. [Route params](docs/configuration.md#route-params)
 
 **Providers and APIs**
-- 21 provider types, plus any OpenAI-compatible server. [Providers](#providers)
-- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/models/{model}` and `/v1/messages`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
-- Claude Code through `/v1/messages`, unchanged for Anthropic and translated for other targets. [Claude Code](#use-it-with-your-tools)
+- 22 provider types, plus any OpenAI-compatible server. [Providers](#providers)
+- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/models/{model}`, `/v1/messages` and `/v1/messages/count_tokens`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
+- Embeddings with `dimensions`, passed through to OpenAI-dialect targets and sent to Gemini as `outputDimensionality`, with the shortened vectors scaled back to unit length.
+- Claude Code through `/v1/messages`, unchanged for Anthropic and translated for other targets, with a local token count on routes that have no Anthropic target. [Claude Code](#use-it-with-your-tools)
 
 **Sign-in and roles**
 - API keys, and OIDC tokens from Okta, Entra ID, Keycloak, Zitadel, Google, Auth0 or any other standard provider. [Sign-in and roles](#sign-in-and-roles)
@@ -198,6 +201,7 @@ flowchart TB
 **Admin API**
 - Keys, providers, routes, budgets and profiles through a JSON API under `/admin/v1/`, described in OpenAPI, so you never have to write YAML. [Admin API](#admin-api)
 - An audit log of every write, provider keys sealed at rest, and changes live on every replica within 2 seconds. [Admin API](#admin-api)
+- `transponder keys create`, `list`, `disable` and `enable` on the command line, with an expiry on new keys, for setup scripts and for the day the admin API is out of reach. [Quick start](#quick-start)
 
 **Observability**
 - Prometheus metrics: requests, latency, tokens, cost, fallbacks, refusals and reloads, with labels that stay bounded. [Metrics](#metrics)
@@ -279,7 +283,7 @@ Anything that speaks the OpenAI or Anthropic API works with a base URL change an
 ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_AUTH_TOKEN=$TRANSPONDER_KEY claude
 ```
 
-`/v1/messages` sends the request to Anthropic as it came, with only the model changed, so thinking, prompt caching and beta features keep working, and usage and cost are recorded for the key. A route can also send Claude Code's requests to Gemini, OpenAI or a local model. Those are translated, tools and images included, though features only Anthropic has, such as its server tools, PDF documents and images in tool results, are refused on those routes.
+`/v1/messages` sends the request to Anthropic as it came, with only the model changed, so thinking, prompt caching and beta features keep working, and usage and cost are recorded for the key. A route can also send Claude Code's requests to Gemini, OpenAI or a local model. Those are translated, tools and images included, though features only Anthropic has, such as its server tools, PDF documents and images in tool results, are refused on those routes. Claude Code's token counts, `POST /v1/messages/count_tokens`, go to the route's first Anthropic target, and a route with none answers from a local estimate marked `X-Transponder-Estimated: true`, so Claude Code knows how full its context is on any route.
 
 **Codex CLI**, through the [Responses API](#responses-api). Add a provider to `~/.codex/config.toml` and export a transponder key as `TRANSPONDER_KEY`:
 
@@ -447,6 +451,7 @@ settings:
 <summary>When a call falls back, and when it does not</summary>
 
 - The next target takes over when one is unreachable or times out, answers 408, 429, any 5xx or Anthropic's 529, rejects the gateway's own key (401, 403), fails a stream before its first output (events that carry none yet, such as a role chunk, `message_start` or a ping, are held back until then), or cannot take the request, such as an image at a URL going to Gemini, which takes inline images only.
+- When every target that could take the request answered 429 or 529, the caller gets 429 `upstream_rate_limited` with `Retry-After` set to the shortest wait any of them gave, even if another target was skipped for not being able to carry the request. A mix of rate limits and other failures is 502 `upstream_error`.
 - A request the provider rejects as wrong (any other 4xx) is not sent elsewhere. Nor is anything retried once output has reached the caller, after the caller has gone, or past `request_timeout`. The same target is never tried twice in one call.
 - After three failures in a row a target is put last for 30 seconds, so calls stop waiting on it. It is still tried when every other target has failed. This is kept per process, by provider and upstream model, and survives config reloads.
 - For a non-streamed call, a target that does not send response headers within `attempt_timeout` is skipped when another target could take the call. The last target, or one whose other targets would all refuse the request, runs until `request_timeout`, and a response body may use the rest of that timeout after its headers arrive. Streams keep using `attempt_timeout` for the first event. A provider can set its own value with `providers[].attempt_timeout`, such as a longer one for a local model that is slow to load.
@@ -897,6 +902,8 @@ Released:
 - **v0.2.4** fallback with a cooldown, `GET /v1/usage`
 - **v0.3.0** OIDC and roles, access per route, the admin API with an audit log, Postgres and several replicas, metrics, tracing, the demo, images, the Responses API, and the speed work in [docs/benchmarks.md](docs/benchmarks.md)
 - **v0.4.0** pools of self-hosted GPU servers: tiers and weights, health checks, a concurrency cap with a wait queue shared across replicas, and defaults and bounds per route ([guide](docs/self-hosting.md))
+- **v0.4.1** fixes from outside contributors, and a warning for a `queue_timeout` that can never apply
+- **v0.5.0** Claude Code on any route with a local `count_tokens`, `transponder keys list`, `disable` and `enable` with key expiry, health check thresholds, embeddings `dimensions` for Gemini, `GET /v1/models/{model}`, Fireworks AI, and the attempt timeout on plain calls
 
 Next: translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
 
