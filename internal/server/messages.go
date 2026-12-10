@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -254,8 +255,9 @@ func (g *gateway) messagesStreamTranslated(c *call) error {
 	return nil
 }
 
-// countTokens forwards a token count to the route's Anthropic target. Other providers have no
-// equivalent, so a route without one answers 404. Counts are free and not recorded as usage.
+// countTokens forwards a token count to the route's Anthropic target. A route without one gets a
+// local estimate, marked with X-Transponder-Estimated, since the target's tokenizer is unknown.
+// Counts are free and not recorded as usage.
 func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	c := g.beginWith(w, r, "messages.count_tokens", writeAnthropicError)
 	if c == nil {
@@ -281,7 +283,23 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !native {
-		writeAnthropicError(w, http.StatusNotFound, "", "", "", "the route for "+peek.Model+" has no Anthropic target, so it cannot count tokens")
+		// No target answers, so the headers naming one are taken back.
+		h := w.Header()
+		h.Del("X-Transponder-Provider")
+		h.Del("X-Transponder-Model")
+		h.Del("X-Transponder-Fallbacks")
+		// An Anthropic target judges the body itself; the estimate has only this check.
+		if err := validateCountTokensMessages(c.body); err != nil {
+			writeAnthropicRequestError(w, err)
+			return
+		}
+		// Documents use a flat estimate here to avoid counting their encoded bytes as tokens.
+		h.Set("X-Transponder-Estimated", "true")
+		h.Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(struct {
+			InputTokens int64 `json:"input_tokens"`
+		}{InputTokens: estimateCountTokensInput(c.body)})
 		return
 	}
 	body, err := openai.RewriteRequest(c.body, c.resolved.Model, false)
@@ -312,4 +330,22 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(out) //nolint:gosec // the provider's JSON, served as application/json
+}
+
+// validateCountTokensMessages is the only check the local estimate gets, since it reads the body
+// with the scanner instead of decoding it.
+func validateCountTokensMessages(body []byte) error {
+	var request struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil || len(request.Messages) == 0 {
+		return &anthropic.RequestError{Message: "messages: must be a non-empty array of objects"}
+	}
+	for _, raw := range request.Messages {
+		var message map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &message); err != nil || message == nil {
+			return &anthropic.RequestError{Message: "messages: must be a non-empty array of objects"}
+		}
+	}
+	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/anthropic"
 	"github.com/raven-clown/transponder/internal/provider/echo"
 	"github.com/raven-clown/transponder/internal/router"
+	"github.com/raven-clown/transponder/internal/tokens"
 )
 
 func anthropicRoute(match, model string, up *httptest.Server) router.Route {
@@ -288,25 +289,123 @@ func TestCountTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.status != http.StatusOK || string(res.body) != `{"input_tokens":42}` || path != "/messages/count_tokens" || model != "claude-sonnet-5-5" {
+	if res.status != http.StatusOK || strings.TrimSpace(string(res.body)) != `{"input_tokens":42}` || path != "/messages/count_tokens" || model != "claude-sonnet-5-5" {
 		t.Fatalf("status %d body %s, upstream %s %s", res.status, res.body, path, model)
 	}
-	res, err = e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"other","messages":[]}`)
+	res, err = e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"other","messages":[{"role":"user","content":"hi"}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.status != http.StatusNotFound || anthropicErrorType(t, res) != "not_found_error" {
-		t.Fatalf("status %d: %s", res.status, res.body)
+	if res.status != http.StatusOK || res.header.Get("X-Transponder-Estimated") != "true" {
+		t.Fatalf("status %d, headers %v: %s", res.status, res.header, res.body)
 	}
 	if n := len(e.usage(t)); n != 0 {
 		t.Fatalf("count_tokens wrote %d usage records", n)
 	}
 }
 
+func TestCountTokensWithoutAnthropicTarget(t *testing.T) {
+	oa := countedUpstream(t, status(200, okChat))
+	e := setupRoutes(t, route("*", oaTarget("b", "", oa)))
+	body := `{"model":"m","system":"Be brief.","messages":[{"role":"user","content":[{"type":"text","text":"hello there"},{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}]}`
+	res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.status != http.StatusOK || res.header.Get("X-Transponder-Estimated") != "true" || oa.calls.Load() != 0 {
+		t.Fatalf("status %d, headers %v, upstream calls %d: %s", res.status, res.header, oa.calls.Load(), res.body)
+	}
+	var got struct {
+		InputTokens int64 `json:"input_tokens"`
+	}
+	if err := json.Unmarshal(res.body, &got); err != nil || got.InputTokens < tokens.Image {
+		t.Fatalf("input_tokens %d (%v), want at least one image: %s", got.InputTokens, err, res.body)
+	}
+	res, err = e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"m","messages":"nope"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("invalid body: status %d: %s", res.status, res.body)
+	}
+	for _, invalid := range []string{
+		`{"model":"m","messages":"nope"}`,
+		`{"model":"m","messages":{"role":"user"}}`,
+		`{"model":"m","messages":[]}`,
+		`{"model":"m","messages":["not an object"]}`,
+		`{"model":"m","messages":[null]}`,
+	} {
+		res, err = e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, invalid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.status != http.StatusBadRequest || oa.calls.Load() != 0 {
+			t.Fatalf("invalid messages %s: status %d, upstream calls %d", invalid, res.status, oa.calls.Load())
+		}
+	}
+
+	pdf := strings.Repeat("A", 40_000)
+	pdfBody := `{"model":"m","messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + pdf + `"}}]}]}`
+	res, err = e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, pdfBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var estimate struct {
+		InputTokens int64 `json:"input_tokens"`
+	}
+	if err := json.Unmarshal(res.body, &estimate); err != nil || estimate.InputTokens > tokens.Image+100 {
+		t.Fatalf("estimated PDF input tokens %d (%v), want a flat document estimate: %s", estimate.InputTokens, err, res.body)
+	}
+}
+
+func TestCountTokensChecksOnlyTheEstimate(t *testing.T) {
+	an := countedUpstream(t, status(200, `{"input_tokens":7}`))
+	oa := countedUpstream(t, status(200, okChat))
+	e := setupRoutes(t, []router.Route{
+		{Match: "sonnet", Targets: []router.Target{anTarget("", an)}},
+		{Match: "local", Targets: []router.Target{oaTarget("a", "", oa), oaTarget("b", "", oa)}},
+	})
+	count := func(body string) result {
+		t.Helper()
+		res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	tests := []struct {
+		name, body string
+		status     int
+		upstream   int64
+	}{
+		{"unknown model is 404 before the body is judged", `{"model":"nope","messages":"bad"}`, http.StatusNotFound, 0},
+		{"anthropic route forwards what it used to", `{"model":"sonnet","messages":"bad"}`, http.StatusOK, 1},
+		{"estimate still refuses a bad shape", `{"model":"local","messages":"bad"}`, http.StatusBadRequest, 1},
+	}
+	for _, tt := range tests {
+		res := count(tt.body)
+		if res.status != tt.status || an.calls.Load() != tt.upstream {
+			t.Fatalf("%s: status %d, anthropic calls %d: %s", tt.name, res.status, an.calls.Load(), res.body)
+		}
+	}
+	res := count(`{"model":"local","messages":[{"role":"user","content":"hi"}]}`)
+	if res.status != http.StatusOK || res.header.Get("X-Transponder-Estimated") != "true" {
+		t.Fatalf("estimate: status %d, headers %v", res.status, res.header)
+	}
+	for _, h := range []string{"X-Transponder-Provider", "X-Transponder-Model", "X-Transponder-Fallbacks"} {
+		if v := res.header.Get(h); v != "" {
+			t.Fatalf("estimate carries %s %q, but no provider answered", h, v)
+		}
+	}
+	if oa.calls.Load() != 0 {
+		t.Fatalf("openai calls %d", oa.calls.Load())
+	}
+}
+
 func TestCountTokensUpstreamErrors(t *testing.T) {
 	for status, want := range map[int]int{400: 400, 500: 502} {
 		e := setupRoutes(t, []router.Route{anthropicRoute("*", "", statusUpstream(t, status, `{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}`))})
-		res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"m","messages":[]}`)
+		res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
 		if err != nil {
 			t.Fatal(err)
 		}

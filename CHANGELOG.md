@@ -3,6 +3,7 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
 ### Added
 
 - `providers[].health_check.down_after` and `up_after` set how many probes in a row mark a provider down (default 2) and up again (default 1). `0` or below is refused at load, naming the provider, and by the admin API with 400 on `health_check.down_after` or `health_check.up_after` (#308).
@@ -33,6 +34,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `POST /v1/messages/count_tokens` on a route with no Anthropic target answers 200 `{"input_tokens": N}` from a local estimate of the request, marked `X-Transponder-Estimated: true`, instead of 404. Claude Code can size its context against a self-hosted, OpenAI or Gemini route. The estimate counts documents once instead of treating base64 data as tokens. It is an estimate, not an upper bound: it runs high on non-ASCII text and can run low on dense ASCII such as code (#320).
 - `transponder keys create --expires-in <duration>` and `--expires-at <RFC 3339 time>` make a key that stops working at that time. Giving both, a time in the past, or a duration of zero or less exits 1 and writes nothing (#321).
 
 ## [0.4.1] - 2026-12-07

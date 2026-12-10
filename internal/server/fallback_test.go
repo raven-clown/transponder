@@ -457,7 +457,7 @@ func TestCountTokensUsesFirstAnthropicTarget(t *testing.T) {
 	oa := countedUpstream(t, status(200, okChat))
 	an := countedUpstream(t, status(200, `{"input_tokens":42}`))
 	e := setupRoutes(t, route("*", oaTarget("b", "", oa), anTarget("claude-sonnet-5-5", an)))
-	res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"m","messages":[]}`)
+	res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, `{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
