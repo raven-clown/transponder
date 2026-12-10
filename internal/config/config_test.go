@@ -325,7 +325,7 @@ func TestLoadRejects(t *testing.T) {
 		{name: "negative shutdown delay", body: "settings:\n  shutdown_delay: -1s\n", want: "settings.shutdown_delay -1s must be positive"},
 		{name: "negative shutdown timeout", body: "settings:\n  shutdown_timeout: -1s\n", want: "shutdown_timeout"},
 		{name: "request timeout not a duration", body: "settings:\n  request_timeout: soon\n", want: "`soon`"},
-		{name: "unknown type lists the known ones", body: "providers:\n  - {name: b, type: bedrock}\n", want: "known types are anthropic, cerebras, cloudflare, echo, gemini"},
+		{name: "unknown type lists the known ones", body: "providers:\n  - {name: b, type: bedrock}\n", want: "known types are anthropic, cerebras, cloudflare, echo, fireworks, gemini"},
 		{name: "cloudflare without base URL", body: "providers:\n  - {name: cf, type: cloudflare}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf" of type cloudflare needs base_url`},
 		{name: "provider header transponder sets", body: "providers:\n  - {name: cf, type: openai, headers: {Authorization: Bearer x}}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "Authorization" is set by transponder`},
 		{name: "provider header not a token", body: "providers:\n  - {name: cf, type: openai, headers: {'X Title': app}}\nroutes:\n  - {match: '*', targets: [{provider: cf}]}\n", want: `provider "cf": header "X Title" is not a valid header name`},

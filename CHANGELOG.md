@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Fireworks AI as the `fireworks` provider type. With no `base_url` it uses `https://api.fireworks.ai/inference/v1`, and `api_key` is sent as a bearer token (#49).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed

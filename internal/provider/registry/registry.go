@@ -11,6 +11,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/cerebras"
 	"github.com/raven-clown/transponder/internal/provider/cloudflare"
 	"github.com/raven-clown/transponder/internal/provider/echo"
+	"github.com/raven-clown/transponder/internal/provider/fireworks"
 	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/provider/github"
 	"github.com/raven-clown/transponder/internal/provider/groq"
@@ -101,6 +102,9 @@ var specs = []Spec{
 	}},
 	{Type: "together", New: func(s Settings) provider.Provider {
 		return together.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
+	{Type: "fireworks", New: func(s Settings) provider.Provider {
+		return fireworks.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
 	{Type: "cerebras", New: func(s Settings) provider.Provider {
 		return cerebras.New(s.Name, s.BaseURL, s.APIKey, s.Client)
