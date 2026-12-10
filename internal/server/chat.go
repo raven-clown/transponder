@@ -63,9 +63,11 @@ func (g *gateway) chatNative(c *call, n provider.Native) error {
 		return badInput(&openai.RequestError{Code: "invalid_json", Message: err.Error()})
 	}
 	body = openai.ShortenToolCallIDs(body)
-	resp, err := n.Native(c.r.Context(), &provider.NativeCall{Path: "/chat/completions", Body: body, Header: c.r.Header})
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/chat/completions", Body: body, Header: c.r.Header})
 	if err != nil {
-		return failed(err, true)
+		return failed(fail(err), true)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out, err := readUpstream(resp)
@@ -94,9 +96,11 @@ func (g *gateway) chatCanonical(c *call) error {
 		return badInput(err)
 	}
 	req.Model = c.resolved.Model
-	resp, err := c.resolved.Provider.Chat(upstreamContext(c), req)
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := c.resolved.Provider.Chat(ctx, req)
 	if err != nil {
-		return failed(err, false)
+		return failed(fail(err), false)
 	}
 	body, err := openai.EncodeChatResponse(resp, c.rec.Time)
 	if err != nil {

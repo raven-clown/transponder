@@ -110,6 +110,10 @@ func TestAttemptTimeoutPerTarget(t *testing.T) {
 
 func TestAttemptTimeoutSparesSlowAnswers(t *testing.T) {
 	up := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		// The headers come at once, so only the body takes the 300ms.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
 		<-time.After(300 * time.Millisecond)
 		_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"late"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
 	})

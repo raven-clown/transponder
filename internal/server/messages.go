@@ -65,9 +65,11 @@ func (g *gateway) messagesNative(c *call, n provider.Native) error {
 	if err != nil {
 		return badInput(err)
 	}
-	resp, err := n.Native(c.r.Context(), &provider.NativeCall{Path: "/messages", Body: body, Header: c.r.Header})
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := n.Native(ctx, &provider.NativeCall{Path: "/messages", Body: body, Header: c.r.Header})
 	if err != nil {
-		return failed(err, true)
+		return failed(fail(err), true)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out, err := readUpstream(resp)
@@ -100,9 +102,11 @@ func (g *gateway) messagesTranslated(c *call) error {
 	}
 	req.Model = c.resolved.Model
 	req.Stream = false
-	resp, err := c.resolved.Provider.Chat(upstreamContext(c), req)
+	ctx, fail, done := g.headerAttempt(c)
+	defer done()
+	resp, err := c.resolved.Provider.Chat(ctx, req)
 	if err != nil {
-		return failed(err, false)
+		return failed(fail(err), false)
 	}
 	body, err := anthropic.EncodeResponse(resp)
 	if err != nil {

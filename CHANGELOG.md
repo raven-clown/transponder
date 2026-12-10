@@ -15,6 +15,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `GET /v1/models/{model}` answers one model in the same shape as an item of `/v1/models`, so the OpenAI SDKs' `models.retrieve` and tools that check a model before use work. A name the caller's `/v1/models` list does not have is 404 `model_not_found`, "model X is not in your model list": one only a pattern route such as `claude-*` serves, or one the caller may not use. Names with a `/`, such as `meta-llama/Llama-3.1-8B`, work (#316).
 
+### Changed
+
+- `settings.attempt_timeout` and `providers[].attempt_timeout` now also bound non-streamed calls through the provider's response headers when another target remains, on chat, Messages, Responses and embeddings. A target that accepts the connection and never answers is skipped after the attempt timeout with fallback reason `timeout`, instead of holding the call until `request_timeout`. Once headers arrive, the body may take the rest of `request_timeout`; when no target remains, `request_timeout` bounds the whole attempt. Raise `attempt_timeout` on a slow fallback provider to give it more time (#310).
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed
