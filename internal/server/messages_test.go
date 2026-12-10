@@ -358,6 +358,50 @@ func TestCountTokensWithoutAnthropicTarget(t *testing.T) {
 	}
 }
 
+func TestCountTokensChecksOnlyTheEstimate(t *testing.T) {
+	an := countedUpstream(t, status(200, `{"input_tokens":7}`))
+	oa := countedUpstream(t, status(200, okChat))
+	e := setupRoutes(t, []router.Route{
+		{Match: "sonnet", Targets: []router.Target{anTarget("", an)}},
+		{Match: "local", Targets: []router.Target{oaTarget("a", "", oa), oaTarget("b", "", oa)}},
+	})
+	count := func(body string) result {
+		t.Helper()
+		res, err := e.doPath(http.MethodPost, "/v1/messages/count_tokens", map[string]string{"x-api-key": e.key}, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	tests := []struct {
+		name, body string
+		status     int
+		upstream   int64
+	}{
+		{"unknown model is 404 before the body is judged", `{"model":"nope","messages":"bad"}`, http.StatusNotFound, 0},
+		{"anthropic route forwards what it used to", `{"model":"sonnet","messages":"bad"}`, http.StatusOK, 1},
+		{"estimate still refuses a bad shape", `{"model":"local","messages":"bad"}`, http.StatusBadRequest, 1},
+	}
+	for _, tt := range tests {
+		res := count(tt.body)
+		if res.status != tt.status || an.calls.Load() != tt.upstream {
+			t.Fatalf("%s: status %d, anthropic calls %d: %s", tt.name, res.status, an.calls.Load(), res.body)
+		}
+	}
+	res := count(`{"model":"local","messages":[{"role":"user","content":"hi"}]}`)
+	if res.status != http.StatusOK || res.header.Get("X-Transponder-Estimated") != "true" {
+		t.Fatalf("estimate: status %d, headers %v", res.status, res.header)
+	}
+	for _, h := range []string{"X-Transponder-Provider", "X-Transponder-Model", "X-Transponder-Fallbacks"} {
+		if v := res.header.Get(h); v != "" {
+			t.Fatalf("estimate carries %s %q, but no provider answered", h, v)
+		}
+	}
+	if oa.calls.Load() != 0 {
+		t.Fatalf("openai calls %d", oa.calls.Load())
+	}
+}
+
 func TestCountTokensUpstreamErrors(t *testing.T) {
 	for status, want := range map[int]int{400: 400, 500: 502} {
 		e := setupRoutes(t, []router.Route{anthropicRoute("*", "", statusUpstream(t, status, `{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}`))})

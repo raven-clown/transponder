@@ -268,10 +268,6 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		writeAnthropicRequestError(w, err)
 		return
 	}
-	if err := validateCountTokensMessages(c.body); err != nil {
-		writeAnthropicRequestError(w, err)
-		return
-	}
 	if !g.resolve(c, peek.Model) {
 		return
 	}
@@ -287,9 +283,19 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !native {
+		// No target answers, so the headers naming one are taken back.
+		h := w.Header()
+		h.Del("X-Transponder-Provider")
+		h.Del("X-Transponder-Model")
+		h.Del("X-Transponder-Fallbacks")
+		// An Anthropic target judges the body itself; the estimate has only this check.
+		if err := validateCountTokensMessages(c.body); err != nil {
+			writeAnthropicRequestError(w, err)
+			return
+		}
 		// Documents use a flat estimate here to avoid counting their encoded bytes as tokens.
-		w.Header().Set("X-Transponder-Estimated", "true")
-		w.Header().Set("Content-Type", "application/json")
+		h.Set("X-Transponder-Estimated", "true")
+		h.Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(struct {
 			InputTokens int64 `json:"input_tokens"`
@@ -326,6 +332,8 @@ func (g *gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out) //nolint:gosec // the provider's JSON, served as application/json
 }
 
+// validateCountTokensMessages is the only check the local estimate gets, since it reads the body
+// with the scanner instead of decoding it.
 func validateCountTokensMessages(body []byte) error {
 	var request struct {
 		Messages []json.RawMessage `json:"messages"`
