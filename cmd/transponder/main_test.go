@@ -1904,6 +1904,25 @@ func TestBuildRouterFireworksDefault(t *testing.T) {
 	}
 }
 
+func TestBuildRouterHopscotchDefault(t *testing.T) {
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "hopscotch", Type: "hopscotch", APIKey: "k"}},
+		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "hopscotch"}}}},
+	}
+	r, err := buildRouter(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.Resolve("m")
+	a, ok := got.Provider.(interface{ BaseURL() string })
+	if !ok {
+		t.Fatalf("provider %T", got.Provider)
+	}
+	if a.BaseURL() != "https://api.hopscotchlabs.ai/v1" || got.Free {
+		t.Fatalf("base %q free=%v", a.BaseURL(), got.Free)
+	}
+}
+
 func TestBuildRouterTogetherDefault(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Providers: []config.Provider{{Name: "together", Type: "together", APIKey: "k"}},

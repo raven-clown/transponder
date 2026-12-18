@@ -238,6 +238,7 @@ flowchart TB
 | Cerebras `cerebras` | `openai` | `https://api.cerebras.ai/v1` | yes | URL, inline | yes | yes |
 | SiliconFlow `siliconflow` | `openai` | `https://api.siliconflow.com/v1` | yes | URL, inline | yes | yes |
 | Together AI `together` | `openai` | `https://api.together.xyz/v1` | yes | URL, inline | yes | yes |
+| Hopscotch `hopscotch` | `openai` | `https://api.hopscotchlabs.ai/v1` | yes | URL, inline | yes | yes |
 | built-in test provider `echo` | none | built in | yes | ignored | yes | no |
 
 - Every type serves chat, plain and streamed. A test builds every registered provider type and checks this table against what its adapter does, so the table cannot fall behind the code.
