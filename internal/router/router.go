@@ -48,6 +48,8 @@ type Route struct {
 	Targets []Target
 	// QueueTimeout is how long a call waits for a slot when every target it has left is full.
 	QueueTimeout time.Duration
+	// MaxQueued limits waiting calls per replica. Zero allows any number.
+	MaxQueued int
 }
 
 // Resolved is the target chosen for one call.
@@ -77,6 +79,32 @@ type Plan struct {
 	Targets []Resolved
 	// QueueTimeout is the route's wait for a slot when every target left is full.
 	QueueTimeout time.Duration
+	// MaxQueued limits waiting calls per replica. Zero allows any number.
+	MaxQueued int
+	queued    *atomic.Int64
+}
+
+// TryQueue reserves a place in the route's queue until Unqueue is called.
+func (p *Plan) TryQueue() bool {
+	if p.MaxQueued == 0 {
+		return true
+	}
+	for {
+		n := p.queued.Load()
+		if n >= int64(p.MaxQueued) {
+			return false
+		}
+		if p.queued.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
+}
+
+// Unqueue releases a place after Wait returns.
+func (p *Plan) Unqueue() {
+	if p.MaxQueued > 0 {
+		p.queued.Add(-1)
+	}
 }
 
 // Defaults for the cooldown of a target that keeps failing.
@@ -148,6 +176,9 @@ type Router struct {
 	slotStore SlotStore
 	// newTicker, set only by a test, replaces the clock a call queued on slotStore polls by.
 	newTicker func(d time.Duration) (<-chan time.Time, func())
+
+	// queued counts calls waiting on this replica for each route.
+	queued []atomic.Int64
 }
 
 type cooldownSettings struct {
@@ -165,6 +196,7 @@ func New(routes []Route) *Router {
 	r := &Router{
 		routes: make([]Route, len(routes)), globs: make([]*regexp.Regexp, len(routes)),
 		wild: make([]bool, len(routes)), pooled: make([]bool, len(routes)),
+		queued: make([]atomic.Int64, len(routes)),
 		health: &healthTable{m: map[targetKey]*health{}}, intn: rand.IntN,
 		caps: map[targetKey]int{},
 	}
@@ -337,7 +369,9 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 		if len(rt.Targets) == 0 || !r.globs[i].MatchString(model) {
 			continue
 		}
-		p := Plan{Route: rt.Match, Access: rt.Access, Params: rt.Params, Targets: make([]Resolved, 0, len(rt.Targets)), QueueTimeout: rt.QueueTimeout}
+		p := Plan{Route: rt.Match, Access: rt.Access, Params: rt.Params, Targets: make([]Resolved, 0, len(rt.Targets)),
+			QueueTimeout: rt.QueueTimeout, MaxQueued: rt.MaxQueued, queued: &r.queued[i],
+		}
 		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved
 		var loadBuf [8]int

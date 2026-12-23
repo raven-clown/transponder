@@ -314,6 +314,7 @@ type Route struct {
 	// QueueTimeout is how long a call waits for a slot when every target is at its
 	// max_concurrency. Zero answers 429 at once.
 	QueueTimeout time.Duration `yaml:"queue_timeout"`
+	MaxQueued    int           `yaml:"max_queued"`
 }
 
 // Target is one provider a route may use. An empty Model keeps the requested model.
@@ -390,6 +391,9 @@ func checkConcurrency(r Route) error {
 	// deadline ends a longer wait anyway.
 	if r.QueueTimeout < 0 {
 		return fmt.Errorf("config: route %q: queue_timeout must be 0s or more", r.Match)
+	}
+	if r.MaxQueued < 0 {
+		return fmt.Errorf("config: route %q: max_queued must be 0 or more", r.Match)
 	}
 	return nil
 }

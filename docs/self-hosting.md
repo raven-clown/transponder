@@ -109,6 +109,7 @@ providers:
 routes:
   - match: qwen3-32b
     queue_timeout: 20s
+    max_queued: 200
     targets:
       - {provider: gpu1, tier: 1, weight: 2, max_concurrency: 16}
       - {provider: gpu2, tier: 1, weight: 1, max_concurrency: 8}
@@ -118,6 +119,7 @@ routes:
 - Set the cap to the server's batch size: `--max-num-seqs` for vLLM, `OLLAMA_NUM_PARALLEL` for Ollama, `--parallel` for llama.cpp.
 - A call that finds a target full moves on to the next one without counting a failure against it, so a busy server never goes into cooldown. Above, a call that finds both servers full goes to `openai`.
 - When every target a call has left is full, as when the route has no cloud tier or the cloud target failed too, the call waits up to `queue_timeout` for the first of them to free a slot. Waiting calls are served first in, first out. With `queue_timeout: 0s`, the default, or when the wait runs out, the caller gets 429 `upstream_busy` with `Retry-After: 1`, which the OpenAI and Anthropic SDKs retry. If a target failed on the way, the caller gets that failure instead. A full target whose provider could not take the request, such as a `/v1/messages` body the gateway cannot translate for these servers, is not waited for: the call moves on, or gets that refusal at once.
+- With `max_queued: 200` and three replicas, up to 600 calls can wait on this route, even with shared slots in Postgres. Each replica rejects new calls that would wait once its own queue holds 200 calls.
 - `settings.request_timeout`, 10 minutes by default, also ends the wait, with the same 429. Keep `queue_timeout` well under what your callers wait for before they give up.
 - A slot is held from the start of an attempt to the end of its answer or stream, and is given back however the attempt ends, the caller leaving included.
 - The slots belong to the provider and model, so two routes that send the same model to the same server share them. Give that target the same cap on every route that names it, or none on all of them. A route without a cap does not count its calls.

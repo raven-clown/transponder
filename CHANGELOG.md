@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `routes[].max_queued` limits how many calls can wait on a route per replica. When the queue is full, calls that would wait get 429 `upstream_busy` immediately.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

@@ -112,11 +112,12 @@ type routeBody struct {
 	Targets []targetBody  `json:"targets"`
 	// QueueTimeout is a Go duration such as "20s", empty for none.
 	QueueTimeout string `json:"queue_timeout,omitempty"`
+	MaxQueued    int    `json:"max_queued,omitempty"`
 }
 
 // routeOf is the stored body of a route from the file.
 func routeOf(r config.Route) routeBody {
-	b := routeBody{Match: r.Match, Allow: r.Allow, Params: r.Params}
+	b := routeBody{Match: r.Match, Allow: r.Allow, Params: r.Params, MaxQueued: r.MaxQueued}
 	if r.QueueTimeout > 0 {
 		b.QueueTimeout = r.QueueTimeout.String()
 	}
@@ -128,7 +129,7 @@ func routeOf(r config.Route) routeBody {
 
 // config is the route a stored body describes.
 func (b routeBody) config() (config.Route, error) {
-	r := config.Route{Match: b.Match, Allow: b.Allow, Params: b.Params}
+	r := config.Route{Match: b.Match, Allow: b.Allow, Params: b.Params, MaxQueued: b.MaxQueued}
 	if b.QueueTimeout != "" {
 		d, err := time.ParseDuration(b.QueueTimeout)
 		if err != nil {

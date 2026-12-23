@@ -248,6 +248,30 @@ func TestRouteConcurrencyThroughAPI(t *testing.T) {
 	wantError(t, e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{"match": "neg", "targets": []any{
 		map[string]any{"provider": "gpu1", "max_concurrency": -1},
 	}}), http.StatusBadRequest, "invalid_config", "")
+	t.Run("set and clear max_queued", func(t *testing.T) {
+		rec := e.do(auth.RoleAdmin, http.MethodPatch, "/routes/"+id, map[string]any{"max_queued": 200})
+		if rec.Code != http.StatusOK || decodeBody(t, rec)["max_queued"] != float64(200) {
+			t.Fatalf("set max_queued: %d %s", rec.Code, rec.Body)
+		}
+		rec = e.do(auth.RoleAdmin, http.MethodPatch, "/routes/"+id, map[string]any{"max_queued": 0})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("clear max_queued: %d %s", rec.Code, rec.Body)
+		}
+		if v, ok := decodeBody(t, rec)["max_queued"]; ok && v != float64(0) {
+			t.Fatalf("max_queued after reset: %v", v)
+		}
+	})
+	t.Run("negative max_queued on create", func(t *testing.T) {
+		rec := e.do(auth.RoleAdmin, http.MethodPost, "/routes", map[string]any{
+			"match": "negative-queue", "max_queued": -1,
+			"targets": []any{map[string]any{"provider": "gpu1"}},
+		})
+		wantError(t, rec, http.StatusBadRequest, "invalid", "max_queued")
+	})
+	t.Run("negative max_queued on patch", func(t *testing.T) {
+		rec := e.do(auth.RoleAdmin, http.MethodPatch, "/routes/"+id, map[string]any{"max_queued": -1})
+		wantError(t, rec, http.StatusBadRequest, "invalid", "max_queued")
+	})
 }
 
 func TestStatusQueue(t *testing.T) {

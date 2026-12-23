@@ -24,6 +24,7 @@ type routeJSON struct {
 	Targets  []targetBody  `json:"targets"`
 	// QueueTimeout is left out when calls do not queue.
 	QueueTimeout string `json:"queue_timeout,omitempty"`
+	MaxQueued    int    `json:"max_queued,omitempty"`
 	metaJSON
 }
 
@@ -40,7 +41,7 @@ func viewRoute(it store.ConfigItem) (any, error) {
 	if p == nil {
 		p = params.Config{}
 	}
-	return routeJSON{ID: it.ID, Position: it.Position, Match: b.Match, Allow: allow, Params: p, Targets: b.Targets, QueueTimeout: b.QueueTimeout, metaJSON: metaOf(it)}, nil
+	return routeJSON{ID: it.ID, Position: it.Position, Match: b.Match, Allow: allow, Params: p, Targets: b.Targets, QueueTimeout: b.QueueTimeout, MaxQueued: b.MaxQueued, metaJSON: metaOf(it)}, nil
 }
 
 // routeWrite is a route create or patch. Params, when sent, replace the route's whole set.
@@ -51,6 +52,7 @@ type routeWrite struct {
 	Targets      *[]targetBody  `json:"targets"`
 	Position     *int64         `json:"position"`
 	QueueTimeout *string        `json:"queue_timeout"`
+	MaxQueued    *int           `json:"max_queued"`
 }
 
 func (h *handler) routeSpec() *itemSpec {
@@ -134,6 +136,12 @@ func applyRoute(it *store.ConfigItem, b routeBody, w routeWrite) error {
 				b.QueueTimeout = d.String()
 			}
 		}
+	}
+	if w.MaxQueued != nil {
+		if *w.MaxQueued < 0 {
+			return invalid("max_queued", "max_queued must be 0 or more")
+		}
+		b.MaxQueued = *w.MaxQueued
 	}
 	if w.Position != nil {
 		if *w.Position < 0 || *w.Position > maxPosition {

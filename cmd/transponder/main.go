@@ -573,7 +573,7 @@ func buildRouter(cfg *config.Bootstrap, client *http.Client) (*router.Router, er
 		if err != nil {
 			return nil, fmt.Errorf("route %q: %w", r.Match, err)
 		}
-		rt := router.Route{Match: r.Match, Access: access, Params: policy, QueueTimeout: r.QueueTimeout}
+		rt := router.Route{Match: r.Match, Access: access, Params: policy, QueueTimeout: r.QueueTimeout, MaxQueued: r.MaxQueued}
 		for _, t := range r.Targets {
 			target, ok := providers[t.Provider]
 			if !ok {

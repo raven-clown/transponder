@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -125,6 +126,47 @@ func TestBusyAnswer(t *testing.T) {
 			}
 			wantMetrics(t, e.scrape(t), `transponder_limited_total{reason="upstream_busy"} 1`)
 		})
+	}
+}
+
+func TestQueueMaxQueued(t *testing.T) {
+	routes := route("m", oneSlot(echoTarget()))
+	routes[0].QueueTimeout = time.Minute
+	routes[0].MaxQueued = 1
+	r := router.New(routes)
+	e := setupMetered(t, nil, withRouter(r))
+
+	// Fill the queue again after the first waiter has been served.
+	for round := 1; round <= 2; round++ {
+		release := sync.OnceFunc(hold(t, r))
+		defer release()
+		done := make(chan int, 1)
+		go func() { done <- e.chat(t, ping).Code }()
+		waitQueued(t, e)
+
+		overflow := make(chan *httptest.ResponseRecorder, 1)
+		go func() { overflow <- e.chat(t, ping) }()
+		select {
+		case rec := <-overflow:
+			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" {
+				t.Errorf("status %d, headers %v: %s", rec.Code, rec.Header(), rec.Body)
+			}
+			if code := errorCode(t, result{status: rec.Code, body: rec.Body.Bytes()}); code != "upstream_busy" {
+				t.Errorf("error code %q", code)
+			}
+		case <-time.After(5 * time.Second):
+			release()
+			t.Fatal("overflow request waited for a slot")
+		}
+		wantMetrics(t, e.scrape(t),
+			`transponder_queued_requests{route="m"} 1`,
+			`transponder_limited_total{reason="upstream_busy"} `+strconv.Itoa(round),
+		)
+		release()
+		if code := <-done; code != http.StatusOK {
+			t.Fatalf("queued request returned %d", code)
+		}
+		wantMetrics(t, e.scrape(t), `transponder_queued_requests{route="m"} 0`)
 	}
 }
 

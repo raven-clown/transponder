@@ -347,8 +347,12 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 			return false, false
 		}
 		began := g.d.Now()
+		if !c.plan.TryQueue() {
+			return false, true
+		}
 		m.Queued(route, 1)
 		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
+		c.plan.Unqueue()
 		m.Queued(route, -1)
 		m.QueueWait(route, waitOutcome(c.r.Context(), err), g.d.Now().Sub(began))
 		if err != nil {

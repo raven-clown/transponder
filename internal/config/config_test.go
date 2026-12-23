@@ -1214,6 +1214,9 @@ func TestRouteConcurrencyValidate(t *testing.T) {
 		{name: "negative cap", route: "  - {match: m, targets: [{provider: gpu1, max_concurrency: -1}]}\n", want: `route "m": targets[0].max_concurrency must be 0 (no cap) or more`},
 		// The request's deadline ends the wait, and request_timeout differs per replica.
 		{name: "queue longer than the request", route: "  - {match: m, queue_timeout: 2m, targets: [{provider: gpu1}]}\n"},
+		{name: "bounded queue", route: "  - {match: m, queue_timeout: 20s, max_queued: 200, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
+		{name: "unlimited queue", route: "  - {match: m, queue_timeout: 20s, max_queued: 0, targets: [{provider: gpu1, max_concurrency: 16}]}\n"},
+		{name: "negative max_queued", route: "  - {match: m, max_queued: -1, targets: [{provider: gpu1}]}\n", want: "max_queued must be 0 or more"},
 		{name: "negative queue", route: "  - {match: m, queue_timeout: -1s, targets: [{provider: gpu1}]}\n", want: `route "m": queue_timeout`},
 		{name: "one cap on two routes", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n"},
 		{name: "two caps for other models", route: "  - {match: a, targets: [{provider: gpu1, model: x, max_concurrency: 4}]}\n  - {match: b, targets: [{provider: gpu1, model: y, max_concurrency: 2}]}\n"},
