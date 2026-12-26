@@ -19,6 +19,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/litellm"
 	"github.com/raven-clown/transponder/internal/provider/llamacpp"
 	"github.com/raven-clown/transponder/internal/provider/lmstudio"
+	"github.com/raven-clown/transponder/internal/provider/martllm"
 	"github.com/raven-clown/transponder/internal/provider/mistral"
 	"github.com/raven-clown/transponder/internal/provider/moonshot"
 	"github.com/raven-clown/transponder/internal/provider/nvidia"
@@ -109,6 +110,9 @@ var specs = []Spec{
 	}},
 	{Type: "hopscotch", New: func(s Settings) provider.Provider {
 		return hopscotch.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
+	{Type: "martllm", New: func(s Settings) provider.Provider {
+		return martllm.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
 	{Type: "cerebras", New: func(s Settings) provider.Provider {
 		return cerebras.New(s.Name, s.BaseURL, s.APIKey, s.Client)
