@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"testing"
 
@@ -30,6 +31,7 @@ func TestLookup(t *testing.T) {
 		{typ: "cerebras"},
 		{typ: "fireworks"},
 		{typ: "hopscotch"},
+		{typ: "trustedrouter"},
 		{typ: "groq"},
 		{typ: "nvidia"},
 		{typ: "mistral"},
@@ -85,6 +87,48 @@ func TestBuildSendsHeaders(t *testing.T) {
 	h := <-got
 	if h.Get("Cf-Aig-Authorization") != "Bearer gateway-token" || h.Get("Authorization") != "Bearer provider-key" {
 		t.Fatalf("headers %v", h)
+	}
+}
+
+// TestBuildTypeHeaders checks the title a type sends of its own, that a configured one
+// replaces it, and that other types send none.
+func TestBuildTypeHeaders(t *testing.T) {
+	tests := []struct {
+		name    string
+		typ     string
+		headers map[string]string
+		want    []string
+	}{
+		{"trustedrouter sends its title", "trustedrouter", nil, []string{"transponder"}},
+		{"a configured title wins", "trustedrouter", map[string]string{"x-title": "my app"}, []string{"my app"}},
+		{"openrouter sends no title", "openrouter", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := make(chan []string, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got <- r.Header.Values("X-Title")
+			}))
+			defer srv.Close()
+			s, ok := Lookup(tt.typ)
+			if !ok {
+				t.Fatal("not registered")
+			}
+			p := s.Build(Settings{Name: "p", BaseURL: srv.URL, APIKey: "k", Client: srv.Client(), Headers: tt.headers})
+			n, ok := p.(provider.Native)
+			if !ok {
+				t.Fatalf("provider %T", p)
+			}
+			resp, err := n.Native(context.Background(),
+				&provider.NativeCall{Path: "/chat/completions", Body: []byte(`{}`), Header: http.Header{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if title := <-got; !slices.Equal(title, tt.want) {
+				t.Fatalf("X-Title %v, want %v", title, tt.want)
+			}
+		})
 	}
 }
 
