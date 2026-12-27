@@ -14,6 +14,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/fireworks"
 	"github.com/raven-clown/transponder/internal/provider/gemini"
 	"github.com/raven-clown/transponder/internal/provider/github"
+	"github.com/raven-clown/transponder/internal/provider/greenpt"
 	"github.com/raven-clown/transponder/internal/provider/groq"
 	"github.com/raven-clown/transponder/internal/provider/hopscotch"
 	"github.com/raven-clown/transponder/internal/provider/litellm"
@@ -97,6 +98,9 @@ var specs = []Spec{
 	}},
 	{Type: "moonshot", New: func(s Settings) provider.Provider {
 		return moonshot.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
+	{Type: "greenpt", New: func(s Settings) provider.Provider {
+		return greenpt.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
 	{Type: "groq", New: func(s Settings) provider.Provider {
 		return groq.New(s.Name, s.BaseURL, s.APIKey, s.Client)
