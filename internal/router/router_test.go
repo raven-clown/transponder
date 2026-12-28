@@ -335,6 +335,34 @@ func TestKeepHealth(t *testing.T) {
 	}
 }
 
+// Calls that wait while the config reloads still count against max_queued afterwards.
+func TestQueueCountSurvivesReload(t *testing.T) {
+	routes := func(limit int) []Route {
+		return []Route{{Match: "other", Targets: []Target{{Provider: echo.New("a")}}},
+			{Match: "m", MaxQueued: limit, Targets: []Target{{Provider: echo.New("a")}}}}
+	}
+	for _, before := range []int{0, 1} {
+		t.Run("max_queued "+strconv.Itoa(before)+" before", func(t *testing.T) {
+			old := New(routes(before))
+			waiting, _ := old.Plan("m")
+			if !waiting.TryQueue() {
+				t.Fatal("an empty queue refused a call")
+			}
+			// The route moves to another position, so the count goes by its match.
+			next := New(routes(1)[1:])
+			next.KeepHealth(old)
+			p, _ := next.Plan("m")
+			if p.TryQueue() {
+				t.Fatal("the call waiting since before the reload was not counted")
+			}
+			waiting.Unqueue()
+			if !p.TryQueue() {
+				t.Fatal("the place was not given back on the new router")
+			}
+		})
+	}
+}
+
 // Only a wildcard route with a target that sets no model sends the caller's own name upstream.
 func TestModelFromCaller(t *testing.T) {
 	a := echo.New("a")

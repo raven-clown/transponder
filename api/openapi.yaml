@@ -1216,6 +1216,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Target" }
         queue_timeout: { $ref: "#/components/schemas/QueueTimeout" }
+        max_queued: { $ref: "#/components/schemas/MaxQueued" }
         version: { type: integer }
         source: { type: string, enum: [api, file] }
         managed_by_file: { type: boolean }
@@ -1225,6 +1226,11 @@ components:
     QueueTimeout:
       type: string
       description: How long a call waits for a slot when every target of the route is at its max_concurrency, as a Go duration such as `20s`. The call's own `settings.request_timeout` also ends the wait, with the same answer. Left out or `0s` answers 429 `upstream_busy` at once. Written in any spelling Go reads, it is stored and shown in Go's own, so `20000ms` reads back as `20s`.
+
+    MaxQueued:
+      type: integer
+      minimum: 0
+      description: The most calls that may wait on the route at once, on each replica. A call that would wait past it gets 429 `upstream_busy` at once. Left out or 0 is no limit. It does nothing without queue_timeout.
 
     RouteCreate:
       type: object
@@ -1240,6 +1246,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Target" }
         queue_timeout: { $ref: "#/components/schemas/QueueTimeout" }
+        max_queued: { $ref: "#/components/schemas/MaxQueued" }
         position: { type: integer, minimum: 0 }
 
     RoutePatch:
@@ -1255,6 +1262,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Target" }
         queue_timeout: { $ref: "#/components/schemas/QueueTimeout" }
+        max_queued: { $ref: "#/components/schemas/MaxQueued" }
         position: { type: integer, minimum: 0 }
 
     Budget:

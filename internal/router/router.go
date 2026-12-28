@@ -84,14 +84,12 @@ type Plan struct {
 	queued    *atomic.Int64
 }
 
-// TryQueue reserves a place in the route's queue until Unqueue is called.
+// TryQueue reserves a place in the route's queue until Unqueue is called. A route without a
+// limit counts its calls too, since a reload can set one while they wait.
 func (p *Plan) TryQueue() bool {
-	if p.MaxQueued == 0 {
-		return true
-	}
 	for {
 		n := p.queued.Load()
-		if n >= int64(p.MaxQueued) {
+		if p.MaxQueued > 0 && n >= int64(p.MaxQueued) {
 			return false
 		}
 		if p.queued.CompareAndSwap(n, n+1) {
@@ -101,11 +99,7 @@ func (p *Plan) TryQueue() bool {
 }
 
 // Unqueue releases a place after Wait returns.
-func (p *Plan) Unqueue() {
-	if p.MaxQueued > 0 {
-		p.queued.Add(-1)
-	}
-}
+func (p *Plan) Unqueue() { p.queued.Add(-1) }
 
 // Defaults for the cooldown of a target that keeps failing.
 const (
@@ -149,6 +143,27 @@ type healthTable struct {
 	// sweepAt is the size that starts the next sweep, 0 for maxHealth, and sweeps counts them
 	// for tests.
 	sweepAt, sweeps int
+	// queued counts the calls waiting on this replica for each route, by its match.
+	queued map[string]*atomic.Int64
+}
+
+// queues returns the waiting count of each route, dropping those of routes that are gone.
+// The caller holds mu.
+func (tab *healthTable) queues(routes []Route) []*atomic.Int64 {
+	out := make([]*atomic.Int64, len(routes))
+	kept := make(map[string]*atomic.Int64, len(routes))
+	for i, rt := range routes {
+		n := kept[rt.Match]
+		if n == nil {
+			n = tab.queued[rt.Match]
+		}
+		if n == nil {
+			n = new(atomic.Int64)
+		}
+		kept[rt.Match], out[i] = n, n
+	}
+	tab.queued = kept
+	return out
 }
 
 // Router holds the routes in priority order and remembers which targets keep failing.
@@ -176,9 +191,8 @@ type Router struct {
 	slotStore SlotStore
 	// newTicker, set only by a test, replaces the clock a call queued on slotStore polls by.
 	newTicker func(d time.Duration) (<-chan time.Time, func())
-
-	// queued counts calls waiting on this replica for each route.
-	queued []atomic.Int64
+	// queued is the waiting count of each route, shared through health.
+	queued []*atomic.Int64
 }
 
 type cooldownSettings struct {
@@ -196,7 +210,6 @@ func New(routes []Route) *Router {
 	r := &Router{
 		routes: make([]Route, len(routes)), globs: make([]*regexp.Regexp, len(routes)),
 		wild: make([]bool, len(routes)), pooled: make([]bool, len(routes)),
-		queued: make([]atomic.Int64, len(routes)),
 		health: &healthTable{m: map[targetKey]*health{}}, intn: rand.IntN,
 		caps: map[targetKey]int{},
 	}
@@ -223,6 +236,7 @@ func New(routes []Route) *Router {
 		re = strings.ReplaceAll(re, `\?`, ".")
 		r.globs[i] = regexp.MustCompile("^" + re + "$")
 	}
+	r.queued = r.health.queues(r.routes)
 	return r
 }
 
@@ -262,7 +276,8 @@ func (r *Router) SetCooldown(failures int, d time.Duration, now func() time.Time
 }
 
 // KeepHealth makes r share prev's record of failing targets, so a reload keeps the cooldowns,
-// and failures that calls still running on prev report reach r. Call it before r serves.
+// and failures that calls still running on prev report reach r. The calls waiting on a route
+// stay counted too. Call it before r serves.
 func (r *Router) KeepHealth(prev *Router) {
 	if prev == nil {
 		r.health = &healthTable{m: map[targetKey]*health{}}
@@ -275,6 +290,7 @@ func (r *Router) KeepHealth(prev *Router) {
 	// comes back, which a long stream may hold for minutes, and status shows the new cap.
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
+	r.queued = tab.queues(r.routes)
 	for key, h := range tab.m {
 		// Calls queued on the shared store ask it again under the new cap.
 		for _, w := range h.pollers {
@@ -370,7 +386,7 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 			continue
 		}
 		p := Plan{Route: rt.Match, Access: rt.Access, Params: rt.Params, Targets: make([]Resolved, 0, len(rt.Targets)),
-			QueueTimeout: rt.QueueTimeout, MaxQueued: rt.MaxQueued, queued: &r.queued[i],
+			QueueTimeout: rt.QueueTimeout, MaxQueued: rt.MaxQueued, queued: r.queued[i],
 		}
 		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved
