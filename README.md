@@ -25,9 +25,9 @@
 </p>
 
 > [!TIP]
-> **New in v0.5.0:** Claude Code against any route. `POST /v1/messages/count_tokens` answers from a local estimate when a route has no Anthropic target, so Claude Code can size its context on a self-hosted, OpenAI or Gemini route. Also new: `transponder keys list`, `disable` and `enable`, and `--expires-in` or `--expires-at` on `keys create`, for managing keys when the admin API is out of reach; `down_after` and `up_after` on health checks, so a GPU server that drops a probe under load stays up; `dimensions` on embeddings for Gemini; `GET /v1/models/{model}` for the SDKs' `models.retrieve`; and the `fireworks` provider type.
+> **New in v0.6.0:** a limit on the wait queue. `max_queued` on a route caps how many calls wait for a slot on each replica, so an overloaded pool answers 429 at once instead of piling up calls that will time out anyway. Also new: the `hopscotch`, `martllm`, `trustedrouter` and `greenpt` provider types, for 26 in all.
 >
-> The new features are opt-in: a config without the new keys keeps its routes, limits and keys. Some behavior changes without a key: on a route with more than one target, a call that is not streamed now moves on when its target sends no response headers within `attempt_timeout` (1m by default) and another target could take it, so raise `attempt_timeout` for a provider that takes longer to answer long generations; a call whose only targets that can take it are rate limiting gets 429 with `Retry-After` instead of 502; and `transponder_queue_wait_seconds` has an `outcome` label. [The changelog](CHANGELOG.md) lists every change, and [the self-hosting guide](docs/self-hosting.md) walks through a whole setup.
+> The new features are opt-in: a config without the new keys behaves as it did on v0.5.0. [The changelog](CHANGELOG.md) lists every change, and [the self-hosting guide](docs/self-hosting.md) walks through a whole setup.
 
 ## Contents
 
@@ -119,7 +119,7 @@ The key goes through a file only the job can read, so it is never on a command l
 
 `transponder keys` also works when the admin API cannot be reached, for example after a key leaked or `last_admin` is blocking you. `transponder keys list --config <file>` shows each key's name, role, teams, disabled flag, expiry and last four characters, never the secret, and `transponder keys disable --config <file> --name <name>` switches one off, with `keys enable` to switch it back on. Each change is written to the audit log with actor `cli`. These commands skip the last-admin check, so they warn on stderr when no usable admin key is left.
 
-Image tags follow the releases: `v0.5.0` for one release, `v0.5` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
+Image tags follow the releases: `v0.6.0` for one release, `v0.6` for the newest patch of a minor line, and `latest`. To use a config file, mount it and pass `--config`:
 
 ```shell
 docker run -d -p 8080:8080 -v transponder:/data -v "$PWD/transponder.yaml:/etc/transponder.yaml:ro" \
@@ -179,7 +179,7 @@ flowchart TB
 - Puts a target that keeps failing last for a while, and says which target answered in `X-Transponder-*` headers. [Fallback](#fallback)
 - An attempt timeout per provider: a target that sends nothing in time, a stream's first event or a plain call's response headers, hands the call to the next one that can take it. [Fallback](#fallback)
 - Answers 429 with `Retry-After` when every target that could serve the call is rate limiting, so clients wait instead of retrying at once. [Fallback](#fallback)
-- Pools of your own GPU servers: one model spread across vLLM, Ollama or llama.cpp servers by tier, weight and load, a cap and a queue in front of each server, health checks with their own `down_after` and `up_after` that drop a dead one, and a cloud model as the last tier. [Self-hosting guide](docs/self-hosting.md)
+- Pools of your own GPU servers: one model spread across vLLM, Ollama or llama.cpp servers by tier, weight and load, a cap on each server, a queue with a limit per route, health checks with their own `down_after` and `up_after` that drop a dead one, and a cloud model as the last tier. [Self-hosting guide](docs/self-hosting.md)
 - Defaults and bounds per route for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, so callers get sensible settings without asking. [Route params](docs/configuration.md#route-params)
 
 **Providers and APIs**
@@ -908,6 +908,7 @@ Released:
 - **v0.4.0** pools of self-hosted GPU servers: tiers and weights, health checks, a concurrency cap with a wait queue shared across replicas, and defaults and bounds per route ([guide](docs/self-hosting.md))
 - **v0.4.1** fixes from outside contributors, and a warning for a `queue_timeout` that can never apply
 - **v0.5.0** Claude Code on any route with a local `count_tokens`, `transponder keys list`, `disable` and `enable` with key expiry, health check thresholds, embeddings `dimensions` for Gemini, `GET /v1/models/{model}`, Fireworks AI, and the attempt timeout on plain calls
+- **v0.6.0** `max_queued`, a limit on the calls waiting on a route, and the Hopscotch, MartLLM, TrustedRouter and GreenPT providers
 
 Next: translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
 
