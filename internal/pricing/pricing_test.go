@@ -23,6 +23,8 @@ func TestCost(t *testing.T) {
 		{"reasoning at the output price", "openai", "gpt-4o-mini", schema.Usage{OutputTokens: 500, ReasoningTokens: 500}, 600_000, true},
 		{"anthropic one-hour cache writes", "anthropic", "claude-sonnet-5-5", schema.Usage{CacheWriteTokens: 1000, CacheWrite1hTokens: 1000}, 4_000_000, true},
 		{"anthropic with cache", "anthropic", "claude-sonnet-5-5", schema.Usage{InputTokens: 1000, CacheReadTokens: 1000, CacheWriteTokens: 1000, OutputTokens: 100}, 5_600_000, true},
+		{"greenpt deepseek", "greenpt", "deepseek-v4.1-flash-1214", schema.Usage{InputTokens: 1000, CacheReadTokens: 1000, OutputTokens: 1000}, 1_871_625, true},
+		{"greenpt glm", "greenpt", "glm-5.4", schema.Usage{InputTokens: 1000, CacheReadTokens: 1000, OutputTokens: 1000}, 5_721_825, true},
 		{"xai short context", "xai", "grok-4.7", schema.Usage{InputTokens: 1_000_000, CacheReadTokens: 1_000_000, OutputTokens: 500_000, ReasoningTokens: 500_000}, 8_500_000_000, true},
 	}
 	for _, tt := range tests {
