@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Hopscotch as the `hopscotch` provider type. With no `base_url` it uses `https://api.hopscotchlabs.ai/v1`, and `api_key` is sent as a bearer token. Model names are pinned `provider/model`, such as `z-ai/glm-5.3`. It serves `/v1/embeddings` too, with models such as `cohere/embed-english-v3.0`.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

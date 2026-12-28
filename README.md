@@ -183,7 +183,7 @@ flowchart TB
 - Defaults and bounds per route for `max_tokens`, `temperature`, `top_p`, `top_k` and `reasoning_effort`, so callers get sensible settings without asking. [Route params](docs/configuration.md#route-params)
 
 **Providers and APIs**
-- 22 provider types, plus any OpenAI-compatible server. [Providers](#providers)
+- 23 provider types, plus any OpenAI-compatible server. [Providers](#providers)
 - `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/models/{model}`, `/v1/messages` and `/v1/messages/count_tokens`, plain and streamed, with tools and images translated between dialects. [Use it with your tools](#use-it-with-your-tools)
 - Embeddings with `dimensions`, passed through to OpenAI-dialect targets and sent to Gemini as `outputDimensionality`, with the shortened vectors scaled back to unit length.
 - Claude Code through `/v1/messages`, unchanged for Anthropic and translated for other targets, with a local token count on routes that have no Anthropic target. [Claude Code](#use-it-with-your-tools)
@@ -238,6 +238,7 @@ flowchart TB
 | Cerebras `cerebras` | `openai` | `https://api.cerebras.ai/v1` | yes | URL, inline | yes | yes |
 | SiliconFlow `siliconflow` | `openai` | `https://api.siliconflow.com/v1` | yes | URL, inline | yes | yes |
 | Together AI `together` | `openai` | `https://api.together.xyz/v1` | yes | URL, inline | yes | yes |
+| Hopscotch `hopscotch` | `openai` | `https://api.hopscotchlabs.ai/v1` | yes | URL, inline | yes | yes |
 | built-in test provider `echo` | none | built in | yes | ignored | yes | no |
 
 - Every type serves chat, plain and streamed. A test builds every registered provider type and checks this table against what its adapter does, so the table cannot fall behind the code.
