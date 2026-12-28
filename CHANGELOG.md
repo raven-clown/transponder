@@ -6,8 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- GreenPT as the `greenpt` provider type. It defaults to the EU endpoint `https://api.greenpt.ai/v1`. The built-in price table estimates USD costs for `deepseek-v4.1-flash-1214` and `glm-5.4` from EUR API credit prices.
+- MartLLM as the `martllm` provider type. With no `base_url` it uses `https://api.martllm.com/v1`, and `api_key` is sent as a bearer token. Model names are `vendor/model`, such as `openai/text-embedding-3-small` or `deepseek/deepseek-v4.1-flash`. It serves `/v1/embeddings` too. No prices are included, so calls are logged as unpriced.
 - Hopscotch as the `hopscotch` provider type. With no `base_url` it uses `https://api.hopscotchlabs.ai/v1`, and `api_key` is sent as a bearer token. Model names are pinned `provider/model`, such as `z-ai/glm-5.3`. It serves `/v1/embeddings` too, with models such as `cohere/embed-english-v3.0`.
+- TrustedRouter as the `trustedrouter` provider type. With no `base_url` it uses `https://api.trustedrouter.com/v1`, and `api_key` is sent as a bearer token. Model names are `provider/model`, such as `z-ai/glm-5.3`, and https://api.trustedrouter.com/v1/models lists them all without a key.
+- GreenPT as the `greenpt` provider type. It defaults to the EU endpoint `https://api.greenpt.ai/v1`. The built-in price table estimates USD costs for `deepseek-v4.1-flash-1214` and `glm-5.4` from EUR API credit prices.
 
 ## [0.5.0] - 2026-12-10
 
