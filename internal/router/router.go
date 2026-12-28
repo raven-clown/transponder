@@ -3,6 +3,7 @@ package router
 
 import (
 	"errors"
+	"maps"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -79,27 +80,30 @@ type Plan struct {
 	Targets []Resolved
 	// QueueTimeout is the route's wait for a slot when every target left is full.
 	QueueTimeout time.Duration
-	// MaxQueued limits waiting calls per replica. Zero allows any number.
-	MaxQueued int
-	queued    *atomic.Int64
+	queue        *routeQueue
 }
 
-// TryQueue reserves a place in the route's queue until Unqueue is called. A route without a
-// limit counts its calls too, since a reload can set one while they wait.
+// routeQueue counts the calls waiting on a route on this replica. A reload changes the limit
+// in place, so it holds for calls planned before it too. Zero is no limit.
+type routeQueue struct{ waiting, limit atomic.Int64 }
+
+// TryQueue reserves a place in the route's queue until Unqueue is called, and reports false
+// when max_queued calls wait already. A route without a limit counts its calls too, since a
+// reload can set one while they wait.
 func (p *Plan) TryQueue() bool {
 	for {
-		n := p.queued.Load()
-		if p.MaxQueued > 0 && n >= int64(p.MaxQueued) {
+		n, limit := p.queue.waiting.Load(), p.queue.limit.Load()
+		if limit > 0 && n >= limit {
 			return false
 		}
-		if p.queued.CompareAndSwap(n, n+1) {
+		if p.queue.waiting.CompareAndSwap(n, n+1) {
 			return true
 		}
 	}
 }
 
-// Unqueue releases a place after Wait returns.
-func (p *Plan) Unqueue() { p.queued.Add(-1) }
+// Unqueue gives back the place TryQueue reserved.
+func (p *Plan) Unqueue() { p.queue.waiting.Add(-1) }
 
 // Defaults for the cooldown of a target that keeps failing.
 const (
@@ -143,26 +147,29 @@ type healthTable struct {
 	// sweepAt is the size that starts the next sweep, 0 for maxHealth, and sweeps counts them
 	// for tests.
 	sweepAt, sweeps int
-	// queued counts the calls waiting on this replica for each route, by its match.
-	queued map[string]*atomic.Int64
+	// queues holds the queue of each route, by its match.
+	queues map[string]*routeQueue
 }
 
-// queues returns the waiting count of each route, dropping those of routes that are gone.
-// The caller holds mu.
-func (tab *healthTable) queues(routes []Route) []*atomic.Int64 {
-	out := make([]*atomic.Int64, len(routes))
-	kept := make(map[string]*atomic.Int64, len(routes))
-	for i, rt := range routes {
-		n := kept[rt.Match]
-		if n == nil {
-			n = tab.queued[rt.Match]
-		}
-		if n == nil {
-			n = new(atomic.Int64)
-		}
-		kept[rt.Match], out[i] = n, n
+// shareQueues returns the queue of each route with its limit set. A route that is gone keeps
+// its queue while calls wait in it, in case it comes back. The caller holds mu.
+func (tab *healthTable) shareQueues(routes []Route) []*routeQueue {
+	maps.DeleteFunc(tab.queues, func(match string, q *routeQueue) bool {
+		return q.waiting.Load() == 0 && !slices.ContainsFunc(routes, func(rt Route) bool { return rt.Match == match })
+	})
+	if tab.queues == nil {
+		tab.queues = make(map[string]*routeQueue, len(routes))
 	}
-	tab.queued = kept
+	out := make([]*routeQueue, len(routes))
+	for i, rt := range routes {
+		q := tab.queues[rt.Match]
+		if q == nil {
+			q = &routeQueue{}
+			tab.queues[rt.Match] = q
+		}
+		q.limit.Store(int64(rt.MaxQueued))
+		out[i] = q
+	}
 	return out
 }
 
@@ -191,8 +198,8 @@ type Router struct {
 	slotStore SlotStore
 	// newTicker, set only by a test, replaces the clock a call queued on slotStore polls by.
 	newTicker func(d time.Duration) (<-chan time.Time, func())
-	// queued is the waiting count of each route, shared through health.
-	queued []*atomic.Int64
+	// queues holds the queue of each route, shared through health.
+	queues []*routeQueue
 }
 
 type cooldownSettings struct {
@@ -236,7 +243,7 @@ func New(routes []Route) *Router {
 		re = strings.ReplaceAll(re, `\?`, ".")
 		r.globs[i] = regexp.MustCompile("^" + re + "$")
 	}
-	r.queued = r.health.queues(r.routes)
+	r.queues = r.health.shareQueues(r.routes)
 	return r
 }
 
@@ -290,7 +297,7 @@ func (r *Router) KeepHealth(prev *Router) {
 	// comes back, which a long stream may hold for minutes, and status shows the new cap.
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
-	r.queued = tab.queues(r.routes)
+	r.queues = tab.shareQueues(r.routes)
 	for key, h := range tab.m {
 		// Calls queued on the shared store ask it again under the new cap.
 		for _, w := range h.pollers {
@@ -386,7 +393,7 @@ func (r *Router) plan(model string, claim bool) (Plan, func(), error) {
 			continue
 		}
 		p := Plan{Route: rt.Match, Access: rt.Access, Params: rt.Params, Targets: make([]Resolved, 0, len(rt.Targets)),
-			QueueTimeout: rt.QueueTimeout, MaxQueued: rt.MaxQueued, queued: r.queued[i],
+			QueueTimeout: rt.QueueTimeout, queue: r.queues[i],
 		}
 		wildcard, pooled := r.wild[i], r.pooled[i]
 		var cooling []Resolved

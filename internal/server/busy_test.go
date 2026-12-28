@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -167,6 +168,127 @@ func TestQueueMaxQueued(t *testing.T) {
 			t.Fatalf("queued request returned %d", code)
 		}
 		wantMetrics(t, e.scrape(t), `transponder_queued_requests{route="m"} 0`)
+	}
+}
+
+// A queued call whose attempt fails still falls back to a target that is free, even when other
+// calls have filled the route's queue in the meantime.
+func TestMaxQueuedKeepsFallback(t *testing.T) {
+	opened, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	a := countedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(opened)
+			<-finish
+		}
+		status(http.StatusServiceUnavailable, "down")(w, r)
+	})
+	b := countedUpstream(t, status(200, okChat))
+	routes := route("m", oneSlot(oaTarget("a", "", a)), oaTarget("b", "", b))
+	routes[0].QueueTimeout = time.Minute
+	routes[0].MaxQueued = 1
+	r := router.New(routes)
+	r.SetCooldown(1, time.Minute, time.Now)
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := p.Targets[0]
+	r.Report(p.Targets[1], false)
+	release := hold(t, r)
+	e := setupMetered(t, nil, withRouter(r))
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- e.chat(t, ping) }()
+	waitQueued(t, e)
+	release()
+	<-opened
+
+	// Another route's call is next for a's slot, so the second call stays queued.
+	other := make(chan func(), 1)
+	go func() {
+		_, free, _ := r.Wait(context.Background(), []router.Resolved{full}, time.Minute)
+		other <- free
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.ContainsFunc(r.Upstreams(), func(u router.Upstream) bool { return u.Queued > 0 }) {
+		if time.Now().After(deadline) {
+			t.Fatal("the other route's call never queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	second := make(chan int, 1)
+	go func() { second <- e.chat(t, ping).Code }()
+	waitQueued(t, e)
+	close(finish)
+
+	rec := <-first
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Transponder-Provider") != "b" {
+		t.Errorf("status %d from %q: %s", rec.Code, rec.Header().Get("X-Transponder-Provider"), rec.Body)
+	}
+	if free := <-other; free != nil {
+		free()
+	}
+	if code := <-second; code != http.StatusOK {
+		t.Errorf("second call: status %d", code)
+	}
+}
+
+// askSlots answers each ask for a slot with the next of its functions.
+type askSlots struct {
+	n    atomic.Int32
+	asks []func() bool
+}
+
+func (s *askSlots) Acquire(context.Context, string, int64) (bool, func(), error) {
+	return s.asks[s.n.Add(1)-1](), func() {}, nil
+}
+
+// Without queue_timeout no call waits, so max_queued refuses none.
+func TestMaxQueuedWithoutQueueTimeout(t *testing.T) {
+	asking, goOn := make(chan struct{}), make(chan struct{})
+	busy := func() bool { return false }
+	routes := route("m", oneSlot(echoTarget()))
+	routes[0].MaxQueued = 1
+	r := router.New(routes)
+	r.SetSlotStore(&askSlots{asks: []func() bool{
+		busy,
+		func() bool { close(asking); <-goOn; return true },
+		busy,
+		func() bool { return true },
+	}})
+	e := setupMetered(t, nil, withRouter(r))
+	first := make(chan int, 1)
+	go func() { first <- e.chat(t, ping).Code }()
+	<-asking
+	second := e.chat(t, ping).Code
+	close(goOn)
+	if code := <-first; code != http.StatusOK || second != http.StatusOK {
+		t.Fatalf("first %d, second %d", code, second)
+	}
+}
+
+func TestQueuePlaceGivenBackOnPanic(t *testing.T) {
+	routes := route("m", oneSlot(echoTarget()))
+	routes[0].QueueTimeout = time.Minute
+	routes[0].MaxQueued = 1
+	r := router.New(routes)
+	r.SetSlotStore(&askSlots{asks: []func() bool{
+		func() bool { return false },
+		func() bool { panic(http.ErrAbortHandler) },
+	}})
+	e := setupMetered(t, nil, withRouter(r))
+	func() {
+		defer func() { _ = recover() }()
+		e.chat(t, ping)
+	}()
+	wantMetrics(t, e.scrape(t), `transponder_queued_requests{route="m"} 0`)
+	p, err := r.Plan("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.TryQueue() {
+		t.Fatal("the place of the call that panicked was not given back")
 	}
 }
 

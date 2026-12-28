@@ -339,22 +339,13 @@ func (g *gateway) skip(s *runState, i int, t router.Resolved, tr try, ae *attemp
 // the attempt on the first to free one. An attempt that fails sends the call back to wait for
 // the targets it has not tried, in the time left. busy says no slot came in time.
 func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []int, attempt func() error) (answered, busy bool) {
-	m, route := g.d.Metrics, c.plan.Route
 	until := g.d.Now().Add(c.plan.QueueTimeout)
 	for {
 		full, fullAt = canTake(s, full, fullAt)
 		if len(full) == 0 {
 			return false, false
 		}
-		began := g.d.Now()
-		if !c.plan.TryQueue() {
-			return false, true
-		}
-		m.Queued(route, 1)
-		t, release, err := c.router.Wait(c.r.Context(), healthyFirst(full), until.Sub(began))
-		c.plan.Unqueue()
-		m.Queued(route, -1)
-		m.QueueWait(route, waitOutcome(c.r.Context(), err), g.d.Now().Sub(began))
+		t, release, err := g.waitSlot(c, healthyFirst(full), until)
 		if err != nil {
 			if !errors.Is(err, router.ErrBusy) && c.r.Context().Err() == nil {
 				s.slotErr = err
@@ -371,6 +362,25 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 			return answered, false
 		}
 	}
+}
+
+// waitSlot waits for a slot on one of full until the given time. When the route's queue is at
+// max_queued the call takes a slot that is free now, such as on a target put off for failing,
+// but does not wait for one.
+func (g *gateway) waitSlot(c *call, full []router.Resolved, until time.Time) (router.Resolved, func(), error) {
+	ctx, m, route := c.r.Context(), g.d.Metrics, c.plan.Route
+	if !c.plan.TryQueue() {
+		return c.router.Wait(ctx, full, 0)
+	}
+	m.Queued(route, 1)
+	defer func() {
+		c.plan.Unqueue()
+		m.Queued(route, -1)
+	}()
+	began := g.d.Now()
+	t, release, err := c.router.Wait(ctx, full, until.Sub(began))
+	m.QueueWait(route, waitOutcome(ctx, err), g.d.Now().Sub(began))
+	return t, release, err
 }
 
 // waitOutcome names how a wait for a slot ended, for the queue wait histogram: a target took

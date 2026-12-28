@@ -158,7 +158,9 @@ When a replica already has `max_queued` calls waiting on the route, the next cal
 | A full target is skipped and not put in cooldown | `TestBusyTargetSkipped` in `internal/server/busy_test.go` |
 | 429 `upstream_busy` in each dialect | `TestBusyAnswer` in `internal/server/busy_test.go` |
 | A call that finds `max_queued` calls waiting gets 429 at once | `TestQueueMaxQueued` in `internal/server/busy_test.go` |
+| A call whose target fails still falls back to a free one while the queue is full | `TestMaxQueuedKeepsFallback` in `internal/server/busy_test.go` |
 | Calls waiting during a reload stay counted against `max_queued` | `TestQueueCountSurvivesReload` in `internal/router/router_test.go` |
+| A reload that changes `max_queued` holds for calls planned before it | `TestQueueLimitChangesOnReload` in `internal/router/router_test.go` |
 | A queued call is served by the first target to free a slot | `TestQueueServesFreedSlot` in `internal/server/busy_test.go`, `TestWaitFirstFreed` in `internal/router/slots_test.go` |
 | Waiters are served in order, ahead of new calls | `TestWaitFIFO` in `internal/router/slots_test.go` |
 | A failing target does not take queued calls while a healthy one is full, and takes the call once the healthy one has failed | `TestQueueSkipsFailingTarget` in `internal/server/busy_test.go` |

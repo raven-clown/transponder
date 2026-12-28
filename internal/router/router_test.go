@@ -361,6 +361,40 @@ func TestQueueCountSurvivesReload(t *testing.T) {
 			}
 		})
 	}
+	t.Run("route removed and added back", func(t *testing.T) {
+		old := New(routes(1))
+		waiting, _ := old.Plan("m")
+		waiting.TryQueue()
+		without := New(routes(1)[:1])
+		without.KeepHealth(old)
+		back := New(routes(1))
+		back.KeepHealth(without)
+		if p, _ := back.Plan("m"); p.TryQueue() {
+			t.Fatal("the call waiting since before the removal was not counted")
+		}
+	})
+}
+
+// A call planned before a reload queues under the limit in force when it queues.
+func TestQueueLimitChangesOnReload(t *testing.T) {
+	for _, tt := range []struct {
+		before, after int
+		want          bool
+	}{{0, 1, false}, {1, 0, true}, {1, 5, true}, {5, 1, false}} {
+		t.Run(strconv.Itoa(tt.before)+" to "+strconv.Itoa(tt.after), func(t *testing.T) {
+			routes := func(limit int) []Route {
+				return []Route{{Match: "m", MaxQueued: limit, Targets: []Target{{Provider: echo.New("a")}}}}
+			}
+			old := New(routes(tt.before))
+			waiting, _ := old.Plan("m")
+			waiting.TryQueue()
+			planned, _ := old.Plan("m")
+			New(routes(tt.after)).KeepHealth(old)
+			if got := planned.TryQueue(); got != tt.want {
+				t.Fatalf("queued = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 // Only a wildcard route with a target that sets no model sends the caller's own name upstream.
