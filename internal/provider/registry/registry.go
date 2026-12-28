@@ -19,6 +19,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/litellm"
 	"github.com/raven-clown/transponder/internal/provider/llamacpp"
 	"github.com/raven-clown/transponder/internal/provider/lmstudio"
+	"github.com/raven-clown/transponder/internal/provider/martllm"
 	"github.com/raven-clown/transponder/internal/provider/mistral"
 	"github.com/raven-clown/transponder/internal/provider/moonshot"
 	"github.com/raven-clown/transponder/internal/provider/nvidia"
@@ -49,14 +50,12 @@ type Spec struct {
 	Type         string
 	NeedsBaseURL bool
 	Free         bool
-	// Headers are sent on every call to this type. A configured header of the same name wins.
-	Headers map[string]string
-	New     func(Settings) provider.Provider
+	New          func(Settings) provider.Provider
 }
 
-// Build makes a provider of this type from s, with s.Headers on its client, then the type's own.
+// Build makes a provider of this type from s, with s.Headers on its client.
 func (sp Spec) Build(s Settings) provider.Provider {
-	s.Client = provider.WithHeaders(provider.WithHeaders(s.Client, sp.Headers), s.Headers)
+	s.Client = provider.WithHeaders(s.Client, s.Headers)
 	return sp.New(s)
 }
 
@@ -113,7 +112,10 @@ var specs = []Spec{
 	{Type: "hopscotch", New: func(s Settings) provider.Provider {
 		return hopscotch.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
-	{Type: "trustedrouter", Headers: map[string]string{"X-Title": "transponder"}, New: func(s Settings) provider.Provider {
+	{Type: "martllm", New: func(s Settings) provider.Provider {
+		return martllm.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
+	{Type: "trustedrouter", New: func(s Settings) provider.Provider {
 		return trustedrouter.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
 	{Type: "cerebras", New: func(s Settings) provider.Provider {

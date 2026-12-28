@@ -8,7 +8,7 @@ import (
 )
 
 // DefaultBaseURL is TrustedRouter's OpenAI-compatible API, from
-// https://trustedrouter.com/docs?utm_source=transponder.
+// https://trustedrouter.com/docs.
 const DefaultBaseURL = "https://api.trustedrouter.com/v1"
 
 // New returns an adapter for TrustedRouter. An empty baseURL means DefaultBaseURL,
