@@ -397,6 +397,24 @@ func TestQueueLimitChangesOnReload(t *testing.T) {
 	}
 }
 
+// Stored routes can repeat a match. The first one serves, so its limit is the one that counts.
+func TestQueueLimitOfFirstRepeatedMatch(t *testing.T) {
+	for _, tt := range []struct {
+		first, second int
+		want          bool
+	}{{1, 0, false}, {0, 1, true}} {
+		t.Run(strconv.Itoa(tt.first)+" then "+strconv.Itoa(tt.second), func(t *testing.T) {
+			targets := []Target{{Provider: echo.New("a")}}
+			r := New([]Route{{Match: "m", MaxQueued: tt.first, Targets: targets}, {Match: "m", MaxQueued: tt.second, Targets: targets}})
+			p, _ := r.Plan("m")
+			p.TryQueue()
+			if got := p.TryQueue(); got != tt.want {
+				t.Fatalf("second call queued = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // Only a wildcard route with a target that sets no model sends the caller's own name upstream.
 func TestModelFromCaller(t *testing.T) {
 	a := echo.New("a")

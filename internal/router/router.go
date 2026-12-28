@@ -167,7 +167,10 @@ func (tab *healthTable) shareQueues(routes []Route) []*routeQueue {
 			q = &routeQueue{}
 			tab.queues[rt.Match] = q
 		}
-		q.limit.Store(int64(rt.MaxQueued))
+		// Stored routes can repeat a match, and only the first one serves.
+		if !slices.ContainsFunc(routes[:i], func(o Route) bool { return o.Match == rt.Match }) {
+			q.limit.Store(int64(rt.MaxQueued))
+		}
 		out[i] = q
 	}
 	return out

@@ -14,6 +14,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - TrustedRouter as the `trustedrouter` provider type. With no `base_url` it uses `https://api.trustedrouter.com/v1`, and `api_key` is sent as a bearer token. Model names are `provider/model`, such as `z-ai/glm-5.3`, and https://api.trustedrouter.com/v1/models lists them all without a key.
 - GreenPT as the `greenpt` provider type. It defaults to the EU endpoint `https://api.greenpt.ai/v1`. The built-in price table estimates USD costs for `deepseek-v4.1-flash-1214` and `glm-5.4` from EUR API credit prices.
 
+### Changed
+
+- Release binaries and the container image are built with Go 1.27.5.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

@@ -365,8 +365,7 @@ func (g *gateway) queue(c *call, s *runState, full []router.Resolved, fullAt []i
 }
 
 // waitSlot waits for a slot on one of full until the given time. When the route's queue is at
-// max_queued the call takes a slot that is free now, such as on a target put off for failing,
-// but does not wait for one.
+// max_queued the call takes a slot of full that is free now, but does not wait for one.
 func (g *gateway) waitSlot(c *call, full []router.Resolved, until time.Time) (router.Resolved, func(), error) {
 	ctx, m, route := c.r.Context(), g.d.Metrics, c.plan.Route
 	if !c.plan.TryQueue() {
