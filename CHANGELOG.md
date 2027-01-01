@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-01
+
 ### Added
 
 - Infron as the `infron` provider type. With no `base_url` it uses `https://llm.onerouter.pro/v1`, and `api_key` is sent as a bearer token. Model names are `provider/model`, such as `openai/gpt-4o-mini`. No prices are included, so calls are logged as unpriced.
@@ -377,7 +379,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A built-in price table for OpenAI models, so `X-Usage-Cost-USD` and the usage records carry real cost. Unpriced models are served at zero cost and logged as `unpriced`.
 - Usage headers on error responses too, at zero.
 
-[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/raven-clown/transponder/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/raven-clown/transponder/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/raven-clown/transponder/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/raven-clown/transponder/compare/v0.4.0...v0.4.1
