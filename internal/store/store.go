@@ -177,10 +177,26 @@ type UsageQuery struct {
 	From     time.Time // inclusive
 	To       time.Time // exclusive
 	User     string
+	Team     string // one of the record's teams
 	Key      string
 	Project  string
 	BeforeID int64 // only records with a smaller id, for the next page
 	Limit    int
+}
+
+// UsageGroups are the groups SumUsage takes, sorted.
+var UsageGroups = []string{"day", "key", "model", "project", "provider", "route", "team", "user"}
+
+// UsageTotal sums the usage records of one group.
+type UsageTotal struct {
+	Group            string
+	Requests         int64
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	ReasoningTokens  int64
+	CostNUSD         int64
 }
 
 // UsageAdminStore is what the admin API reads usage with.
@@ -188,6 +204,10 @@ type UsageAdminStore interface {
 	UsageStore
 	// ListUsage returns the records q selects, with their ids, newest first.
 	ListUsage(ctx context.Context, q UsageQuery) ([]UsageRecord, error)
+	// SumUsage returns a total for each group of the records q selects, in no particular order.
+	// groupBy is one of UsageGroups. A day is a UTC date, and a record counts in each of its
+	// teams. q.Limit is not used.
+	SumUsage(ctx context.Context, q UsageQuery, groupBy string) ([]UsageTotal, error)
 }
 
 // ConfigStore versions the runtime config, so every replica can tell when it changed.

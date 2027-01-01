@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -208,6 +210,8 @@ func testListUsage(t *testing.T, open Opener) {
 		want int
 	}{
 		{"user", store.UsageQuery{User: "bob"}, 2},
+		{"team", store.UsageQuery{Team: "platform"}, 5},
+		{"other team", store.UsageQuery{Team: "plat"}, 0},
 		{"key", store.UsageQuery{Key: "alice-key"}, 3},
 		{"project", store.UsageQuery{Project: "other"}, 2},
 		{"from", store.UsageQuery{From: Record(4, "").Time}, 2},
@@ -225,6 +229,90 @@ func testListUsage(t *testing.T, open Opener) {
 				t.Fatalf("%d records, %v; want %d", len(got), err, tt.want)
 			}
 		})
+	}
+}
+
+func testSumUsage(t *testing.T, open Opener) {
+	db := open(t)
+	ctx := context.Background()
+	day := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	last := day.Add(24*time.Hour - time.Millisecond)
+	recs := []store.UsageRecord{
+		{Time: day, User: "alice", Teams: []string{"platform", "ml"}, Key: "a", Project: "p1", Route: "r1", Provider: "openai", Model: "m1",
+			InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, ReasoningTokens: 5, CostNUSD: 6},
+		{Time: last, User: "alice", Teams: []string{"platform"}, Key: "a", Project: "p2", Route: "r1", Provider: "gemini", Model: "m2",
+			InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheWriteTokens: 40, ReasoningTokens: 50, CostNUSD: 60},
+		{Time: last.Add(time.Millisecond), User: "bob", Key: "b", Project: "p1", Provider: "openai", Model: "m1",
+			InputTokens: 100, OutputTokens: 200, CacheReadTokens: 300, CacheWriteTokens: 400, ReasoningTokens: 500, CostNUSD: 600},
+	}
+	for _, r := range recs {
+		r.OrgID = store.DefaultOrg
+		if err := db.RecordUsage(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.RecordUsage(ctx, Record(9, "acme")); err != nil {
+		t.Fatal(err)
+	}
+	// sum is the total of the records at these places in recs.
+	sum := func(group string, places ...int) store.UsageTotal {
+		out := store.UsageTotal{Group: group}
+		for _, i := range places {
+			r := recs[i]
+			out.Requests++
+			out.InputTokens += r.InputTokens
+			out.OutputTokens += r.OutputTokens
+			out.CacheReadTokens += r.CacheReadTokens
+			out.CacheWriteTokens += r.CacheWriteTokens
+			out.ReasoningTokens += r.ReasoningTokens
+			out.CostNUSD += r.CostNUSD
+		}
+		return out
+	}
+	tests := []struct {
+		name    string
+		groupBy string
+		q       store.UsageQuery
+		want    []store.UsageTotal
+	}{
+		{"day", "day", store.UsageQuery{}, []store.UsageTotal{sum("2026-11-01", 0, 1), sum("2026-11-02", 2)}},
+		{"key", "key", store.UsageQuery{}, []store.UsageTotal{sum("a", 0, 1), sum("b", 2)}},
+		{"model", "model", store.UsageQuery{}, []store.UsageTotal{sum("m1", 0, 2), sum("m2", 1)}},
+		{"project", "project", store.UsageQuery{}, []store.UsageTotal{sum("p1", 0, 2), sum("p2", 1)}},
+		{"provider", "provider", store.UsageQuery{}, []store.UsageTotal{sum("gemini", 1), sum("openai", 0, 2)}},
+		{"no route", "route", store.UsageQuery{}, []store.UsageTotal{sum("", 2), sum("r1", 0, 1)}},
+		{"a record counts in each team", "team", store.UsageQuery{}, []store.UsageTotal{sum("ml", 0), sum("platform", 0, 1)}},
+		{"user", "user", store.UsageQuery{}, []store.UsageTotal{sum("alice", 0, 1), sum("bob", 2)}},
+		{"of a team", "project", store.UsageQuery{Team: "platform"}, []store.UsageTotal{sum("p1", 0), sum("p2", 1)}},
+		{"teams of a team", "team", store.UsageQuery{Team: "ml"}, []store.UsageTotal{sum("ml", 0), sum("platform", 0)}},
+		{"of a user", "team", store.UsageQuery{User: "bob"}, nil},
+		{"of a key", "team", store.UsageQuery{Key: "a"}, []store.UsageTotal{sum("ml", 0), sum("platform", 0, 1)}},
+		{"of a project", "user", store.UsageQuery{Project: "p2"}, []store.UsageTotal{sum("alice", 1)}},
+		{"from is inclusive", "user", store.UsageQuery{From: last}, []store.UsageTotal{sum("alice", 1), sum("bob", 2)}},
+		{"to is exclusive", "user", store.UsageQuery{To: last}, []store.UsageTotal{sum("alice", 0)}},
+		{"limit is not used", "user", store.UsageQuery{Limit: 1}, []store.UsageTotal{sum("alice", 0, 1), sum("bob", 2)}},
+		{"nothing", "user", store.UsageQuery{User: "nobody"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.q.OrgID = store.DefaultOrg
+			got, err := db.SumUsage(ctx, tt.q, tt.groupBy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.SortFunc(got, func(a, b store.UsageTotal) int { return strings.Compare(a.Group, b.Group) })
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %+v\nwant %+v", got, tt.want)
+			}
+		})
+	}
+	for _, groupBy := range store.UsageGroups {
+		if _, err := db.SumUsage(ctx, store.UsageQuery{OrgID: store.DefaultOrg}, groupBy); err != nil {
+			t.Errorf("group %q: %v", groupBy, err)
+		}
+	}
+	if _, err := db.SumUsage(ctx, store.UsageQuery{OrgID: store.DefaultOrg}, "color"); err == nil {
+		t.Error("no error for an unknown group")
 	}
 }
 

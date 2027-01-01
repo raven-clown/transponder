@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -157,8 +158,8 @@ func (db *DB) RecentUsage(ctx context.Context, orgID string, limit int) ([]store
 	return out, rows.Err()
 }
 
-// ListUsage implements store.UsageAdminStore.
-func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageRecord, error) {
+// usageWhere returns the conditions q selects records by, and their arguments.
+func usageWhere(q store.UsageQuery) (string, []any) {
 	where := []string{"org_id = ?"}
 	args := []any{q.OrgID}
 	add := func(cond string, v any) {
@@ -167,6 +168,9 @@ func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageR
 	}
 	if q.User != "" {
 		add("user_id = ?", q.User)
+	}
+	if q.Team != "" {
+		add("EXISTS (SELECT 1 FROM json_each(usage.teams) WHERE value = ?)", q.Team)
 	}
 	if q.Key != "" {
 		add("key = ?", q.Key)
@@ -183,11 +187,17 @@ func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageR
 	if q.BeforeID > 0 {
 		add("id < ?", q.BeforeID)
 	}
+	return strings.Join(where, " AND "), args
+}
+
+// ListUsage implements store.UsageAdminStore.
+func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageRecord, error) {
+	where, args := usageWhere(q)
 	args = append(args, q.Limit)
 	rows, err := db.reader(ctx).QueryContext(ctx, `SELECT id, org_id, time, request_id, user_id, teams, key, project,
 		route, provider, model, endpoint, input_tokens, output_tokens, cache_read_tokens,
 		cache_write_tokens, reasoning_tokens, cost_nusd, estimated, status, latency_ms, fallbacks
-		FROM usage WHERE `+strings.Join(where, " AND ")+` ORDER BY id DESC LIMIT ?`, args...)
+		FROM usage WHERE `+where+` ORDER BY id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +226,48 @@ func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageR
 			r.Teams = nil
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// usageGroups are the SQL of store.UsageGroups.
+var usageGroups = map[string]string{
+	"day":      "strftime('%Y-%m-%d', time / 1000, 'unixepoch')",
+	"key":      "key",
+	"model":    "model",
+	"project":  "project",
+	"provider": "provider",
+	"route":    "route",
+	"team":     "team.value",
+	"user":     "user_id",
+}
+
+// SumUsage implements store.UsageAdminStore.
+func (db *DB) SumUsage(ctx context.Context, q store.UsageQuery, groupBy string) ([]store.UsageTotal, error) {
+	group, ok := usageGroups[groupBy]
+	if !ok {
+		return nil, fmt.Errorf("unknown usage group %q", groupBy)
+	}
+	where, args := usageWhere(q)
+	from := "(SELECT * FROM usage WHERE " + where + ") AS u"
+	if groupBy == "team" {
+		from += ", json_each(u.teams) AS team"
+	}
+	rows, err := db.reader(ctx).QueryContext(ctx, `SELECT `+group+`, COUNT(*), SUM(input_tokens), SUM(output_tokens),
+		SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens), SUM(cost_nusd)
+		FROM `+from+` GROUP BY 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []store.UsageTotal
+	for rows.Next() {
+		var t store.UsageTotal
+		if err := rows.Scan(&t.Group, &t.Requests, &t.InputTokens, &t.OutputTokens, &t.CacheReadTokens,
+			&t.CacheWriteTokens, &t.ReasoningTokens, &t.CostNUSD); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }

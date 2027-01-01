@@ -111,7 +111,7 @@ Each choice names the file that shows it and why it was made.
 
 `provider.Provider` in [`internal/provider/provider.go`](../internal/provider/provider.go) has five methods: `Name`, `Dialect`, `Chat`, `ChatStream` and `Embed`. A backend that can also forward a body unchanged implements the separate one-method `provider.Native`, and the server finds out with a type assertion (`nativeTarget` in [`upstream.go`](../internal/server/upstream.go)). Nothing inherits from anything.
 
-The store works the same way. [`internal/store/store.go`](../internal/store/store.go) splits it by what a caller needs: `KeyStore` for the gateway's key lookup and `KeyAdminStore` (which embeds it) for the admin API, `UsageStore` and `UsageAdminStore`, `ConfigItemStore`, `AuditStore` and `ConfigStore`. `server.Deps.Usage` is a `store.UsageStore`, so the gateway cannot touch keys or config even by mistake, and a test can hand it a fake with three methods.
+The store works the same way. [`internal/store/store.go`](../internal/store/store.go) splits it by what a caller needs: `KeyStore` for the gateway's key lookup and `KeyAdminStore` (which embeds it) for the admin API, `UsageStore` and `UsageAdminStore`, `ConfigItemStore`, `AuditStore` and `ConfigStore`. `server.Deps.Usage` is a `store.UsageStore`, so the gateway cannot touch keys or config even by mistake, and a test can hand it a fake with three methods. `UsageAdminStore.SumUsage` adds up the totals of `/admin/v1/usage` in SQL, so the admin API never reads a range of records to sum them.
 
 Why: an interface the size of what its user calls is cheap to fake in a test, and a new backend only has to write the methods that matter.
 

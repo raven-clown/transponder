@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- `GET /admin/v1/usage` sums the usage records in the database instead of reading each one, so totals over a busy month answer faster. The response is the same (#311).
+
 ## [0.6.1] - 2027-01-01
 
 ### Added

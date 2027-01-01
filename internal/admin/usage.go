@@ -10,9 +10,6 @@ import (
 	"github.com/raven-clown/transponder/internal/store"
 )
 
-// usageBatch is how many records a totals request reads from the store at a time.
-const usageBatch = 1000
-
 const nanoPerUSD = 1e9
 
 type totalJSON struct {
@@ -34,18 +31,6 @@ type usageJSON struct {
 	To      string `json:"to"`
 }
 
-// groupers give the groups a record counts in.
-var groupers = map[string]func(store.UsageRecord) []string{
-	"user":     func(r store.UsageRecord) []string { return []string{r.User} },
-	"team":     func(r store.UsageRecord) []string { return r.Teams },
-	"key":      func(r store.UsageRecord) []string { return []string{r.Key} },
-	"project":  func(r store.UsageRecord) []string { return []string{r.Project} },
-	"model":    func(r store.UsageRecord) []string { return []string{r.Model} },
-	"provider": func(r store.UsageRecord) []string { return []string{r.Provider} },
-	"route":    func(r store.UsageRecord) []string { return []string{r.Route} },
-	"day":      func(r store.UsageRecord) []string { return []string{r.Time.UTC().Format("2006-01-02")} },
-}
-
 func (h *handler) usage(w http.ResponseWriter, r *http.Request) {
 	p, err := readPage(r)
 	if err != nil {
@@ -57,14 +42,8 @@ func (h *handler) usage(w http.ResponseWriter, r *http.Request) {
 	if groupBy == "" {
 		groupBy = "user"
 	}
-	group, ok := groupers[groupBy]
-	if !ok {
-		names := make([]string, 0, len(groupers))
-		for name := range groupers {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		h.fail(w, r, "usage", invalid("group_by", "group_by must be one of %s", strings.Join(names, ", ")))
+	if !slices.Contains(store.UsageGroups, groupBy) {
+		h.fail(w, r, "usage", invalid("group_by", "group_by must be one of %s", strings.Join(store.UsageGroups, ", ")))
 		return
 	}
 	from, to, err := readRange(q, h.d.Now())
@@ -73,43 +52,20 @@ func (h *handler) usage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := auth.FromContext(r.Context())
-	team := q.Get("team")
-	totals := map[string]*totalJSON{}
-	sq := store.UsageQuery{OrgID: orgOf(id), From: from, To: to, User: q.Get("user"), Key: q.Get("key"), Project: q.Get("project"), Limit: usageBatch}
-	for {
-		recs, err := h.d.Store.ListUsage(r.Context(), sq)
-		if err != nil {
-			h.fail(w, r, "usage", err)
-			return
-		}
-		for _, rec := range recs {
-			if team != "" && !slices.Contains(rec.Teams, team) {
-				continue
-			}
-			for _, g := range group(rec) {
-				t := totals[g]
-				if t == nil {
-					t = &totalJSON{Group: g}
-					totals[g] = t
-				}
-				t.Requests++
-				t.InputTokens += rec.InputTokens
-				t.OutputTokens += rec.OutputTokens
-				t.CacheReadTokens += rec.CacheReadTokens
-				t.CacheWriteTokens += rec.CacheWriteTokens
-				t.ReasoningTokens += rec.ReasoningTokens
-				t.CostNUSD += rec.CostNUSD
-			}
-		}
-		if len(recs) < usageBatch {
-			break
-		}
-		sq.BeforeID = recs[len(recs)-1].ID
+	totals, err := h.d.Store.SumUsage(r.Context(), store.UsageQuery{
+		OrgID: orgOf(id), From: from, To: to, User: q.Get("user"), Team: q.Get("team"), Key: q.Get("key"), Project: q.Get("project"),
+	}, groupBy)
+	if err != nil {
+		h.fail(w, r, "usage", err)
+		return
 	}
 	items := make([]totalJSON, 0, len(totals))
 	for _, t := range totals {
-		t.CostUSD = float64(t.CostNUSD) / nanoPerUSD
-		items = append(items, *t)
+		items = append(items, totalJSON{
+			Group: t.Group, Requests: t.Requests, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
+			CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens, ReasoningTokens: t.ReasoningTokens,
+			CostNUSD: t.CostNUSD, CostUSD: float64(t.CostNUSD) / nanoPerUSD,
+		})
 	}
 	slices.SortFunc(items, func(a, b totalJSON) int { return strings.Compare(a.Group, b.Group) })
 	writeJSON(w, http.StatusOK, usageJSON{

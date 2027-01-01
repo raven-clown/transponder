@@ -97,7 +97,7 @@ Runs that follow each other share the machine's local ports: a version that runs
 The Go benchmarks, with the benchmark files copied into the old tree and the two test binaries of a package taking turns:
 
 ```shell
-cp --parents $(git ls-files '*_bench_test.go' | grep -v -e telemetry -e observe -e stream_bench -e oidc_bench -e responses_bench) ../transponder-v0.2.4/
+cp --parents $(git ls-files '*_bench_test.go' | grep -v -e telemetry -e observe -e stream_bench -e oidc_bench -e responses_bench -e usage_bench) ../transponder-v0.2.4/
 go test -c -o server-next.test ./internal/server
 (cd ../transponder-v0.2.4 && go test -c -o ../transponder/server-v0.2.4.test ./internal/server)
 for i in 1 2 3 4 5 6; do

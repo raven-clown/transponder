@@ -26,6 +26,9 @@ import (
 
 var testNow = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
+// usageBatch is a number of usage records that no single page or batch of reads holds.
+const usageBatch = 1000
+
 type fakeReloader struct {
 	mu     sync.Mutex
 	checks int
@@ -221,6 +224,9 @@ func (f failing) KeyByName(context.Context, string, string) (store.APIKey, error
 	return store.APIKey{}, f.err
 }
 func (f failing) ListUsage(context.Context, store.UsageQuery) ([]store.UsageRecord, error) {
+	return nil, f.err
+}
+func (f failing) SumUsage(context.Context, store.UsageQuery, string) ([]store.UsageTotal, error) {
 	return nil, f.err
 }
 func (f failing) ListAudit(context.Context, store.AuditQuery) ([]store.AuditRecord, error) {
