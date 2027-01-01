@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Infron as the `infron` provider type. With no `base_url` it uses `https://llm.onerouter.pro/v1`, and `api_key` is sent as a bearer token. Model names are `provider/model`, such as `openai/gpt-4o-mini`. No prices are included, so calls are logged as unpriced.
+
 ### Changed
 
 - The Postgres driver is pgx 5.14.1, with upstream security fixes. It supports Postgres 15 and later. With `sslmode=verify-ca` in `store.postgres` and no root certificate, the server's host name must now match its certificate; set `sslrootcert` to your CA's certificate to check the CA only.

@@ -1961,6 +1961,25 @@ func TestBuildRouterTrustedRouterDefault(t *testing.T) {
 	}
 }
 
+func TestBuildRouterInfronDefault(t *testing.T) {
+	cfg := &config.Bootstrap{
+		Providers: []config.Provider{{Name: "infron", Type: "infron", APIKey: "k"}},
+		Routes:    []config.Route{{Match: "*", Targets: []config.Target{{Provider: "infron"}}}},
+	}
+	r, err := buildRouter(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.Resolve("m")
+	a, ok := got.Provider.(interface{ BaseURL() string })
+	if !ok {
+		t.Fatalf("provider %T", got.Provider)
+	}
+	if a.BaseURL() != "https://llm.onerouter.pro/v1" || got.Free {
+		t.Fatalf("base %q free=%v", a.BaseURL(), got.Free)
+	}
+}
+
 func TestBuildRouterTogetherDefault(t *testing.T) {
 	cfg := &config.Bootstrap{
 		Providers: []config.Provider{{Name: "together", Type: "together", APIKey: "k"}},

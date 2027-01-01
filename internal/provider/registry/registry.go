@@ -17,6 +17,7 @@ import (
 	"github.com/raven-clown/transponder/internal/provider/greenpt"
 	"github.com/raven-clown/transponder/internal/provider/groq"
 	"github.com/raven-clown/transponder/internal/provider/hopscotch"
+	"github.com/raven-clown/transponder/internal/provider/infron"
 	"github.com/raven-clown/transponder/internal/provider/litellm"
 	"github.com/raven-clown/transponder/internal/provider/llamacpp"
 	"github.com/raven-clown/transponder/internal/provider/lmstudio"
@@ -85,6 +86,9 @@ var specs = []Spec{
 	}},
 	{Type: "openrouter", New: func(s Settings) provider.Provider {
 		return openrouter.New(s.Name, s.BaseURL, s.APIKey, s.Client)
+	}},
+	{Type: "infron", New: func(s Settings) provider.Provider {
+		return infron.New(s.Name, s.BaseURL, s.APIKey, s.Client)
 	}},
 	{Type: "xai", New: func(s Settings) provider.Provider {
 		return xai.New(s.Name, s.BaseURL, s.APIKey, s.Client)

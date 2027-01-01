@@ -24,6 +24,7 @@ func TestLookup(t *testing.T) {
 		{typ: "cloudflare", needsBaseURL: true},
 		{typ: "github"},
 		{typ: "openrouter"},
+		{typ: "infron"},
 		{typ: "xai"},
 		{typ: "vercel"},
 		{typ: "siliconflow"},
