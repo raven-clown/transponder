@@ -493,6 +493,7 @@ Done:
 | v0.4.1 | Fixes from outside contributors: no last four of a short provider key, `encoding_format: "base64"` on translated embeddings, `/v1/models` agreeing with the first matching route, queue waits counted when no slot comes, `top_p` bounds next to extended thinking, the right field named for a future `from` in usage; a warning for a `queue_timeout` that can never apply |
 | v0.5.0 | Health check `down_after` and `up_after`, embeddings `dimensions` for Gemini, `GET /v1/models/{model}`, `transponder keys list`, `disable`, `enable` and key expiry flags, the Fireworks provider, a local `count_tokens` estimate for routes with no Anthropic target, the attempt timeout on non-streamed response headers, a queue wait `outcome` label; 429 when the only targets that could answer are rate limiting, full targets checked only before a wait, no header cut when no other target could take the call |
 | v0.6.0 | `max_queued`, a limit per route and replica on the calls waiting for a slot; the Hopscotch, MartLLM, TrustedRouter and GreenPT providers |
+| v0.6.1 | The Infron provider; pgx 5.14.1 with upstream security fixes, which needs Postgres 15 or later |
 
 Next, one item per minor release in this order:
 
