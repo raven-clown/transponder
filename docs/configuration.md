@@ -72,7 +72,7 @@ transponder --config-test --config transponder.yaml
 | Key | Default | Environment variable | What it sets |
 |---|---|---|---|
 | `store.sqlite` | `./transponder.db` | `TRANSPONDER_STORE__SQLITE` | Path of the SQLite file, for one replica. Used when `store.postgres` is not set. |
-| `store.postgres` | none | `TRANSPONDER_STORE__POSTGRES` | A `postgres://` URL or `key=value` connection string, for several replicas sharing keys, config, usage and limits. Takes pool settings such as `pool_max_conns=20`. Set only one of `store.sqlite` and `store.postgres`. |
+| `store.postgres` | none | `TRANSPONDER_STORE__POSTGRES` | A `postgres://` URL or `key=value` connection string, for several replicas sharing keys, config, usage and limits. Needs Postgres 15 or later. Takes pool settings such as `pool_max_conns=20`. Set only one of `store.sqlite` and `store.postgres`. |
 | `secrets_key` | generated into `transponder.key` next to a SQLite file; none with Postgres | `TRANSPONDER_SECRETS_KEY` | 32 bytes, as base64 or 64 hex digits, that seal provider keys stored through the admin API with AES-256-GCM. With Postgres, set the same value on every replica. |
 | `previous_secrets_key` | none | `TRANSPONDER_PREVIOUS_SECRETS_KEY` | The old `secrets_key`, still read while `transponder secrets rotate` seals the stored keys again. Remove it afterwards. |
 
