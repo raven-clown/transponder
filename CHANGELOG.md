@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.6.2] - 2027-01-01
+
 ### Changed
 
 - `GET /admin/v1/usage` sums the usage records in the database instead of reading each one, so totals over a busy month answer faster. The response is the same (#311).
@@ -387,7 +389,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A built-in price table for OpenAI models, so `X-Usage-Cost-USD` and the usage records carry real cost. Unpriced models are served at zero cost and logged as `unpriced`.
 - Usage headers on error responses too, at zero.
 
-[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/raven-clown/transponder/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/raven-clown/transponder/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/raven-clown/transponder/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/raven-clown/transponder/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/raven-clown/transponder/compare/v0.4.1...v0.5.0

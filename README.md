@@ -911,6 +911,7 @@ Released:
 - **v0.5.0** Claude Code on any route with a local `count_tokens`, `transponder keys list`, `disable` and `enable` with key expiry, health check thresholds, embeddings `dimensions` for Gemini, `GET /v1/models/{model}`, Fireworks AI, and the attempt timeout on plain calls
 - **v0.6.0** `max_queued`, a limit on the calls waiting on a route, and the Hopscotch, MartLLM, TrustedRouter and GreenPT providers
 - **v0.6.1** the Infron provider, and a Postgres driver update with security fixes
+- **v0.6.2** faster totals from `GET /admin/v1/usage`
 
 Next: translating the Responses API for Anthropic and Gemini targets, stored responses tied to their caller, organisations, Bedrock and Vertex, caching, and the mothership web console. The release plan is in [design section 15](docs/design.md#15-release-plan), and the work is tracked in [issues](https://github.com/raven-clown/transponder/issues).
 
