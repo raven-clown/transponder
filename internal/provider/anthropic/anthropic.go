@@ -69,7 +69,7 @@ func (a *Adapter) Native(ctx context.Context, call *provider.NativeCall) (*http.
 // parameters, so they are dropped.
 func translated(req *schema.ChatRequest, stream bool) ([]byte, error) {
 	r := *req
-	r.Temperature, r.TopP, r.Stream = nil, nil, stream
+	r.Temperature, r.TopP, r.TopK, r.Stream = nil, nil, nil, stream
 	return wire.EncodeRequest(&r)
 }
 

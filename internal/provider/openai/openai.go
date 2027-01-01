@@ -24,6 +24,8 @@ type Options struct {
 	// MaxCompletionTokens sends max_completion_tokens on translated calls, as OpenAI's own API
 	// wants; compatible servers keep max_tokens.
 	MaxCompletionTokens bool
+	// OmitTopK leaves top_k out of translated calls, as OpenAI's own API refuses it.
+	OmitTopK bool
 }
 
 // Adapter talks to an OpenAI-compatible API.
@@ -38,7 +40,7 @@ type Adapter struct {
 // New returns an adapter. An empty BaseURL means the OpenAI API, an empty APIKey sends no Authorization header.
 func New(o Options) *Adapter {
 	a := &Adapter{name: o.Name, baseURL: strings.TrimRight(o.BaseURL, "/"), apiKey: o.APIKey, client: o.Client,
-		encode: wire.EncodeOptions{MaxCompletionTokens: o.MaxCompletionTokens}}
+		encode: wire.EncodeOptions{MaxCompletionTokens: o.MaxCompletionTokens, OmitTopK: o.OmitTopK}}
 	if a.baseURL == "" {
 		a.baseURL = DefaultBaseURL
 	}

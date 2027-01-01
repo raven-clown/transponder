@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `top_k` is carried through translation: to Gemini as `generationConfig.topK`, and as `top_k` to targets that speak Chat Completions, except those of type `openai`, since OpenAI refuses it. A call translated for Anthropic goes without it, like `temperature` and `top_p`, since current Claude models refuse all three (#307).
+
 ## [0.6.2] - 2027-01-01
 
 ### Changed
