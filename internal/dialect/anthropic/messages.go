@@ -30,6 +30,7 @@ type wireRequest struct {
 	MaxTokens     *int            `json:"max_tokens,omitempty"`
 	Temperature   *float64        `json:"temperature,omitempty"`
 	TopP          *float64        `json:"top_p,omitempty"`
+	TopK          *int            `json:"top_k,omitempty"`
 	StopSequences []string        `json:"stop_sequences,omitempty"`
 	Tools         []wireTool      `json:"tools,omitempty"`
 	ToolChoice    *wireToolChoice `json:"tool_choice,omitempty"`
@@ -119,7 +120,7 @@ func DecodeRequest(body []byte) (*schema.ChatRequest, error) {
 	if len(w.Messages) == 0 {
 		return nil, &RequestError{Message: "messages: at least one message is required"}
 	}
-	req := &schema.ChatRequest{Model: w.Model, MaxTokens: w.MaxTokens, Temperature: w.Temperature, TopP: w.TopP, Stop: w.StopSequences, Stream: w.Stream}
+	req := &schema.ChatRequest{Model: w.Model, MaxTokens: w.MaxTokens, Temperature: w.Temperature, TopP: w.TopP, TopK: w.TopK, Stop: w.StopSequences, Stream: w.Stream}
 	if !isNull(w.System) {
 		text, err := textOf(w.System, "system")
 		if err != nil {
@@ -299,7 +300,7 @@ func userBlocks(m schema.Message) ([]wireBlock, error) {
 // EncodeRequest renders a canonical request as a Messages request. Consecutive tool results
 // share one user turn, as Anthropic requires.
 func EncodeRequest(req *schema.ChatRequest) ([]byte, error) {
-	w := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, StopSequences: req.Stop, Stream: req.Stream}
+	w := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, TopK: req.TopK, StopSequences: req.Stop, Stream: req.Stream}
 	if w.MaxTokens == nil {
 		n := DefaultMaxTokens
 		w.MaxTokens = &n

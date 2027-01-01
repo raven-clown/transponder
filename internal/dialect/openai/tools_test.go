@@ -26,6 +26,7 @@ const toolRequest = `{
 	"tools": [{"type": "function", "function": {"name": "weather", "description": "look up weather", "parameters": {"type":"object","properties":{"city":{"type":"string"}}}}}],
 	"tool_choice": "required",
 	"top_p": 0.5,
+	"top_k": 40,
 	"stop": "END",
 	"max_tokens": 100
 }`
@@ -42,6 +43,7 @@ func toolCanonical() *schema.ChatRequest {
 		Tools:      []schema.Tool{{Name: "weather", Description: "look up weather", Parameters: json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}}}`)}},
 		ToolChoice: &schema.ToolChoice{Mode: schema.ToolChoiceRequired},
 		TopP:       ptr(0.5),
+		TopK:       ptr(40),
 		Stop:       []string{"END"},
 		MaxTokens:  ptr(100),
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/raven-clown/transponder/internal/limits"
 	"github.com/raven-clown/transponder/internal/params"
+	"github.com/raven-clown/transponder/internal/provider/registry"
 	"github.com/raven-clown/transponder/internal/router"
 )
 
@@ -139,6 +140,64 @@ func TestParamsTranslated(t *testing.T) {
 	}
 	if got := up.field("temperature"); got != "1" {
 		t.Fatalf("temperature %q upstream, want the bound 1", got)
+	}
+}
+
+func TestTopKTranslated(t *testing.T) {
+	const gmAnswer = `{"candidates":[{"content":{"parts":[{"text":"x"}]},"finishReason":"STOP"}]}`
+	target := func(typ string, srv *httptest.Server) router.Route {
+		spec, ok := registry.Lookup(typ)
+		if !ok {
+			t.Fatalf("no provider type %q", typ)
+		}
+		p := spec.New(registry.Settings{Name: typ, BaseURL: srv.URL, APIKey: "k", Client: srv.Client()})
+		return router.Route{Match: "*", Targets: []router.Target{{Provider: p, Type: typ, Model: "up"}}}
+	}
+	const ask = `"model":"m","max_tokens":10,"messages":[{"role":"user","content":"hi"}]`
+	routeDefault := params.Config{"top_k": {Default: 40}}
+	cases := []struct {
+		name, typ, path, body, answer string
+		cfg                           params.Config
+		want                          string // top_k or generationConfig.topK upstream, empty when left out
+	}{
+		{"chat default to gemini", "gemini", "/v1/chat/completions", `{` + ask + `}`, gmAnswer, routeDefault, "40"},
+		{"messages to gemini", "gemini", "/v1/messages", `{` + ask + `,"top_k":7}`, gmAnswer, nil, "7"},
+		{"no limit to gemini", "gemini", "/v1/messages", `{` + ask + `,"top_k":-1}`, gmAnswer, nil, ""},
+		{"messages to vllm", "vllm", "/v1/messages", `{` + ask + `,"top_k":7}`, oaAnswer, nil, "7"},
+		{"no limit to vllm", "vllm", "/v1/messages", `{` + ask + `,"top_k":-1}`, oaAnswer, nil, "-1"},
+		{"messages to openai", "openai", "/v1/messages", `{` + ask + `,"top_k":7}`, oaAnswer, nil, ""},
+		{"chat default to anthropic", "anthropic", "/v1/chat/completions", `{` + ask + `}`, anAnswer, routeDefault, ""},
+		{"messages default to anthropic", "anthropic", "/v1/messages", `{` + ask + `}`, anAnswer, routeDefault, "40"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			up, srv := capture(t, tc.answer)
+			route := target(tc.typ, srv)
+			if tc.cfg != nil {
+				route = withParams(t, route, tc.cfg)
+			}
+			e := setupRoutes(t, []router.Route{route})
+			headers := e.auth()
+			headers["x-api-key"] = e.key
+			res, err := e.doPath(http.MethodPost, tc.path, headers, tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.status != http.StatusOK {
+				t.Fatalf("status %d: %s", res.status, res.body)
+			}
+			got := up.field("top_k")
+			if tc.typ == "gemini" {
+				var cfg map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(up.field("generationConfig")), &cfg); err != nil {
+					t.Fatal(err)
+				}
+				got = string(cfg["topK"])
+			}
+			if got != tc.want {
+				t.Fatalf("top_k %q upstream, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -34,6 +34,7 @@ const claudeCodeRequest = `{
 	"tools": [{"name": "weather", "description": "look up weather", "input_schema": {"type": "object"}}],
 	"tool_choice": {"type": "any"},
 	"stop_sequences": ["END"],
+	"top_k": 40,
 	"stream": true
 }`
 
@@ -48,6 +49,7 @@ func claudeCodeCanonical() *schema.ChatRequest {
 			{Role: schema.RoleUser, Content: schema.Text("and tomorrow?")},
 		},
 		MaxTokens:  ptr(1024),
+		TopK:       ptr(40),
 		Stop:       []string{"END"},
 		Tools:      []schema.Tool{{Name: "weather", Description: "look up weather", Parameters: json.RawMessage(`{"type": "object"}`)}},
 		ToolChoice: &schema.ToolChoice{Mode: schema.ToolChoiceRequired},

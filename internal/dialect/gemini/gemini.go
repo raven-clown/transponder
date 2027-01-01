@@ -134,6 +134,7 @@ type generationConfig struct {
 	MaxOutputTokens *int     `json:"maxOutputTokens,omitempty"`
 	Temperature     *float64 `json:"temperature,omitempty"`
 	TopP            *float64 `json:"topP,omitempty"`
+	TopK            *int     `json:"topK,omitempty"`
 	StopSequences   []string `json:"stopSequences,omitempty"`
 }
 
@@ -222,8 +223,13 @@ func EncodeRequest(req *schema.ChatRequest) ([]byte, error) {
 			cfg.Mode = "AUTO"
 		}
 	}
-	if req.MaxTokens != nil || req.Temperature != nil || req.TopP != nil || len(req.Stop) > 0 {
-		w.GenerationConfig = &generationConfig{MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, StopSequences: req.Stop}
+	// vLLM and llama.cpp read a top_k under 1 as no limit, which Gemini writes as no topK.
+	topK := req.TopK
+	if topK != nil && *topK < 1 {
+		topK = nil
+	}
+	if req.MaxTokens != nil || req.Temperature != nil || req.TopP != nil || topK != nil || len(req.Stop) > 0 {
+		w.GenerationConfig = &generationConfig{MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, TopK: topK, StopSequences: req.Stop}
 	}
 	return json.Marshal(w)
 }

@@ -71,6 +71,7 @@ type wireRequest struct {
 	MaxCompletionTokens *int               `json:"max_completion_tokens,omitempty"`
 	Temperature         *float64           `json:"temperature,omitempty"`
 	TopP                *float64           `json:"top_p,omitempty"`
+	TopK                *int               `json:"top_k,omitempty"`
 	Stop                json.RawMessage    `json:"stop,omitempty"`
 	Tools               []wireTool         `json:"tools,omitempty"`
 	ToolChoice          json.RawMessage    `json:"tool_choice,omitempty"`
@@ -98,7 +99,7 @@ func DecodeChatRequest(r io.Reader) (*schema.ChatRequest, error) {
 	if len(w.Messages) == 0 {
 		return nil, &RequestError{Param: "messages", Code: "missing_field", Message: "messages must not be empty"}
 	}
-	req := &schema.ChatRequest{Model: w.Model, MaxTokens: w.MaxTokens, Temperature: w.Temperature, TopP: w.TopP, Stream: w.Stream}
+	req := &schema.ChatRequest{Model: w.Model, MaxTokens: w.MaxTokens, Temperature: w.Temperature, TopP: w.TopP, TopK: w.TopK, Stream: w.Stream}
 	if req.MaxTokens == nil {
 		req.MaxTokens = w.MaxCompletionTokens
 	}

@@ -37,6 +37,7 @@ func TestEncodeRequest(t *testing.T) {
 		MaxTokens:   ptr(50),
 		Temperature: ptr(0.2),
 		TopP:        ptr(0.9),
+		TopK:        ptr(40),
 		Stop:        []string{"END"},
 	}
 	b, err := EncodeRequest(req)
@@ -58,7 +59,7 @@ func TestEncodeRequest(t *testing.T) {
 		],
 		"tools": [{"functionDeclarations": [{"name": "weather", "description": "w", "parametersJsonSchema": {"type": "object"}}]}],
 		"toolConfig": {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": ["weather"]}},
-		"generationConfig": {"maxOutputTokens": 50, "temperature": 0.2, "topP": 0.9, "stopSequences": ["END"]}
+		"generationConfig": {"maxOutputTokens": 50, "temperature": 0.2, "topP": 0.9, "topK": 40, "stopSequences": ["END"]}
 	}`
 	if compact(t, string(b)) != compact(t, want) {
 		t.Fatalf("got\n%s", b)

@@ -18,6 +18,9 @@ type EncodeOptions struct {
 	// MaxCompletionTokens sends the limit as max_completion_tokens, which OpenAI's reasoning
 	// models require, instead of max_tokens, which other compatible servers know.
 	MaxCompletionTokens bool
+	// OmitTopK leaves out top_k, which OpenAI's own API refuses and other compatible servers
+	// know.
+	OmitTopK bool
 }
 
 // EncodeChatRequest renders a canonical request in the OpenAI wire format. A streamed request
@@ -28,9 +31,12 @@ func EncodeChatRequest(req *schema.ChatRequest) ([]byte, error) {
 
 // EncodeChatRequestWith is EncodeChatRequest with options.
 func EncodeChatRequestWith(req *schema.ChatRequest, o EncodeOptions) ([]byte, error) {
-	w := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, Stream: req.Stream}
+	w := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, TopK: req.TopK, Stream: req.Stream}
 	if o.MaxCompletionTokens {
 		w.MaxTokens, w.MaxCompletionTokens = nil, req.MaxTokens
+	}
+	if o.OmitTopK {
+		w.TopK = nil
 	}
 	if req.Stream {
 		w.StreamOptions = &wireStreamOptions{IncludeUsage: true}

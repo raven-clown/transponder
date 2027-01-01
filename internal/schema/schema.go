@@ -205,6 +205,7 @@ type ChatRequest struct {
 	MaxTokens   *int
 	Temperature *float64
 	TopP        *float64
+	TopK        *int
 	Stop        []string
 	Tools       []Tool
 	ToolChoice  *ToolChoice
