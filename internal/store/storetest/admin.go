@@ -314,6 +314,21 @@ func testSumUsage(t *testing.T, open Opener) {
 	if _, err := db.SumUsage(ctx, store.UsageQuery{OrgID: store.DefaultOrg}, "color"); err == nil {
 		t.Error("no error for an unknown group")
 	}
+
+	r := recs[0]
+	r.OrgID, r.Teams = "globex", []string{"R&D", "R&D"}
+	if err := db.RecordUsage(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	for groupBy, want := range map[string]store.UsageTotal{"team": sum("R&D", 0, 0), "user": sum("alice", 0)} {
+		got, err := db.SumUsage(ctx, store.UsageQuery{OrgID: "globex", Team: "R&D"}, groupBy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, []store.UsageTotal{want}) {
+			t.Errorf("a team listed twice, by %s: got %+v, want %+v", groupBy, got, want)
+		}
+	}
 }
 
 // Audit returns an audit record with every field but the id set, for tests.
