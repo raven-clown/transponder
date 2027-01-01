@@ -56,6 +56,7 @@ func Run(t *testing.T, open Opener) {
 		{"DeleteKey", testDeleteKey},
 		{"KeyWritesJoinUpdateConfig", testKeyWritesJoinUpdateConfig},
 		{"ListUsage", testListUsage},
+		{"SumUsage", testSumUsage},
 		{"Audit", testAudit},
 		{"AuditRollsBackWithConfig", testAuditRollsBackWithConfig},
 		{"ConfigItems", testConfigItems},

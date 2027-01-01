@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -65,14 +66,23 @@ func (db *DB) RecentUsage(ctx context.Context, orgID string, limit int) ([]store
 	return out, rows.Err()
 }
 
-// ListUsage implements store.UsageAdminStore.
-func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageRecord, error) {
+// usageFilter holds the conditions q selects records by.
+func usageFilter(q store.UsageQuery) *filter {
 	f := newFilter("org_id", q.OrgID)
 	f.eq("user_id", q.User)
 	f.eq("key", q.Key)
 	f.eq("project", q.Project)
 	f.timeRange(q.From, q.To)
 	f.before(q.BeforeID)
+	if q.Team != "" {
+		f.conds = append(f.conds, "teams ? "+f.arg(q.Team))
+	}
+	return f
+}
+
+// ListUsage implements store.UsageAdminStore.
+func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageRecord, error) {
+	f := usageFilter(q)
 	rows, err := db.q(ctx).Query(ctx, `SELECT id, org_id, time, request_id, user_id, teams, key, project,
 		route, provider, model, endpoint, input_tokens, output_tokens, cache_read_tokens,
 		cache_write_tokens, reasoning_tokens, cost_nusd, estimated, status, latency_ms, fallbacks
@@ -103,6 +113,50 @@ func (db *DB) ListUsage(ctx context.Context, q store.UsageQuery) ([]store.UsageR
 			r.Teams = nil
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// usageGroups are the SQL of store.UsageGroups.
+var usageGroups = map[string]string{
+	"day":      "to_char(to_timestamp(time / 1000) AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+	"key":      "key",
+	"model":    "model",
+	"project":  "project",
+	"provider": "provider",
+	"route":    "route",
+	"team":     "team",
+	"user":     "user_id",
+}
+
+// SumUsage implements store.UsageAdminStore.
+func (db *DB) SumUsage(ctx context.Context, q store.UsageQuery, groupBy string) ([]store.UsageTotal, error) {
+	group, ok := usageGroups[groupBy]
+	if !ok {
+		return nil, fmt.Errorf("unknown usage group %q", groupBy)
+	}
+	from := "usage"
+	if groupBy == "team" {
+		from += ", jsonb_array_elements_text(teams) AS team"
+	}
+	f := usageFilter(q)
+	// The sum of a BIGINT column is NUMERIC.
+	rows, err := db.q(ctx).Query(ctx, `SELECT `+group+`, COUNT(*), SUM(input_tokens)::BIGINT,
+		SUM(output_tokens)::BIGINT, SUM(cache_read_tokens)::BIGINT, SUM(cache_write_tokens)::BIGINT,
+		SUM(reasoning_tokens)::BIGINT, SUM(cost_nusd)::BIGINT
+		FROM `+from+` WHERE `+f.where()+` GROUP BY 1`, f.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.UsageTotal
+	for rows.Next() {
+		var t store.UsageTotal
+		if err := rows.Scan(&t.Group, &t.Requests, &t.InputTokens, &t.OutputTokens, &t.CacheReadTokens,
+			&t.CacheWriteTokens, &t.ReasoningTokens, &t.CostNUSD); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }
